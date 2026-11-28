@@ -166,13 +166,13 @@ spec:
               value: "0"
           ports:
             # 客户端控制面 + 运维端点：同一端口按首字节分流 TLS / 明文 / WebSocket / MUX
+            # 只声明 TCP：同号码再写一条 UDP，apply 的合并补丁会因为合并键（containerPort /
+            # port）不含协议而互相顶掉，实测 Service 侧还会把 ports 清空报
+            # "spec.ports: Required value"。hostNetwork 下 P2P 地址发现的 UDP 监听由进程自己
+            # 占住节点端口（ss -lntup 可见 TCP+UDP 两条），不依赖这里的声明。
             - name: tunnel
               containerPort: 1270
               protocol: TCP
-            # P2P 地址发现（FastTunnel:P2PDiscoveryPort 省略时等于 BinPort）
-            - name: discovery
-              containerPort: 1270
-              protocol: UDP
           volumeMounts:
             # 自签证书、peers.json、bans.json、audit.jsonl 都落在 config/ 下，
             # 必须跨重启保留：证书换了客户端的指纹校验就会失败
@@ -228,7 +228,3 @@ spec:
       port: 1270
       targetPort: tunnel
       protocol: TCP
-    - name: discovery
-      port: 1270
-      targetPort: discovery
-      protocol: UDP
