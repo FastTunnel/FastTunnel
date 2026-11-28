@@ -8,6 +8,19 @@
 # 多副本请先读 FastTunnel.Core/README_zh.md：peers.json / bans.json / audit.jsonl
 # 与自签证书都是单进程状态，多副本需要共享存储 + 会话粘滞，本清单按一副本设计。
 #
+# 域名入口（本清单按 ft.datawalk.cn 部署）：BinPort 用 443，客户端就不用写端口号，
+# `https://ft.datawalk.cn` 直接接入；P2P 的 UDP 地址发现默认跟随 BinPort，所以
+# 只需在云上放行 TCP+UDP 443。前提是把 ft.datawalk.cn 的 A 记录指到节点公网地址。
+# 想退回非标准端口就把 BinPort 与下面 ports/Service 一起改掉即可（客户端要带 :端口）。
+#
+# 证书：443 上仍是服务端自签证书（启动日志里的 SHA-256 指纹给客户端用
+# FastTunnel:Server:CertificateFingerprint 固定）。指纹优先于主机名校验，
+# 所以自签证书配域名没问题（FastTunnel.Core/Tls/TunnelCertificate.cs）。
+# 要换 CA 证书就生成 pfx 存进 Secret，把 FastTunnel:Tls:CertFile 指到它、
+# 关掉 AutoGenerate——注意 ServerCertificateProvider 只读 PKCS#12，PEM 加载不了。
+# 本集群暂时签不出 LET 证书：letsencrypt-prod 只有 HTTP-01+ingress nginx，
+# 而 ingress-nginx 没有任何暴露 80/443 的 Service，也没装 DNS-01 solver webhook。
+#
 # 部署前先创建凭据 Secret（口令与签名密钥都留在节点上，不入库）：
 #   kubectl -n fasttunnel create secret generic fasttunnel-secret \
 #     --from-literal=FastTunnel__P2PInviteKey="$(openssl rand -hex 32)" \
@@ -51,7 +64,7 @@ data:
       },
       "EnableFileLog": false,
       "FastTunnel": {
-        "BinPort": 1270,
+        "BinPort": 443,
         "EnableMux": true,
         "EnforceSingleSession": true,
         "EnableForward": false,
@@ -143,17 +156,17 @@ spec:
             # 不要指望 ASPNETCORE_URLS 另开一个 web 端口：服务端只用
             # FastTunnel:BinPort 建唯一监听（FastTunnel.Server/AotServiceRegistration.cs），
             # 其余地址会被 Kestrel 端点覆盖掉，/healthz、/metrics、访客 HTTP
-            # 全部走 1270 的首字节分流。另开端口需要改代码，不是配置项。
+            # 全部走 BinPort 的首字节分流。另开端口需要改代码，不是配置项。
             - name: DOTNET_EnableDiagnostics
               value: "0"
           ports:
             # 客户端控制面 + 运维端点：同一端口按首字节分流 TLS / 明文 / WebSocket / MUX
             - name: tunnel
-              containerPort: 1270
+              containerPort: 443
               protocol: TCP
             # P2P 地址发现（FastTunnel:P2PDiscoveryPort 省略时等于 BinPort）
             - name: discovery
-              containerPort: 1270
+              containerPort: 443
               protocol: UDP
           volumeMounts:
             # 自签证书、peers.json、bans.json、audit.jsonl 都落在 config/ 下，
@@ -207,10 +220,10 @@ spec:
     app: fasttunnel-server
   ports:
     - name: tunnel
-      port: 1270
+      port: 443
       targetPort: tunnel
       protocol: TCP
     - name: discovery
-      port: 1270
+      port: 443
       targetPort: discovery
       protocol: UDP
