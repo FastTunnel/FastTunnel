@@ -191,6 +191,9 @@ jobs:
             rid="${name#*-}"                 # any / win-x64 / osx-arm64 ...
             payload="FastTunnel-${kind}-${rid}"
             if [[ "$rid" == win-* ]]; then ext=zip; else ext=tar.gz; fi
+            if [[ "$kind" == aot && "$rid" != win-* ]]; then
+              chmod +x "$d/$payload/server/FastTunnel.Server" "$d/$payload/client/FastTunnel.Client"
+            fi
 
             # 完整包：含 server/ + client/，自托管部署用（保持既有行为不变）。
             pack "$d" "$payload" "packages/${payload}.${ext}"
@@ -244,8 +247,10 @@ jobs:
         run: |
           set -euo pipefail
           # 本 job 没有 checkout，gh 无 git remote 上下文，必须显式 --repo。
-          # 重推 tag 时先删旧 Release（gh release delete 默认保留 tag），不存在则忽略。
-          gh release delete "$VERSION" --repo "$REPO" --yes >/dev/null 2>&1 || true
+          if gh release view "$VERSION" --repo "$REPO" >/dev/null 2>&1; then
+            gh release upload "$VERSION" packages/* --repo "$REPO" --clobber
+            exit 0
+          fi
           args=(--title "FastTunnel $VERSION" --generate-notes)
           if [ "$PRERELEASE" = "true" ]; then args+=(--prerelease); fi
           gh release create "$VERSION" packages/* \
