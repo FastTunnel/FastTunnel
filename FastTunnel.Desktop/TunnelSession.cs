@@ -77,8 +77,11 @@ internal sealed class TunnelSession : IDisposable
         {
             Published?.Invoke(address);
         }
-        else if (line.Contains("未登记", StringComparison.Ordinal))
+        else if (line.Contains("未登记", StringComparison.Ordinal)
+            || (divider >= 0 && arrow < divider && line[..divider].Trim().SequenceEqual("HTTP")))
         {
+            // 节点对每一条映射单独回执：带 => 的是成功，只有说明文字的是这条被跳过了。
+            // 不把它当失败的话，界面会永远停在「正在连接」。
             Rejected?.Invoke(message.Text.Trim());
         }
     }

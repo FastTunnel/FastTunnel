@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using FastTunnel.Contracts;
 using FastTunnel.Control.Data;
 using FastTunnel.Control.Hosting;
+using FastTunnel.Control.Modules.Gateway.Application;
 using FastTunnel.Control.Modules.Gateway.Domain;
 using FastTunnel.Control.Modules.Identity.Domain;
 using FastTunnel.Control.Modules.Identity.Infrastructure;
@@ -25,7 +26,8 @@ namespace FastTunnel.Control.Modules.Identity.Api;
 [ApiController]
 public sealed class TunnelAccessController(
     ControlDbContext db, TenantAccess access, IConfiguration configuration,
-    ControlOptions options, PlatformFlags flags, AuditWriter audit, IClock clock) : ControllerBase
+    ControlOptions options, PlatformFlags flags, AuditWriter audit, IClock clock,
+    DomainService domains) : ControllerBase
 {
     internal const string Scope = "tunnel:connect";
 
@@ -238,6 +240,9 @@ public sealed class TunnelAccessController(
 
     private async Task<string> MintAsync(Tenant tenant, CancellationToken token)
     {
+        // 节点要按 defaultHost 给没填 SubDomain 的客户端分配地址，所以签发令牌时就得有这条域名记录，
+        // 不能等用户先进门户。
+        await domains.EnsureDevelopmentAsync(tenant, token);
         var id = KeyId(tenant.Id);
         var key = await db.AuthKeys.FindAsync([id], token);
         var now = clock.UtcNow;

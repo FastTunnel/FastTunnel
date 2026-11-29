@@ -284,9 +284,10 @@ public sealed class DomainService(
 
     /// <summary>
     /// 开发域名幂等分配。工作空间一旦可见就该有一个能直接复制使用的地址，
-    /// 所以它在列表读取时补齐，而不是等用户做一次「创建」动作。
+    /// 所以它在列表读取与签发接入令牌时补齐，而不是等用户做一次「创建」动作——
+    /// 桌面客户端可以先登录再从没打开过门户，节点要靠这条记录给出默认域名。
     /// </summary>
-    private async Task<DomainReservation> EnsureDevelopmentAsync(Tenant tenant, CancellationToken token)
+    internal async Task<DomainReservation> EnsureDevelopmentAsync(Tenant tenant, CancellationToken token)
     {
         var existing = await db.DomainReservations.FirstOrDefaultAsync(d => d.TenantId == tenant.Id && d.Kind == DomainKind.Development, token);
         if (existing is not null)
