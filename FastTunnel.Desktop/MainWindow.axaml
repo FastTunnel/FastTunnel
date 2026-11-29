@@ -1,0 +1,78 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="FastTunnel.Desktop.MainWindow"
+        Title="FastTunnel" Width="560" Height="610" MinWidth="415" MinHeight="500"
+        WindowStartupLocation="CenterScreen" Background="#F3F6FB" Foreground="#17243B">
+  <Window.Styles>
+    <Style Selector="Border.card">
+      <Setter Property="Background" Value="White" />
+      <Setter Property="BorderBrush" Value="#DEE6F1" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="14" />
+      <Setter Property="Padding" Value="19" />
+    </Style>
+    <Style Selector="TextBlock.hint">
+      <Setter Property="Foreground" Value="#4C5E75" />
+      <Setter Property="FontSize" Value="13" />
+      <Setter Property="TextWrapping" Value="Wrap" />
+    </Style>
+    <Style Selector="Button.action">
+      <Setter Property="MinHeight" Value="36" />
+      <Setter Property="Padding" Value="14,6" />
+    </Style>
+  </Window.Styles>
+
+  <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+    <StackPanel Margin="26,25,26,24" Spacing="15">
+      <StackPanel Spacing="6" Margin="1,0,1,0">
+        <TextBlock Text="FastTunnel" FontSize="26" FontWeight="SemiBold" />
+        <TextBlock Classes="hint" Text="将本机网站发布到公网，分享一个 HTTPS 地址。" />
+      </StackPanel>
+
+      <Border Classes="card">
+        <StackPanel Spacing="10">
+          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+            <TextBlock Text="连接账号" FontSize="17" FontWeight="SemiBold" VerticalAlignment="Center" />
+            <Button x:Name="SignInButton" Grid.Column="1" Classes="action" Click="SignIn" Content="登录" MinWidth="86" HorizontalContentAlignment="Center" />
+          </Grid>
+          <TextBlock x:Name="AccountHint" Classes="hint" Text="用浏览器登录门户，接入令牌会自动保存到这台电脑。" />
+          <StackPanel x:Name="PairingWait" IsVisible="False" Spacing="7">
+            <TextBlock x:Name="PairingStatus" Classes="hint" Text="在浏览器里点「确认登录」，这里会自动完成。" />
+            <Button x:Name="CopyLinkButton" Classes="action" Click="CopySignInLink" Content="复制登录链接" HorizontalAlignment="Left" />
+          </StackPanel>
+        </StackPanel>
+      </Border>
+
+      <Border Classes="card">
+        <StackPanel Spacing="11">
+          <TextBlock Text="发布本地网站" FontSize="17" FontWeight="SemiBold" />
+          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+            <StackPanel Spacing="5">
+              <TextBlock Text="本地端口" FontWeight="Medium" />
+              <TextBox x:Name="PortBox" AutomationProperties.Name="本地端口" Text="3000" MaxLength="5" TextChanged="InputChanged" />
+            </StackPanel>
+            <Button x:Name="StartButton" Grid.Column="1" Classes="action accent" VerticalAlignment="Bottom" Click="StartPublishing" Content="启动" MinWidth="86" HorizontalContentAlignment="Center" />
+            <Button x:Name="StopButton" Grid.Column="1" Classes="action" VerticalAlignment="Bottom" IsVisible="False" Click="StopPublishing" Content="停止" MinWidth="86" HorizontalContentAlignment="Center" />
+          </Grid>
+          <TextBlock Classes="hint" Text="例如本地访问地址为 http://localhost:3000，就填 3000。" />
+        </StackPanel>
+      </Border>
+
+      <Border Classes="card" Background="#F7FAFF">
+        <StackPanel Spacing="9">
+          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+            <TextBlock Text="公网地址" FontSize="17" FontWeight="SemiBold" VerticalAlignment="Center" />
+            <Border Grid.Column="1" Background="#EAF1FC" Padding="9,4" CornerRadius="8">
+              <TextBlock x:Name="StatusText" Text="未启动" Foreground="#244982" FontSize="12" FontWeight="Medium" AutomationProperties.LiveSetting="Polite" />
+            </Border>
+          </Grid>
+          <TextBlock x:Name="StatusDetail" Classes="hint" Text="启动后，这里会显示可以分享的地址。" AutomationProperties.LiveSetting="Polite" />
+          <Grid x:Name="PublicAddress" IsVisible="False" ColumnDefinitions="*,Auto" ColumnSpacing="7">
+            <TextBox x:Name="UrlBox" AutomationProperties.Name="公网地址" IsReadOnly="True" TextWrapping="Wrap" />
+            <Button Grid.Column="1" Classes="action" Click="CopyUrl" Content="复制地址" VerticalAlignment="Center" />
+          </Grid>
+        </StackPanel>
+      </Border>
+    </StackPanel>
+  </ScrollViewer>
+</Window>

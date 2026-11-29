@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { ArrowDownToLine, ArrowUpRight, Check, ChevronDown, CircleHelp, Copy, Globe, Monitor, Terminal } from 'lucide-react'
 import { toast, useBrowserTitle } from '../components/ui'
 import { Alert, AlertDescription } from '../components/ui/alert'
@@ -54,6 +54,13 @@ export function ClientCenter() {
   const { tenant } = useAccount()
   const [selectedPlatform, setPlatform] = useState<Platform>(detectPlatform)
   const platform = platforms[selectedPlatform]
+  const [params, setParams] = useSearchParams()
+  const [pairing] = useState(() => params.get('token'))
+
+  useEffect(() => {
+    // 配对码只在确认这一步有用，留在地址栏里会被浏览器历史和截图带走。
+    if (params.get('token')) setParams({}, { replace: true })
+  }, [params, setParams])
 
   return <main className="mx-auto grid w-full max-w-5xl gap-6">
     <header className="grid gap-2">
@@ -63,6 +70,7 @@ export function ClientCenter() {
     </header>
     <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(15rem,19rem)]">
       <div className="min-w-0 rounded-xl border bg-card">
+        {pairing && <PairingApproval tenantId={tenant?.id ?? null} tenantName={tenant?.name ?? null} owner={tenant?.role === 'owner' || gatewayPreview} pairing={pairing} />}
         <SetupStep number={1} title="下载客户端">
           <div className="flex flex-wrap items-center gap-2">
             <div className="relative">
@@ -87,6 +95,43 @@ export function ClientCenter() {
       </aside>
     </div>
   </main>
+}
+
+function PairingApproval({ tenantId, tenantName, owner, pairing }: { tenantId: string | null; tenantName: string | null; owner: boolean; pairing: string }) {
+  const [state, setState] = useState<'idle' | 'busy' | 'done' | 'failed'>('idle')
+  const [error, setError] = useState('')
+
+  async function approve() {
+    if (!tenantId) return
+    if (gatewayPreview) {
+      setState('done')
+      return
+    }
+    setState('busy')
+    setError('')
+    try {
+      await tunnelAccess.approvePairing(tenantId, pairing)
+      setState('done')
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : '确认失败，请在客户端重新发起登录。')
+      setState('failed')
+    }
+  }
+
+  return <section className="grid gap-3 border-b px-4 py-5 sm:gap-4 sm:px-6 sm:py-6">
+    <h2 className="text-base font-semibold">确认桌面客户端登录</h2>
+    {state === 'done'
+      ? <p className="flex items-start gap-2 text-sm"><Check className="mt-0.5 size-4 shrink-0 text-emerald-500" />已确认。回到客户端，它会自动拿到接入令牌并保存。</p>
+      : <>
+        {tenantId
+          ? <p className="text-sm text-muted-foreground">这台电脑将接入工作空间 <strong className="text-foreground">{tenantName}</strong>，确认后客户端自动拿到令牌，不需要复制粘贴。</p>
+          : <p className="text-sm text-muted-foreground">桌面客户端正在等这一步确认，不需要复制粘贴令牌。</p>}
+        {!tenantId && <p className="text-sm text-muted-foreground">登录后选择工作空间即可确认。</p>}
+        {tenantId && !owner && <p className="text-sm text-muted-foreground">只有工作空间所有者能确认客户端登录。</p>}
+        {tenantId && owner && <Button className="w-fit" disabled={state === 'busy'} onClick={() => void approve()}>{state === 'busy' ? '正在确认…' : '确认登录'}</Button>}
+        {error && <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert>}
+      </>}
+  </section>
 }
 
 function usesPowerShell(platform: Platform): boolean {
@@ -234,6 +279,9 @@ function TunnelSetup({ tenantId, owner, tcpEnabled, platform }: { tenantId: stri
       {setup && <TerminalCommand key={setup.token} command={`ftp login ${shellArgument(setup.token, usesPowerShell(platform))}`} label="复制登录命令">
         <code className="text-sm">ftp login &lt;令牌&gt;</code>
         <p className="text-sm text-muted-foreground">把登录命令粘贴到同一个终端。看到「已保存」就可以发布。</p>
+      </TerminalCommand>}
+      {setup && !gatewayPreview && <TerminalCommand command={setup.token} label="复制接入令牌">
+        <p className="text-sm text-muted-foreground">使用桌面客户端时，直接粘贴接入令牌。</p>
       </TerminalCommand>}
       {accessError && <Alert variant="destructive"><AlertDescription>{accessError}</AlertDescription></Alert>}
       {owner && ((!access && accessError) || access?.available === false) && <Button className="w-fit" variant="outline" size="sm" onClick={() => { setAccessError(''); setRefreshAccess(value => value + 1) }}>重新检查</Button>}

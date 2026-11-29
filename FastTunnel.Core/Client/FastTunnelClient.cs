@@ -71,6 +71,12 @@ public class FastTunnelClient : IFastTunnelClient
     /// <summary>登录令牌。MUX 连接同样要带上，否则服务端会拒收。</summary>
     public string Token => ClientConfig.Token;
 
+    /// <summary>Raised after an established control connection ends.</summary>
+    public event Action? Disconnected;
+
+    /// <summary>Raised when a connection attempt fails before the next retry.</summary>
+    public event Action? ConnectionFailed;
+
     public FastTunnelClient(
         ILogger<FastTunnelClient> logger,
         SwapHandler newCustomerHandler,
@@ -125,6 +131,7 @@ public class FastTunnelClient : IFastTunnelClient
 
                 connectionCts.Cancel();
                 await AwaitQuietlyAsync(receiving, heartbeat, rosterWatch);
+                Disconnected?.Invoke();
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
@@ -133,6 +140,7 @@ public class FastTunnelClient : IFastTunnelClient
             catch (Exception ex)
             {
                 _logger.LogError(ex.Message);
+                ConnectionFailed?.Invoke();
                 await Task.Delay(TimeSpan.FromSeconds(10), cancellationToken);
             }
         }

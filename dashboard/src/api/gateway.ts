@@ -322,6 +322,9 @@ export const tunnelAccess = {
   status: (tenantId: string, signal?: AbortSignal) => send<{ available: boolean; active: boolean }>(`tenants/${encodeURIComponent(tenantId)}/tunnel-access`, { signal }),
   issue: (tenantId: string, replace: boolean) => send<{ token: string; agentUrl: string }>(`tenants/${encodeURIComponent(tenantId)}/tunnel-access`, { method: 'POST', query: { replace: String(replace) } }),
   revoke: (tenantId: string) => send<void>(`tenants/${encodeURIComponent(tenantId)}/tunnel-access`, { method: 'DELETE' }),
+  /** 桌面客户端登录：门户里确认一次性配对码，令牌由客户端自己兑换，网页不接触令牌。 */
+  approvePairing: (tenantId: string, pairing: string) =>
+    send<{ approved: boolean }>(`tenants/${encodeURIComponent(tenantId)}/pairing/approve`, { method: 'POST', body: { pairing } }),
 }
 
 export function webTunnelCommand(localPort: string, hostname: string, custom = false): string {

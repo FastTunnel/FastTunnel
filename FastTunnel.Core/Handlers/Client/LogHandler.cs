@@ -6,6 +6,7 @@
 
 using System.Threading;
 using System.Threading.Tasks;
+using System;
 using FastTunnel.Core.Client;
 using FastTunnel.Core.Protocol;
 using Microsoft.Extensions.Logging;
@@ -16,6 +17,9 @@ public class LogHandler : IClientHandler
 {
     private readonly ILogger<LogHandler> _logger;
 
+    /// <summary>Receives decoded messages from the server.</summary>
+    public event Action<LogMessage>? MessageReceived;
+
     public LogHandler(ILogger<LogHandler> logger)
     {
         _logger = logger;
@@ -23,7 +27,7 @@ public class LogHandler : IClientHandler
 
     public async Task HandlerMsgAsync(FastTunnelClient cleint, string msg, CancellationToken cancellationToken)
     {
-        var text = msg;
+        var message = new LogMessage { Text = msg };
 
         // 新版为 {"text":"...","level":"..."}；旧服务端下发的是裸文本，直接透传。
         if (ControlProtocol.IsStructured(msg))
@@ -33,7 +37,7 @@ public class LogHandler : IClientHandler
                 var payload = System.Text.Json.JsonSerializer.Deserialize<LogMessage>(msg, ControlProtocol.JsonOptions);
                 if (payload != null && !string.IsNullOrEmpty(payload.Text))
                 {
-                    text = payload.Text;
+                    message = payload;
                 }
             }
             catch (System.Text.Json.JsonException)
@@ -42,7 +46,8 @@ public class LogHandler : IClientHandler
             }
         }
 
-        _logger.LogInformation(text.Replace("\n", string.Empty));
+        _logger.LogInformation(message.Text.Replace("\n", string.Empty));
+        MessageReceived?.Invoke(message);
         await Task.CompletedTask;
     }
 }

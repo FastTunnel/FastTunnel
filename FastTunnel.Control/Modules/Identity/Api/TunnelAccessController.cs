@@ -9,10 +9,12 @@ using FastTunnel.Control.Data;
 using FastTunnel.Control.Hosting;
 using FastTunnel.Control.Modules.Gateway.Domain;
 using FastTunnel.Control.Modules.Identity.Domain;
+using FastTunnel.Control.Modules.Identity.Infrastructure;
 using FastTunnel.Control.Modules.Network.Domain;
 using FastTunnel.Control.Shared;
 using FastTunnel.Control.Shared.Application;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
@@ -26,6 +28,9 @@ public sealed class TunnelAccessController(
     ControlOptions options, PlatformFlags flags, AuditWriter audit, IClock clock) : ControllerBase
 {
     internal const string Scope = "tunnel:connect";
+
+    /// <summary>配对码等待浏览器确认的窗口。超过就要在客户端重新发起，不给挂着不管的挑战续期。</summary>
+    private static readonly TimeSpan PairingLifetime = TimeSpan.FromMinutes(5);
 
     [Authorize(Policy = AuthSchemes.Any)]
     [HttpGet("v1/tenants/{tenantId}/tunnel-access")]
@@ -49,43 +54,13 @@ public sealed class TunnelAccessController(
             throw new ControlException("tunnel_access_unavailable", "平台尚未配置客户端接入节点", 503);
         }
 
-        var id = KeyId(tenant.Id);
-        var key = await db.AuthKeys.FindAsync([id], token);
-        var now = clock.UtcNow;
-        if (replace == false && key?.IsUsable(now) == true)
+        var key = await db.AuthKeys.FindAsync([KeyId(tenant.Id)], token);
+        if (replace == false && key?.IsUsable(clock.UtcNow) == true)
         {
             throw ControlException.Conflict("tunnel_access_exists", "已配置过客户端。使用原客户端，或在接入设置中更换配置。");
         }
 
-        var secret = KeyFormats.AgentPrefix + "tunnel_" + Convert.ToHexString(RandomNumberGenerator.GetBytes(24)).ToLowerInvariant();
-        if (key is null)
-        {
-            key = new AuthKey
-            {
-                Id = id, TenantId = tenant.Id, Kind = AuthKeyKind.Agent, Label = "公网隧道",
-                SecretDigest = KeyFormats.Digest(secret), SecretHint = secret[..16],
-                Scopes = [Scope], SingleUse = false, CreatedAt = now,
-            };
-            db.AuthKeys.Add(key);
-        }
-        else
-        {
-            key.SecretDigest = KeyFormats.Digest(secret);
-            key.SecretHint = secret[..16];
-            key.RevokedAt = null;
-            key.RevokedReason = null;
-        }
-        key.OwnerAccountId = tenant.OwnerAccountId;
-        key.CreatedByAccountId = tenant.OwnerAccountId;
-        audit.Record("tunnel_access.issue", tenant.Id, "auth_key", id, null);
-        try
-        {
-            await db.SaveChangesAsync(token);
-        }
-        catch (DbUpdateException error) when (error is DbUpdateConcurrencyException || DbConflicts.IsUniqueViolation(error))
-        {
-            throw ControlException.Conflict("tunnel_access_changed", "接入令牌已被其他操作修改，请重试");
-        }
+        var secret = await MintAsync(tenant, token);
         Response.Headers.CacheControl = "no-store";
         return Ok(new { token = secret, agentUrl });
     }
@@ -158,7 +133,156 @@ public sealed class TunnelAccessController(
             bandwidthLimit = tenant.MaxBandwidthMbps > 0 ? (long?)tenant.MaxBandwidthMbps * 125_000 : null });
     }
 
+    /// <summary>
+    /// 桌面客户端登录第一步：匿名申请一次性配对挑战。明文只回给发起的应用，库里留摘要；
+    /// 深链落点是门户 <c>/client</c>，用户在浏览器里登录后确认，应用再轮询兑换。
+    /// </summary>
+    [AllowAnonymous]
+    [HttpPost("v1/pairing/start")]
+    [EnableRateLimiting(RatePolicies.Public)]
+    public async Task<IActionResult> StartPairing(CancellationToken token)
+    {
+        if (!TrySettings(out _, out _))
+        {
+            throw new ControlException("tunnel_access_unavailable", "平台尚未配置客户端接入节点", 503);
+        }
+
+        var now = clock.UtcNow;
+        var pairing = Ids.Secret(32);
+        db.DeviceChallenges.Add(new DeviceChallenge
+        {
+            Id = Ids.New("chal"),
+            TokenDigest = CredentialDigests.Of(pairing),
+            ExpiresAt = now + PairingLifetime,
+            CreatedAt = now,
+            ClientIp = HttpContext.Connection.RemoteIpAddress?.ToString(),
+        });
+        await db.SaveChangesAsync(token);
+
+        Response.Headers.CacheControl = "no-store";
+        return Ok(new
+        {
+            pairing,
+            verifyUrl = AntiEnumeration.Link($"https://{options.Gateway.ConsoleDomain}", "client", pairing),
+            expiresIn = (int)PairingLifetime.TotalSeconds,
+        });
+    }
+
+    /// <summary>浏览器里由工作空间所有者批准配对。批准只把挑战绑到工作空间，令牌要等应用兑换时才签发。</summary>
+    [Authorize(Policy = AuthSchemes.Any)]
+    [HttpPost("v1/tenants/{tenantId}/pairing/approve")]
+    [EnableRateLimiting(RatePolicies.Write)]
+    public async Task<IActionResult> ApprovePairing(string tenantId, [FromBody] PairingRequest request, CancellationToken token)
+    {
+        var tenant = await RequireOwnerAsync(tenantId);
+        var challenge = await FindPairingAsync(request.Pairing, token);
+        challenge.Approve(tenant.OwnerAccountId, clock.UtcNow);
+        challenge.TenantId = tenant.Id;
+        audit.Record("tunnel_access.pairing", tenant.Id, "device_challenge", challenge.Id, null);
+        await db.SaveChangesAsync(token);
+        return Ok(new { approved = true });
+    }
+
+    /// <summary>
+    /// 应用轮询兑换：未批准回 202 让客户端继续等，批准后签发接入令牌并立刻消费挑战，
+    /// 同一条配对码第二次兑换拿不到任何东西。过期、失效、工作空间停用统一回 410，
+    /// 不让轮询方通过状态码区分挑战是「还没批准」还是「已经作废」。
+    /// </summary>
+    [AllowAnonymous]
+    [HttpPost("v1/pairing/poll")]
+    [EnableRateLimiting(RatePolicies.Public)]
+    public async Task<IActionResult> PollPairing([FromBody] PairingRequest request, CancellationToken token)
+    {
+        Response.Headers.CacheControl = "no-store";
+        var challenge = await db.DeviceChallenges
+            .FirstOrDefaultAsync(c => c.TokenDigest == CredentialDigests.Of(request.Pairing ?? string.Empty), token);
+        var now = clock.UtcNow;
+        if (challenge is null || challenge.ConsumedAt is not null || challenge.State is ChallengeState.Cancelled or ChallengeState.Consumed)
+        {
+            return StatusCode(StatusCodes.Status410Gone, Expired);
+        }
+        if (challenge.State == ChallengeState.Pending)
+        {
+            if (challenge.ExpiresAt > now)
+            {
+                return StatusCode(StatusCodes.Status202Accepted);
+            }
+            challenge.State = ChallengeState.Cancelled;
+            await db.SaveChangesAsync(token);
+            return StatusCode(StatusCodes.Status410Gone, Expired);
+        }
+        if (challenge.TenantId is null || !TrySettings(out var agentUrl, out _))
+        {
+            return StatusCode(StatusCodes.Status410Gone, Expired);
+        }
+        var tenant = await db.Tenants.SingleOrDefaultAsync(t => t.Id == challenge.TenantId
+            && t.Status == TenantStatus.Active && t.Owner!.Status == AccountStatus.Active, token);
+        if (tenant is null)
+        {
+            return StatusCode(StatusCodes.Status410Gone, Expired);
+        }
+
+        var secret = await MintAsync(tenant, token);
+        challenge.State = ChallengeState.Consumed;
+        challenge.ConsumedAt = clock.UtcNow;
+        audit.Record("tunnel_access.pairing_redeem", tenant.Id, "device_challenge", challenge.Id, null);
+        await db.SaveChangesAsync(token);
+        return Ok(new { token = secret, agentUrl });
+    }
+
     public sealed record ResolveRequest(string? Digest);
+
+    public sealed record PairingRequest(string? Pairing);
+
+    private static readonly object Expired = new { code = "pairing_expired", message = "配对已失效，请在客户端重新登录" };
+
+    private async Task<string> MintAsync(Tenant tenant, CancellationToken token)
+    {
+        var id = KeyId(tenant.Id);
+        var key = await db.AuthKeys.FindAsync([id], token);
+        var now = clock.UtcNow;
+        var secret = KeyFormats.AgentPrefix + "tunnel_" + Convert.ToHexString(RandomNumberGenerator.GetBytes(24)).ToLowerInvariant();
+        if (key is null)
+        {
+            key = new AuthKey
+            {
+                Id = id, TenantId = tenant.Id, Kind = AuthKeyKind.Agent, Label = "公网隧道",
+                SecretDigest = KeyFormats.Digest(secret), SecretHint = secret[..16],
+                Scopes = [Scope], SingleUse = false, CreatedAt = now,
+            };
+            db.AuthKeys.Add(key);
+        }
+        else
+        {
+            key.SecretDigest = KeyFormats.Digest(secret);
+            key.SecretHint = secret[..16];
+            key.RevokedAt = null;
+            key.RevokedReason = null;
+        }
+        key.OwnerAccountId = tenant.OwnerAccountId;
+        key.CreatedByAccountId = tenant.OwnerAccountId;
+        audit.Record("tunnel_access.issue", tenant.Id, "auth_key", id, null);
+        try
+        {
+            await db.SaveChangesAsync(token);
+        }
+        catch (DbUpdateException error) when (error is DbUpdateConcurrencyException || DbConflicts.IsUniqueViolation(error))
+        {
+            throw ControlException.Conflict("tunnel_access_changed", "接入令牌已被其他操作修改，请重试");
+        }
+        return secret;
+    }
+
+    private async Task<DeviceChallenge> FindPairingAsync(string? pairing, CancellationToken token)
+    {
+        var digest = CredentialDigests.Of(pairing ?? string.Empty);
+        var challenge = await db.DeviceChallenges.FirstOrDefaultAsync(c => c.TokenDigest == digest, token);
+        if (challenge is null)
+        {
+            throw ControlException.Validation("配对码无效，请在客户端重新发起登录");
+        }
+        return challenge;
+    }
 
     private async Task<Tenant> RequireOwnerAsync(string tenantId)
     {
