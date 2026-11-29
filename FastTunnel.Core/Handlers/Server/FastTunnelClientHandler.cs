@@ -132,11 +132,22 @@ public class FastTunnelClientHandler
 
             await handleClient(context, version);
         }
+        catch (Exception ex) when (IsClientGone(context, ex))
+        {
+            // 隧道客户端说断就断是常态（进程被杀、登录被拒后立刻退出、反代重启）。
+            // 记成错误会让每一次正常退出都刷一条堆栈，真正的故障反而被埋在里面。
+            logger.LogDebug(ex, "隧道客户端连接已断开 {RemoteIp}", context.Connection.RemoteIpAddress);
+        }
         catch (Exception ex)
         {
             logger.LogError(ex, "处理隧道客户端连接异常");
         }
     }
+
+    /// <summary>异常是否只说明「对端没走完关闭流程」——这类断开不需要告警。</summary>
+    internal static bool IsClientGone(HttpContext context, Exception error) =>
+        context.RequestAborted.IsCancellationRequested
+        || error is WebSocketException { WebSocketErrorCode: WebSocketError.ConnectionClosedPrematurely };
 
     /// <summary>
     /// WebSocket 承载的多路复用数据通道。

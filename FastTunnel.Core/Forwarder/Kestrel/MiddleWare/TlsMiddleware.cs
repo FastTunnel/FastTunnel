@@ -51,13 +51,23 @@ internal class TlsMiddleware
         var input = context.Transport.Input;
 
         ReadResult result;
-        while (true)
+        try
         {
-            result = await input.ReadAsync(context.ConnectionClosed);
-            if (!result.Buffer.IsEmpty || result.IsCompleted)
+            while (true)
             {
-                break;
+                result = await input.ReadAsync(context.ConnectionClosed);
+                if (!result.Buffer.IsEmpty || result.IsCompleted)
+                {
+                    break;
+                }
             }
+        }
+        catch (OperationCanceledException) when (context.ConnectionClosed.IsCancellationRequested)
+        {
+            // 对端在给出第一个字节前就断开（探活、扫描器、客户端被杀）：正常噪声，不是服务端故障
+            logger.LogDebug("连接在 TLS 分流读到首字节前已关闭 {Remote}", context.RemoteEndPoint);
+            await CloseQuietlyAsync(context);
+            return;
         }
 
         var buffer = result.Buffer;

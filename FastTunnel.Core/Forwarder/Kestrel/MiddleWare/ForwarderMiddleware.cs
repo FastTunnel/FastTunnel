@@ -277,8 +277,18 @@ internal class ForwarderMiddleware
         }
 
         // MUX 连接与 LogIn 消息可能并发到达，给一个短暂等待窗口
-        var client = await fastTunnelServer.WaitMuxClientAsync(
-            feat.MessageId, TimeSpan.FromSeconds(5), context.ConnectionClosed);
+        TunnelClient? client;
+        try
+        {
+            client = await fastTunnelServer.WaitMuxClientAsync(
+                feat.MessageId, TimeSpan.FromSeconds(5), context.ConnectionClosed);
+        }
+        catch (OperationCanceledException) when (context.ConnectionClosed.IsCancellationRequested)
+        {
+            // 等待期间对端就断了：与上面的「主动拒绝而不是抛异常」同理，抛出去只会让 Kestrel 记一条未处理异常
+            await CloseQuietlyAsync(context);
+            return;
+        }
 
         if (client == null || client.Credential?.CloudGrant is not null)
         {
@@ -286,6 +296,7 @@ internal class ForwarderMiddleware
             await CloseQuietlyAsync(context);
             return;
         }
+
 
         var session = new MuxSession(context.Transport, isServer: true, logger);
         client.AttachMux(session);
