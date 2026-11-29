@@ -6,11 +6,22 @@
 
 namespace FastTunnel.Core.Protocol;
 
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Primitives;
+
 public class ProtocolConst
 {
     public const string FASTTUNNEL_VERSION = "FT_VERSION";
     public const string FASTTUNNEL_MSGID = "FT_MSGID";
     public const string FASTTUNNEL_TOKEN = "FT_TOKEN";
+    internal const string TunnelVersionHeader = "X-FastTunnel-Version";
+    internal const string TunnelTokenHeader = "X-FastTunnel-Token";
+
+    internal static bool TryGetTunnelVersion(IHeaderDictionary headers, out StringValues version)
+        => headers.TryGetValue(TunnelVersionHeader, out version) || headers.TryGetValue(FASTTUNNEL_VERSION, out version);
+
+    internal static string GetTunnelToken(IHeaderDictionary headers)
+        => (headers.TryGetValue(TunnelTokenHeader, out var token) ? token : headers[FASTTUNNEL_TOKEN]).ToString();
     public const string HTTP_METHOD_SWAP = "PROXY";
 
     /// <summary>

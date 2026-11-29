@@ -61,6 +61,19 @@ public class ClientTokenValidatorTests
     }
 
     [Fact]
+    public void 反向代理支持的请求头通过校验()
+    {
+        var context = Context(null);
+        context.Request.Headers[ProtocolConst.TunnelTokenHeader] = "secret";
+        context.Request.Headers[ProtocolConst.TunnelVersionHeader] = "3.8.1";
+
+        Assert.True(ClientTokenValidator.TryValidate(context, new[] { "secret" }, out var matched));
+        Assert.Equal("secret", matched);
+        Assert.True(ProtocolConst.TryGetTunnelVersion(context.Request.Headers, out var version));
+        Assert.Equal("3.8.1", version.ToString());
+    }
+
+    [Fact]
     public void 多值Token头不能蒙混过关()
     {
         var multi = new StringValues(new[] { "secret", "extra" });

@@ -116,7 +116,7 @@ public class FastTunnelClientHandler
             }
 
             if (!context.WebSockets.IsWebSocketRequest
-                || !context.Request.Headers.TryGetValue(ProtocolConst.FASTTUNNEL_VERSION, out var version))
+                || !ProtocolConst.TryGetTunnelVersion(context.Request.Headers, out var version))
             {
                 await next();
                 return;
@@ -274,7 +274,7 @@ public class FastTunnelClientHandler
 
     private async Task<(bool Allowed, string? Token, ClientCredential? Credential)> ResolveTunnelCredentialAsync(HttpContext context)
     {
-        var token = context.Request.Headers[ProtocolConst.FASTTUNNEL_TOKEN].ToString();
+        var token = ProtocolConst.GetTunnelToken(context.Request.Headers);
         var access = context.RequestServices.GetService<ICloudTunnelAccess>();
         if (!token.StartsWith(ICloudTunnelAccess.TokenPrefix, StringComparison.Ordinal))
         {
@@ -533,7 +533,7 @@ public class FastTunnelClientHandler
     {
         matched = null;
         credential = null;
-        var supplied = context.Request.Headers[ProtocolConst.FASTTUNNEL_TOKEN].ToString();
+        var supplied = ProtocolConst.GetTunnelToken(context.Request.Headers);
         if (PeerInvites.IsInvite(supplied) || supplied.StartsWith(ICloudTunnelAccess.TokenPrefix, StringComparison.Ordinal))
             return false;
 

@@ -69,11 +69,10 @@ public sealed class ClientTokenDirectory
     {
         credential = null;
         var snapshot = Current();
-        var supplied = context.Request.Headers.TryGetValue(ProtocolConst.FASTTUNNEL_TOKEN, out var header)
-            ? header.ToString() : null;
+        var supplied = ProtocolConst.GetTunnelToken(context.Request.Headers);
 
         // 认得出主体就带上，认不出也不改变旧行为：没配置凭据时依旧放行匿名客户端
-        if (supplied != null && TryFind(supplied, out credential))
+        if (TryFind(supplied, out credential))
             return true;
 
         credential = null;

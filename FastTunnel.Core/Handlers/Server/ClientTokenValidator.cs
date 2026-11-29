@@ -29,12 +29,7 @@ public static class ClientTokenValidator
             return true;
         }
 
-        if (!context.Request.Headers.TryGetValue(ProtocolConst.FASTTUNNEL_TOKEN, out var supplied))
-        {
-            return false;
-        }
-
-        var value = supplied.ToString();
+        var value = ProtocolConst.GetTunnelToken(context.Request.Headers);
         if (value.Length == 0)
         {
             return false;

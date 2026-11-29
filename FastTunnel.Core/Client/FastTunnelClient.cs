@@ -153,8 +153,11 @@ public class FastTunnelClient : IFastTunnelClient
 
         // 与数据通道共用同一套证书策略：指纹固定 > 系统 CA > 显式允许不受信（仅开发）
         socket.Options.RemoteCertificateValidationCallback = TunnelCertificate.CreateCallback(Server, _logger);
-        socket.Options.SetRequestHeader(FastTunnelConst.FASTTUNNEL_VERSION, AssemblyUtility.GetVersion().ToString());
+        var version = AssemblyUtility.GetVersion().ToString();
+        socket.Options.SetRequestHeader(FastTunnelConst.FASTTUNNEL_VERSION, version);
+        socket.Options.SetRequestHeader(ProtocolConst.TunnelVersionHeader, version);
         socket.Options.SetRequestHeader(FastTunnelConst.FASTTUNNEL_TOKEN, ClientConfig.Token);
+        socket.Options.SetRequestHeader(ProtocolConst.TunnelTokenHeader, ClientConfig.Token);
         Interlocked.Exchange(ref _lastReceiveTicks, Environment.TickCount64);
 
         if (!Server.UseTls)

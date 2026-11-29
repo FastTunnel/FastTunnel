@@ -211,11 +211,14 @@ public sealed class MuxClient
 
         // 与控制通道同一套证书策略：指纹固定 > 系统 CA > 显式允许不受信（仅开发）
         socket.Options.RemoteCertificateValidationCallback = TunnelCertificate.CreateCallback(server, _logger);
-        socket.Options.SetRequestHeader(FastTunnelConst.FASTTUNNEL_VERSION, AssemblyUtility.GetVersion().ToString());
+        var version = AssemblyUtility.GetVersion().ToString();
+        socket.Options.SetRequestHeader(FastTunnelConst.FASTTUNNEL_VERSION, version);
+        socket.Options.SetRequestHeader(ProtocolConst.TunnelVersionHeader, version);
 
         if (!string.IsNullOrEmpty(_client.Token))
         {
             socket.Options.SetRequestHeader(FastTunnelConst.FASTTUNNEL_TOKEN, _client.Token);
+            socket.Options.SetRequestHeader(ProtocolConst.TunnelTokenHeader, _client.Token);
         }
 
         _logger.LogInformation("建立多路复用连接（WebSocket）{Uri}", uri);
