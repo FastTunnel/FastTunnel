@@ -50,8 +50,8 @@ Gitee: [FastTunnel](https://gitee.com/Hgui/FastTunnel)
 - [x] 客户端身份校验（Token）；命中的凭据绑定到会话，便于审计与封禁定位主体
 - [x] 访问来源 IP 白名单（`FastTunnel:WebAllowAccessIps`，支持 IP / CIDR）
 - [x] 真实访客 IP 还原：仅可信代理（`FastTunnel:TrustedProxyIps`）的转发头才被采信
-- [x] 违规熔断：命中黑名单立即返回 451、撤销映射、断开会话并保存审计记录
-- [x] 处置接口（`api/Abuse/*`）：封禁 / 解封 / 人工复核 / 匿名举报；自动系统不能直接永封
+- [x] 访问阻断：命中黑名单立即返回 451、撤销映射、断开会话并保存审计记录
+- [x] 阻断接口（`api/Abuse/*`）：阻断 / 解封 / 记录查询 / 审计；permanent 级别不自动到期
 - [x] 一户一 token（`FastTunnel:Clients`）：独立主体、域名授权、单会话强制；按 account 熔断不误伤他人
 - [x] 运维最小集：`/healthz`、`/metrics`（Prometheus 文本）、`api/Ops/Traffic` 按代理流量明细
 - [x] 按代理带宽统计与令牌桶限速（`FastTunnel:Bandwidth`），覆盖四条数据面
@@ -185,15 +185,14 @@ appsettings.json
 }
 ```
 > `WWW` 自定义域名需先解析到服务端，且不能是服务端 `WebDomain` 的子域；服务端会校验域名格式，
-> 并拒绝覆盖其它客户端已登记的映射。DNS 所有权验证（TXT 挑战）与 ICP 备案校验尚未实现，
+> 并拒绝覆盖其它客户端已登记的映射。DNS 所有权验证（TXT 挑战）尚未实现，
 > 需自行在接入流程中确认。端口转发默认关闭，需服务端显式设 `EnableForward: true`，
 > 并为每个 `RemotePort` 放行防火墙 / 容器端口映射。
 >
 > 服务端 `appsettings.json` 另有两个访问控制项：`WebAllowAccessIps`（访客来源 IP / CIDR 白名单，
 > 为空不限制）与 `TrustedProxyIps`（可信反代回源 IP / CIDR）。判定用的是还原后的真实访客 IP，
 > 不是访客可伪造的 `X-Forwarded-For`。外挂 nginx 做 TLS 终止时，nginx 需透传 `Host` 与
-> `X-Forwarded-For`，并把回源地址填进 `TrustedProxyIps`；配置示例见
-> `docs/content-compliance-plan-v0.1.md` 附录 A。
+> `X-Forwarded-For`，并把回源地址填进 `TrustedProxyIps`。
 
 #### v2 旧版客户端配置（已废弃，仅供迁移参考）
 

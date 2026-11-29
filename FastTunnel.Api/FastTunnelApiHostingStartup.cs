@@ -9,6 +9,7 @@ using System.Diagnostics;
 using System.Text;
 using FastTunnel.Api;
 using FastTunnel.Api.Filters;
+using FastTunnel.Api.Models;
 using FastTunnel.Core.Config;
 using FastTunnel.Core.Extensions;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
@@ -30,8 +31,11 @@ public class FastTunnelApiHostingStartup : IHostingStartup
 
         builder.ConfigureServices((webHostBuilderContext, services) =>
         {
-            services.AddControllers();
+            // 见 AotServiceRegistration 的同类改动：异常必须回成 ApiResponse 信封
+            services.AddControllers(options => options.Filters.AddService<CustomExceptionFilterAttribute>())
+                .AddFastTunnelApiJson();
             services.AddAuthorization();
+            services.AddHttpContextAccessor();
             var serverOptions = webHostBuilderContext.Configuration.GetSection("FastTunnel").Get<DefaultServerConfig>();
             if (serverOptions.Api?.JWT != null)
             {

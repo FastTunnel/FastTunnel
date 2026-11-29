@@ -15,12 +15,9 @@ using Microsoft.Extensions.Logging;
 namespace FastTunnel.Core.Security;
 
 /// <summary>
-/// 违规命中的处置编排。顺序不可颠倒（合规方案 §6.4）：
+/// 阻断命中的处置编排。顺序不可颠倒：
 /// ① 立封禁标记 → ② 关联域名一并拉黑 → ③ 摘映射 / 停监听 / 关 mux / 断控制面
-/// → ④ 保存证据与访问日志 → ⑤ 进入人工复核队列（日志告警）。
-///
-/// 自动系统只能做到「熔断 + 留证」：Ban 一律创建 Block 级别记录，
-/// 永久封禁与上报必须经 <see cref="Review"/> 人工确认，复核接口是唯一升级路径。
+/// → ④ 保存证据与访问日志（日志告警）。
 /// </summary>
 public sealed class BanService
 {
@@ -47,15 +44,6 @@ public sealed class BanService
         }
 
         var level = command.RequestedLevel;
-        string? downgradedFrom = null;
-        if (level == BanLevel.Permanent)
-        {
-            // 自动系统不得直接永封；必须由人工复核确认后升级
-            level = BanLevel.Block;
-            downgradedFrom = nameof(BanLevel.Permanent);
-            logger.LogWarning("拒绝直接创建永久封禁，已降级为熔断：{Type}（主体指纹 {Subject}）",
-                command.SubjectType, normalized);
-        }
 
         var groupId = Guid.NewGuid().ToString("N");
         var primary = new BanRecord
@@ -64,7 +52,6 @@ public sealed class BanService
             SubjectType = command.SubjectType,
             Subject = command.Subject,
             Level = level,
-            ReviewState = ReviewState.Pending,
             RuleId = command.RuleId,
             Score = command.Score,
             EvidenceId = command.EvidenceId,
@@ -110,11 +97,10 @@ public sealed class BanService
         // ④ 留证
         audit.Write(NewEntry("ban", command, primary,
             $"hosts={hosts.Count};addedHosts={affectedHosts};disconnected={disconnected};"
-            + "chain=mark->unmap->disconnect->evidence->review"));
+            + "chain=mark->unmap->disconnect->evidence"));
 
-        // ⑤ 复核队列由 ReviewState=Pending 天然形成；这里只发告警，不做自动上报
         logger.LogWarning(
-            "熔断完成 BanId={BanId} Type={Type} Level={Level} Hosts={Hosts} Clients={Clients} RuleId={RuleId} EvidenceId={EvidenceId} Operator={Operator}，等待人工复核",
+            "熔断完成 BanId={BanId} Type={Type} Level={Level} Hosts={Hosts} Clients={Clients} RuleId={RuleId} EvidenceId={EvidenceId} Operator={Operator}",
             primary.Id, primary.SubjectType, primary.Level, hosts.Count, disconnected,
             primary.RuleId, primary.EvidenceId, primary.Operator);
 
@@ -124,12 +110,11 @@ public sealed class BanService
             Record = primary,
             AffectedHosts = affectedHosts,
             DisconnectedClients = disconnected,
-            DowngradedFrom = downgradedFrom,
         };
     }
 
-    /// <summary>解封：整组（主体 + 关联域名）一起移除，并写复核留痕。</summary>
-    public BanResult Unban(BanSubjectType subjectType, string subject, string? reviewer, string? reason)
+    /// <summary>解封：整组（主体 + 关联域名）一起移除，并写审计留痕。</summary>
+    public BanResult Unban(BanSubjectType subjectType, string subject, string? operatorName, string? reason)
     {
         var normalized = BanRegistry.NormalizeSubject(subjectType, subject);
         if (normalized.Length == 0)
@@ -147,71 +132,13 @@ public sealed class BanService
             Action = "unban",
             Host = subjectType == BanSubjectType.Host ? normalized : null,
             TokenFingerprint = subjectType == BanSubjectType.Token ? normalized : null,
-            Operator = reviewer,
+            Operator = operatorName,
             Detail = reason,
         });
 
         logger.LogInformation("解封完成 Type={Type} Operator={Operator} Reason={Reason}",
-            subjectType, reviewer, reason);
+            subjectType, operatorName, reason);
         return new BanResult { Success = true };
-    }
-
-    /// <summary>人工复核。驳回即整组解封，确认后可升级为永久封禁。</summary>
-    public BanResult Review(string id, ReviewState state, string reviewer, string? note, bool elevate)
-    {
-        if (state == ReviewState.Pending)
-        {
-            return BanResult.Fail("复核结果必须是 Confirmed 或 Rejected");
-        }
-
-        var record = registry.Review(id, state, reviewer, note, elevate);
-        if (record == null)
-        {
-            return BanResult.Fail("未找到该封禁记录");
-        }
-
-        audit.Write(new AuditEntry
-        {
-            Action = "review",
-            BanId = record.Id,
-            GroupId = record.GroupId,
-            Host = record.SubjectType == BanSubjectType.Host ? record.Subject : null,
-            TokenFingerprint = record.SubjectType == BanSubjectType.Token ? record.Subject : null,
-            Level = record.Level.ToString(),
-            Operator = reviewer,
-            Detail = $"state={state};elevate={elevate};note={note}",
-        });
-
-        return new BanResult { Success = true, Record = record };
-    }
-
-    /// <summary>举报受理：只记录并进入待复核队列，绝不自动封禁（方案 §9）。</summary>
-    public string Report(ReportCommand command)
-    {
-        var host = BanRegistry.NormalizeSubject(BanSubjectType.Host, command.Host);
-        var record = registry.Add(new BanRecord
-        {
-            SubjectType = BanSubjectType.Host,
-            Subject = command.Host,
-            Level = BanLevel.Observe,
-            ReviewState = ReviewState.Pending,
-            Reason = command.Reason,
-            Operator = "report",
-        });
-
-        audit.Write(new AuditEntry
-        {
-            Action = "report",
-            ClientIp = command.ClientIp,
-            Host = host,
-            Path = command.Path,
-            BanId = record.Id,
-            GroupId = record.GroupId,
-            Detail = $"contact={command.Contact};reason={command.Reason}",
-        });
-
-        logger.LogInformation("收到举报 ReportId={Id} Host={Host}（未自动处置，等待人工复核）", record.Id, host);
-        return record.Id;
     }
 
     private IEnumerable<Models.TunnelClient> FindAffectedClients(BanSubjectType type, string normalized)

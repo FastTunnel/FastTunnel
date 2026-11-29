@@ -173,7 +173,9 @@ public class LoginHandler : ILoginHandler
             if (!HostNameValidator.TryNormalizeSubDomain(item.SubDomain, out var subDomain))
             {
                 logger.LogWarning("拒绝非法子域名 {SubDomain}（客户端 {RemoteIp}）", item.SubDomain, client.RemoteIpAddress);
-                await SendLogAsync(client.webSocket, $"  HTTP   | 子域名非法，已跳过：{item.SubDomain}", CancellationToken.None);
+                await SendLogAsync(client.webSocket,
+                    $"  HTTP   | {(string.IsNullOrWhiteSpace(item.SubDomain) ? "未配置 SubDomain，已跳过该 Web 映射" : $"子域名非法，已跳过：{item.SubDomain}")}",
+                    CancellationToken.None);
                 continue;
             }
 
@@ -228,7 +230,7 @@ public class LoginHandler : ILoginHandler
 
     /// <summary>
     /// 自定义域名先过语法、平台域边界和运营黑名单，再进路由表。
-    /// DNS 所有权验证（TXT 挑战）与 ICP 备案查询不在这里做，见合规方案 S0。
+    /// DNS 所有权验证（TXT 挑战）不在这里做。
     /// </summary>
     private static bool TryValidateCustomDomain(
         string raw, string rootDomain, string[]? blacklist, out string host, out string reason)

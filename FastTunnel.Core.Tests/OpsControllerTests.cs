@@ -8,6 +8,7 @@ using System;
 using System.Collections.Generic;
 using System.Security.Claims;
 using FastTunnel.Api.Controllers;
+using FastTunnel.Api.Models;
 using FastTunnel.Core.Config;
 using FastTunnel.Core.Metrics;
 using FastTunnel.Core.Security;
@@ -46,11 +47,12 @@ public class OpsControllerTests
             Server = new FastTunnelServer(NullLogger<FastTunnelServer>.Instance, Monitor);
             Meter = new TrafficMeter(NullLogger<TrafficMeter>.Instance, Monitor);
             Directory = new ClientTokenDirectory(NullLogger<ClientTokenDirectory>.Instance, Monitor);
-            Controller = new OpsController(Server, Meter, Directory, Monitor)
+            var httpContext = new DefaultHttpContext { User = new ClaimsPrincipal() };
+            Controller = new OpsController(Server, Meter, Directory, Monitor, new FakeHttpContextAccessor(httpContext))
             {
                 ControllerContext = new ControllerContext
                 {
-                    HttpContext = new DefaultHttpContext { User = new ClaimsPrincipal() },
+                    HttpContext = httpContext,
                 },
             };
         }
@@ -76,7 +78,8 @@ public class OpsControllerTests
 
         var result = Assert.IsType<OkObjectResult>(h.Controller.Health());
         Assert.Equal(200, result.StatusCode);
-        var text = System.Text.Json.JsonSerializer.Serialize(result.Value);
+        var text = System.Text.Json.JsonSerializer.Serialize(
+            (HealthResponseView)result.Value, ApiJsonContext.Default.HealthResponseView);
         Assert.Contains("\"status\":\"ok\"", text);
         Assert.Contains("\"requestsTotal\":1", text);
         Assert.Contains("\"named\":1", text);

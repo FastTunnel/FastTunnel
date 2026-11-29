@@ -28,6 +28,7 @@ namespace FastTunnel.Core.Security;
 public sealed class PeerRegistry
 {
     private const int MaxPendingTickets = 64;
+    private const int MaxGrantsPerPeer = 64;
 
     private static JsonSerializerOptions JsonOptions => AppJsonContext.Default.Options;
 
@@ -153,7 +154,9 @@ public sealed class PeerRegistry
     /// <summary>恢复一台已吊销设备，凭据不变。</summary>
     public bool Restore(string id) => SetEnabled(id, true);
 
-    /// <summary>彻底删除设备记录。</summary>
+    /// <summary>
+    /// 彻底删除设备记录。别人指向它的授权一并清掉，避免设备编号被新入网的机器继承后串门。
+    /// </summary>
     public bool Remove(string id)
     {
         lock (gate)
@@ -162,11 +165,163 @@ public sealed class PeerRegistry
             if (!snapshot.ById.ContainsKey(key))
                 return false;
 
-            Volatile.Write(ref snapshot, PeerSnapshot.Create(snapshot.Peers.Where(x => x.Id != key).ToList()));
+            var peers = snapshot.Peers.Where(x => x.Id != key).ToList();
+            for (var i = 0; i < peers.Count; i++)
+                if (peers[i].Grants.Any(x => x.Visitor == key))
+                    peers[i].Grants = [.. peers[i].Grants.Where(x => x.Visitor != key)];
+
+            Volatile.Write(ref snapshot, PeerSnapshot.Create(peers));
             lastSeen.TryRemove(key, out _);
             Save();
             return true;
         }
+    }
+
+    /// <summary>
+    /// 新增或覆盖一条授权：<c>providerId</c> 这台设备允许 <c>visitorId</c> 访问 <c>ports</c>。
+    /// 省略 ports 即 <c>*</c>（全部端口，含 L3 组网）。两端都必须已在台账里且未被吊销。
+    /// </summary>
+    public bool Allow(string? providerId, string? visitorId, string? ports = null)
+    {
+        var provider = Normalize(providerId);
+        var visitor = Normalize(visitorId);
+        if (provider.Length == 0 || visitor.Length == 0)
+            throw new InvalidOperationException("提供端与访客的主体编号都不能为空");
+        if (!PeerProtocol.IsName(provider))
+            throw new InvalidOperationException($"提供端编号无效：{providerId}");
+        if (!PeerProtocol.IsName(visitor))
+            throw new InvalidOperationException($"访客编号无效：{visitorId}");
+        if (provider == visitor)
+            throw new InvalidOperationException("授权是给别的设备访问自己，不能填同一个编号");
+
+        var spec = string.IsNullOrWhiteSpace(ports) ? "*" : ports.Trim();
+        if (PeerPortPolicy.Parse(spec) == null)
+            throw new InvalidOperationException($"端口写法无效：{ports}，支持 80、22,3389、8000-8100 或 *");
+
+        lock (gate)
+        {
+            var record = RequireEnabled(provider, "提供端");
+            RequireEnabled(visitor, "访客");
+
+            var kept = record.Grants.Where(x => x.Visitor != visitor).ToList();
+            if (kept.Count >= MaxGrantsPerPeer)
+                throw new InvalidOperationException($"单台设备的授权数已达上限 {MaxGrantsPerPeer}，请先撤销不再使用的授权");
+
+            kept.Add(new PeerGrant { Visitor = visitor, Ports = spec, GrantedAt = DateTimeOffset.UtcNow });
+            // 列表整体替换：认证热路径在锁外读 Grants，不能原地增删
+            record.Grants = kept;
+            Volatile.Write(ref snapshot, PeerSnapshot.Create(snapshot.Peers.ToList()));
+            Save();
+
+            logger.LogInformation("已授权 {Provider} 向 {Visitor} 开放端口 {Ports}", provider, visitor, spec);
+            return true;
+        }
+    }
+
+    /// <summary>撤销某个访客对本设备的全部授权。</summary>
+    public bool Disallow(string? providerId, string? visitorId)
+    {
+        var provider = Normalize(providerId);
+        var visitor = Normalize(visitorId);
+        lock (gate)
+        {
+            if (!snapshot.ById.TryGetValue(provider, out var record)
+                || !record.Grants.Any(x => x.Visitor == visitor))
+                return false;
+
+            record.Grants = [.. record.Grants.Where(x => x.Visitor != visitor)];
+            Volatile.Write(ref snapshot, PeerSnapshot.Create(snapshot.Peers.ToList()));
+            Save();
+            logger.LogInformation("已撤销 {Provider} 对 {Visitor} 的授权", provider, visitor);
+            return true;
+        }
+    }
+
+    /// <summary>本设备作为提供端，已开放给哪些访客（任一端被吊销的授权不显示）。</summary>
+    public IReadOnlyList<PeerAccess> GrantsFrom(string? providerId)
+    {
+        var current = Current;
+        return Normalize(providerId) is { Length: > 0 } key && current.ById.TryGetValue(key, out var record) && record.Enabled
+            ? [.. current.GrantsOf(key).Where(x => current.IsLive(key, x.Visitor)).Select(x => new PeerAccess(x.Visitor, x.Ports))]
+            : [];
+    }
+
+    /// <summary>本设备作为访客，能访问哪些提供端。</summary>
+    public IReadOnlyList<PeerAccess> GrantsTo(string? visitorId)
+    {
+        var current = Current;
+        return Normalize(visitorId) is { Length: > 0 } key && current.ById.TryGetValue(key, out var self) && self.Enabled
+            ? current.SoughtBy(key)
+            : [];
+    }
+
+    /// <summary>
+    /// 提供端是否授权过这个访客（不看端口）。配对时还没有端口信息：端口粒度由提供端
+    /// 客户端按同一份台账把关（它才是拨本机端口的一方），服务端负责设备级的准入与吊销即时生效。
+    /// </summary>
+    public bool HasGrant(string? providerId, string? visitorId) => FindGrant(providerId, visitorId) != null;
+
+    /// <summary>
+    /// 访客能否与提供端建立 L3 组网链路。三层通道一旦建成就能送到任意端口，
+    /// 所以只有覆盖全端口段的授权才放行组网；按端口授权的设备只走 L4 定向隧道。
+    /// </summary>
+    public bool AllowsNetwork(string? providerId, string? visitorId)
+        => FindGrant(providerId, visitorId) is { } grant
+            && PeerPortPolicy.Parse(grant.Ports) is { } policy && policy.Allows(1) && policy.Allows(65535);
+
+    /// <summary>
+    /// 设备是否已在台账里且未被吊销。默认隔离只接管入网设备：服务端 <c>Clients</c> 表里手写的
+    /// 老客户端没有台账记录，继续沿用它自己配置的访客名单。
+    /// </summary>
+    public bool IsEnrolled(string? id)
+    {
+        var current = Current;
+        return Normalize(id) is { Length: > 0 } key && current.ById.TryGetValue(key, out var record) && record.Enabled;
+    }
+
+    private PeerGrant? FindGrant(string? providerId, string? visitorId)
+    {
+        var current = Current;
+        if (Normalize(providerId) is not { Length: > 0 } provider
+            || Normalize(visitorId) is not { Length: > 0 } visitor)
+            return null;
+
+        return current.IsLive(provider, visitor)
+            ? current.GrantsOf(provider).FirstOrDefault(x => x.Visitor == visitor)
+            : null;
+    }
+
+    /// <summary>
+    /// 台账文件可能被管理员手改或服务端 CLI 写过，读入时按与 Allow 相同的规则收敛：
+    /// 编号归一化、端口写法必须可解析、去掉自授权与重复访客，超出上限的尾部丢弃。
+    /// </summary>
+    private List<PeerGrant> Sanitize(PeerRecord record)
+    {
+        var grants = new List<PeerGrant>();
+        foreach (var grant in record.Grants ?? [])
+        {
+            grant.Visitor = Normalize(grant.Visitor);
+            grant.Ports = string.IsNullOrWhiteSpace(grant.Ports) ? "*" : grant.Ports.Trim();
+            if (grant.Visitor.Length == 0 || grant.Visitor == record.Id
+                || PeerPortPolicy.Parse(grant.Ports) == null
+                || grants.Any(x => x.Visitor == grant.Visitor)
+                || grants.Count >= MaxGrantsPerPeer)
+                continue;
+
+            grants.Add(grant);
+        }
+
+        return grants;
+    }
+
+    private PeerRecord RequireEnabled(string id, string role)
+    {
+        if (!snapshot.ById.TryGetValue(id, out var record))
+            throw new InvalidOperationException($"{role} {id} 不在入网台账里，先用 p2p-enroll 签发入网码");
+        if (!record.Enabled)
+            throw new InvalidOperationException($"{role} {id} 已吊销，先恢复再改授权");
+
+        return record;
     }
 
     /// <summary>记一次上线。只改内存，随下一次结构性变更一起落盘，避免连接风暴反复写文件。</summary>
@@ -351,6 +506,7 @@ public sealed class PeerRegistry
                     continue;
 
                 record.Name = string.IsNullOrWhiteSpace(record.Name) ? record.Id : record.Name;
+                record.Grants = Sanitize(record);
                 if (record.LastSeen > record.EnrolledAt)
                     lastSeen[record.Id] = record.LastSeen;
                 peers.Add(record);
@@ -433,7 +589,31 @@ public sealed class PeerRecord
 
     /// <summary>L3 组网分配的虚拟 IPv4；未启用组网或尚未分配时为空。旧台账文件里没有这个字段，读入后按需补发。</summary>
     public string? VirtualIp { get; set; }
+
+    /// <summary>
+    /// 本设备作为提供端已开放给哪些访客。默认空 = 谁都不能连（默认隔离）；
+    /// 旧台账文件没有这个字段，读入后就是空列表。列表只整体替换、不原地改，读侧无需加锁。
+    /// </summary>
+    public List<PeerGrant> Grants { get; set; } = [];
 }
+
+/// <summary>
+/// 一条 P2P 授权：访客主体编号 + 允许的端口。写法同客户端 <c>Share</c> 的 Ports
+/// （<c>80</c>、<c>22,3389</c>、<c>8000-8100</c>、<c>*</c>）；<c>*</c> 同时打开 L3 组网。
+/// </summary>
+public sealed class PeerGrant
+{
+    /// <summary>被授权的访客主体编号（归一化小写）。</summary>
+    public string Visitor { get; set; } = "";
+
+    /// <summary>允许的端口集合；省略时按 <c>*</c> 处理。</summary>
+    public string Ports { get; set; } = "*";
+
+    public DateTimeOffset GrantedAt { get; set; }
+}
+
+/// <summary>授权视图里的一条：对端主体编号与允许的端口。</summary>
+public sealed record PeerAccess(string Peer, string Ports);
 
 /// <summary>待用入网码。只存码指纹，明文码不落台账也不落文件。</summary>
 public sealed class EnrollTicket
@@ -472,6 +652,24 @@ public sealed class PeerSnapshot
         Peers = peers.OrderByDescending(x => x.EnrolledAt).ToArray();
         ById = peers.ToDictionary(x => x.Id, x => x, StringComparer.OrdinalIgnoreCase);
         var byToken = new Dictionary<string, PeerRecord>(StringComparer.Ordinal);
+        // 授权索引只在台账变更时重建一次，配对热路径只做两次字典查找；
+        // 吊销中的设备不进索引，所以撤销一条授权与吊销一台设备同样立即生效。
+        var grants = new Dictionary<string, IReadOnlyList<PeerGrant>>(StringComparer.OrdinalIgnoreCase);
+        var sought = new Dictionary<string, List<PeerAccess>>(StringComparer.OrdinalIgnoreCase);
+        foreach (var peer in peers.Where(x => x.Enabled && x.Grants.Count > 0))
+        {
+            grants[peer.Id] = [.. peer.Grants];
+            foreach (var grant in peer.Grants)
+            {
+                if (!sought.TryGetValue(grant.Visitor, out var visitors))
+                    sought[grant.Visitor] = visitors = [];
+                visitors.Add(new PeerAccess(peer.Id, grant.Ports));
+            }
+        }
+
+        Grants = grants;
+        Sought = sought;
+
         foreach (var peer in peers.Where(x => x.Enabled && x.TokenFingerprint.Length > 0))
             byToken[peer.TokenFingerprint] = peer;
         ByToken = byToken;
@@ -482,6 +680,23 @@ public sealed class PeerSnapshot
     internal IReadOnlyDictionary<string, PeerRecord> ById { get; }
 
     private IReadOnlyDictionary<string, PeerRecord> ByToken { get; }
+
+    private IReadOnlyDictionary<string, IReadOnlyList<PeerGrant>> Grants { get; }
+
+    private IReadOnlyDictionary<string, List<PeerAccess>> Sought { get; }
+
+    /// <summary>两端都已在台账里且都未吊销。</summary>
+    internal bool IsLive(string provider, string visitor)
+        => ById.TryGetValue(provider, out var source) && source.Enabled
+            && ById.TryGetValue(visitor, out var target) && target.Enabled;
+
+    /// <summary>某台提供端已开放给谁的授权；该设备被吊销时为空。</summary>
+    internal IReadOnlyList<PeerGrant> GrantsOf(string provider)
+        => Grants.TryGetValue(provider, out var list) ? list : [];
+
+    /// <summary>某台访客被授权访问哪些提供端。</summary>
+    internal IReadOnlyList<PeerAccess> SoughtBy(string visitor)
+        => Sought.TryGetValue(visitor, out var list) ? list : [];
 
     internal static PeerSnapshot Create(IReadOnlyList<PeerRecord> peers) => new(peers.ToList());
 

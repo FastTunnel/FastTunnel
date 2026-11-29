@@ -11,7 +11,14 @@ internal sealed class PeerBroker
     private readonly Dictionary<(string Id, bool Test), int> open = new();
     private int total;
 
-    internal async Task RunAsync(HttpContext context, PeerIdentity credential, Func<PeerIdentity, bool> authorized)
+    /// <summary>
+    /// 一条 P2P 通道的服务端中继。
+    /// <paramref name="authorized"/> 判定单个主体是否仍可入网（凭据有效、未被吊销），
+    /// <paramref name="granted"/> 判定这一对主体之间的授权是否仍然存在——默认隔离下
+    /// 后者由入网台账把关，撤销授权后进行中的通道在下一次复检时关闭。
+    /// </summary>
+    internal async Task RunAsync(HttpContext context, PeerIdentity credential, Func<PeerIdentity, bool> authorized,
+        Func<PeerIdentity, PeerIdentity, string, bool> granted)
     {
         var service = context.Request.Headers[PeerProtocol.Service].ToString();
         var provider = context.Request.Headers[PeerProtocol.Provider].ToString();
@@ -60,7 +67,7 @@ internal sealed class PeerBroker
             else
             {
                 await VisitAsync((provider.ToUpperInvariant(), service, owner.Test), socket, credential, direct,
-                    authorized, context.RequestAborted);
+                    authorized, granted, context.RequestAborted);
             }
         }
         catch (WebSocketException)
@@ -124,7 +131,8 @@ internal sealed class PeerBroker
     }
 
     private async Task VisitAsync((string, string, bool) key, WebSocket visitor, PeerIdentity credential,
-        string direct, Func<PeerIdentity, bool> authorized, CancellationToken token)
+        string direct, Func<PeerIdentity, bool> authorized,
+        Func<PeerIdentity, PeerIdentity, string, bool> granted, CancellationToken token)
     {
         Slot? slot;
         lock (gate)
@@ -133,7 +141,8 @@ internal sealed class PeerBroker
                 !candidate.Claimed.Task.IsCompleted
                 && candidate.FirstRead?.IsCompleted != true
                 && candidate.Allowed.Contains(credential.Id, StringComparer.OrdinalIgnoreCase)
-                && authorized(candidate.Credential));
+                && authorized(candidate.Credential)
+                && granted(candidate.Credential, credential, key.Item2));
             slot?.Claimed.TrySetResult();
         }
 
@@ -154,7 +163,7 @@ internal sealed class PeerBroker
             using var visitorWrite = new SemaphoreSlim(1);
             var uplink = CopyAsync(visitor, slot.Socket, providerWrite, session.Token);
             var downlink = CopyAsync(slot.Socket, visitor, visitorWrite, session.Token, slot);
-            var authorization = MonitorAsync(slot.Credential, credential, authorized, session.Token);
+            var authorization = MonitorAsync(slot.Credential, credential, key.Item2, authorized, granted, session.Token);
             try
             {
                 var finished = await Task.WhenAny(uplink, downlink, authorization);
@@ -188,10 +197,11 @@ internal sealed class PeerBroker
         finally { sendGate.Release(); }
     }
 
-    private static async Task MonitorAsync(PeerIdentity provider, PeerIdentity visitor,
-        Func<PeerIdentity, bool> authorized, CancellationToken token)
+    private static async Task MonitorAsync(PeerIdentity provider, PeerIdentity visitor, string service,
+        Func<PeerIdentity, bool> authorized, Func<PeerIdentity, PeerIdentity, string, bool> granted,
+        CancellationToken token)
     {
-        while (authorized(provider) && authorized(visitor))
+        while (authorized(provider) && authorized(visitor) && granted(provider, visitor, service))
         {
             var interval = CheckInterval(visitor, CheckInterval(provider, TimeSpan.FromSeconds(10)));
             await Task.Delay(interval, token);

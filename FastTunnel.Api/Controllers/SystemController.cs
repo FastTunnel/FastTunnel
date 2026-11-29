@@ -8,7 +8,9 @@ using System;
 using System.Linq;
 using FastTunnel.Api.Models;
 using FastTunnel.Core.Server;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace FastTunnel.Api.Controllers
 {
@@ -16,7 +18,8 @@ namespace FastTunnel.Api.Controllers
     {
         readonly FastTunnelServer fastTunnelServer;
 
-        public SystemController(FastTunnelServer fastTunnelServer)
+        public SystemController(FastTunnelServer fastTunnelServer, IHttpContextAccessor accessor)
+            : base(accessor)
         {
             this.fastTunnelServer = fastTunnelServer;
         }
@@ -40,14 +43,9 @@ namespace FastTunnel.Api.Controllers
         [HttpGet]
         public ApiResponse GetResponseTempList()
         {
-            ApiResponse.data = new
-            {
-                Count = fastTunnelServer.ResponseTasks.Count,
-                Rows = fastTunnelServer.ResponseTasks.Select(x => new
-                {
-                    x.Key
-                })
-            };
+            ApiResponse.data = new ResponseTaskListView(
+                fastTunnelServer.ResponseTasks.Count,
+                fastTunnelServer.ResponseTasks.Select(x => new KeyRowView(x.Key)).ToArray());
 
             return ApiResponse;
         }
@@ -60,18 +58,14 @@ namespace FastTunnel.Api.Controllers
         public ApiResponse GetAllWebList()
         {
             var webs = fastTunnelServer.SnapshotWebs();
-            ApiResponse.data = new
-            {
-                Count = webs.Length,
-                Rows = webs.Select(x => new
-                {
+            ApiResponse.data = new WebMappingListView(
+                webs.Length,
+                webs.Select(x => new WebMappingRowView(
                     x.Host,
                     x.WebConfig.LocalIp,
                     x.WebConfig.LocalPort,
                     x.WebConfig.Group,
-                    GroupMembers = x.GroupRef?.MemberCount ?? 1,
-                })
-            };
+                    x.GroupRef?.MemberCount ?? 1)).ToArray());
 
             return ApiResponse;
         }
@@ -83,7 +77,9 @@ namespace FastTunnel.Api.Controllers
         [HttpGet]
         public ApiResponse GetServerOption()
         {
-            ApiResponse.data = fastTunnelServer.ServerOption;
+            // 直接回 CurrentValue：以前写的是 ServerOption 这个 IOptionsMonitor 本身，
+            // 反射序列化时它恰好带出一个 currentValue 属性，NativeAOT 下则整个查不到元数据、回成空 body。
+            ApiResponse.data = fastTunnelServer.ServerOption.CurrentValue;
             return ApiResponse;
         }
 
@@ -94,12 +90,13 @@ namespace FastTunnel.Api.Controllers
         [HttpGet]
         public ApiResponse GetAllForwardList()
         {
-            ApiResponse.data = new
-            {
-                Count = fastTunnelServer.ForwardList.Count,
-                Rows = fastTunnelServer.ForwardList.Select(x => new { x.Key, x.Value.SSHConfig.LocalIp, x.Value.SSHConfig.LocalPort, x.Value.SSHConfig.RemotePort })
-
-            };
+            ApiResponse.data = new ForwardMappingListView(
+                fastTunnelServer.ForwardList.Count,
+                fastTunnelServer.ForwardList.Select(x => new ForwardMappingRowView(
+                    x.Key,
+                    x.Value.SSHConfig.LocalIp,
+                    x.Value.SSHConfig.LocalPort,
+                    x.Value.SSHConfig.RemotePort)).ToArray());
 
             return ApiResponse;
         }

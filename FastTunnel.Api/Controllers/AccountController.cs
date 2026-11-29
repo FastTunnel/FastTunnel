@@ -9,10 +9,13 @@ using System.Collections.Generic;
 using System.IdentityModel.Tokens.Jwt;
 using System.Linq;
 using System.Security.Claims;
+using System.Text;
 using FastTunnel.Api.Models;
 using FastTunnel.Core.Config;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
 
@@ -22,7 +25,8 @@ namespace FastTunnel.Api.Controllers
     {
         readonly IOptionsMonitor<DefaultServerConfig> serverOptionsMonitor;
 
-        public AccountController(IOptionsMonitor<DefaultServerConfig> optionsMonitor)
+        public AccountController(IOptionsMonitor<DefaultServerConfig> optionsMonitor, IHttpContextAccessor accessor)
+            : base(accessor)
         {
             serverOptionsMonitor = optionsMonitor;
         }
@@ -56,13 +60,25 @@ namespace FastTunnel.Api.Controllers
             }
 
             // 生成Token
+            // 用 ClaimTypes.Name 而不是字面量 "Name"：后者不会被映射成 ClaimsIdentity.Name，
+            // 审计里记录的 Operator 就永远是 anonymous。
             var claims = new[] {
-                    new Claim("Name", account.Name)
+                    new Claim(ClaimTypes.Name, account.Name)
                 };
+
+            // HS256 要求密钥不短于 256 位。仓库示例值曾短到这里以下，结果是 GenerateToken
+            // 抛 IDX10720，前端只看到一个没有正文的响应，很难定位——所以显式回成信封错误。
+            var signingKey = serverOptionsMonitor.CurrentValue.Api.JWT.IssuerSigningKey;
+            if (Encoding.UTF8.GetByteCount(signingKey ?? string.Empty) < 32)
+            {
+                ApiResponse.errorCode = ErrorCodeEnum.Exception;
+                ApiResponse.errorMessage = "FastTunnel:Api:JWT:IssuerSigningKey 不足 32 字节，无法签发令牌，请在服务端配置里换成至少 32 字节的随机串";
+                return ApiResponse;
+            }
 
             ApiResponse.data = GenerateToken(
                 claims,
-                serverOptionsMonitor.CurrentValue.Api.JWT.IssuerSigningKey,
+                signingKey,
                 serverOptionsMonitor.CurrentValue.Api.JWT.Expires,
                 serverOptionsMonitor.CurrentValue.Api.JWT.ValidIssuer,
                 serverOptionsMonitor.CurrentValue.Api.JWT.ValidAudience);

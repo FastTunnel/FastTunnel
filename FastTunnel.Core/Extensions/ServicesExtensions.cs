@@ -6,6 +6,7 @@
 
 using FastTunnel.Core.Client;
 using FastTunnel.Core.Config;
+using FastTunnel.Core.Configuration;
 using FastTunnel.Core.Handlers.Client;
 using FastTunnel.Core.Handlers.Server;
 using FastTunnel.Core.Metrics;
@@ -54,6 +55,7 @@ public static class ServicesExtensions
             .AddSingleton<BanRegistry>()
             .AddSingleton<PeerRegistry>()
             .AddSingleton<AuditLog>()
+            .AddSingleton<AccessGateStore>()
             .AddSingleton<BanService>()
             .AddSingleton<ClientTokenDirectory>()
             .AddSingleton<TrafficMeter>()

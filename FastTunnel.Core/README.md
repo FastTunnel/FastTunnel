@@ -60,15 +60,14 @@ Gitee: [FastTunnel](https://gitee.com/Hgui/FastTunnel)
 - [x] Client authentication (Token); the matched credential is bound to the session for auditing / bans
 - [x] Visitor IP allowlist (`FastTunnel:WebAllowAccessIps`, IP or CIDR)
 - [x] Real client IP recovery: forwarding headers trusted only from `FastTunnel:TrustedProxyIps`
-- [x] Abuse takedown: banned hosts/tokens get `451`, mappings are revoked, sessions disconnected, audit written
-- [x] Disposition API (`api/Abuse/*`): ban / unban / human review / anonymous report; automation cannot permanently ban
+- [x] Access blocking: banned hosts/tokens/accounts get `451`, mappings are revoked, sessions disconnected, audit written
+- [x] Blocking API (`api/Abuse/*`): ban / unban / record list / audit query; `permanent` level never auto-expires
 - [x] One token per account (`FastTunnel:Clients`): stable subject, domain authorization, single-session enforcement, account-level bans
 - [x] Ops endpoints: `/healthz`, `/metrics` (Prometheus text), `api/Ops/Traffic` per-proxy JSON
 - [x] Per-proxy traffic accounting and token-bucket rate limiting (`FastTunnel:Bandwidth`), all four data paths covered
 - [x] Multi-format config files: the server loads `appsettings.json` / `appsettings.ini`
       under `config/`, the client the same variants in its app directory; later files override
       earlier ones, all hot-reloadable
-- [ ] Content inspection (out-of-band review, active crawling): requires user-agreement consent first
 - [x] Private TCP P2P with managed UDP direct connections and WSS relay fallback
 - [ ] Dashboard / Admin UI (metrics via `/metrics`, health via `/healthz` are already available)
 
@@ -197,8 +196,8 @@ appsettings.json
 ```
 > Custom domains in `WWW` must resolve to the server and must not be subdomains of the server's
 > `WebDomain`; the server validates the host format and refuses to overwrite a mapping owned by
-> another client. DNS ownership verification (TXT challenge) and ICP filing checks are not
-> implemented yet — validate them in your own onboarding flow. Port forwarding is off by
+> another client. DNS ownership verification (TXT challenge) is not
+> implemented yet — validate it in your own onboarding flow. Port forwarding is off by
 > default: set `EnableForward: true` explicitly and map every `RemotePort` in the firewall / container.
 >
 > Two more server-side access controls live in `appsettings.json`: `WebAllowAccessIps`
@@ -206,7 +205,7 @@ appsettings.json
 > (trusted reverse-proxy source IP / CIDR). Decisions use the recovered real client IP,
 > never the visitor-supplied `X-Forwarded-For` alone. When nginx terminates TLS in front of
 > FastTunnel it must pass through `Host` and `X-Forwarded-For`, and its source address must be
-> listed in `TrustedProxyIps`; see appendix A of `docs/content-compliance-plan-v0.1.md`.
+> listed in `TrustedProxyIps`.
 
 #### v2 legacy client configuration (deprecated, migration reference only)
 

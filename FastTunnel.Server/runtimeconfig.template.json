@@ -2,5 +2,8 @@
   "configProperties": {
     "System.Runtime.TieredCompilation.CallCountingDelayMs": 0,
     "System.Threading.ThreadPool.SpuriousDispatchNoSpinThreshold": 0
+    // ApiExplorer 的「增强元数据」开关不写在这里：Web SDK 按 MvcEnhancedModelMetadataSupport
+    // 属性生成同名配置（NativeAOT 走 --runtimeknob，框架依赖走 runtimeconfig.json），
+    // 见 FastTunnel.Server.csproj 的注释。
   }
 }

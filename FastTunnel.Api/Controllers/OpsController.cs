@@ -14,7 +14,9 @@ using FastTunnel.Core.Metrics;
 using FastTunnel.Core.Security;
 using FastTunnel.Core.Server;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 
 namespace FastTunnel.Api.Controllers
@@ -33,15 +35,17 @@ namespace FastTunnel.Api.Controllers
         private readonly TrafficMeter meter;
         private readonly ClientTokenDirectory directory;
         private readonly IOptionsMonitor<DefaultServerConfig> options;
+        private readonly IHttpContextAccessor accessor;
 
         public OpsController(
             FastTunnelServer server, TrafficMeter meter, ClientTokenDirectory directory,
-            IOptionsMonitor<DefaultServerConfig> options)
+            IOptionsMonitor<DefaultServerConfig> options, IHttpContextAccessor accessor)
         {
             this.server = server;
             this.meter = meter;
             this.directory = directory;
             this.options = options;
+            this.accessor = accessor;
         }
 
         /// <summary>存活与就绪概览。匿名开放，不含凭据明文。</summary>
@@ -51,33 +55,26 @@ namespace FastTunnel.Api.Controllers
         {
             if (!PublicAllowed())
             {
-                return Unauthorized(new { error = "Ops:PublicEndpoints=false，请携带 JWT" });
+                return Unauthorized(new ApiErrorView("Ops:PublicEndpoints=false，请携带 JWT"));
             }
 
             var traffic = meter.Snapshot();
             var stats = BuildStats();
 
-            return Ok(new
-            {
-                status = "ok",
-                uptimeSeconds = Math.Round(traffic.UptimeSeconds, 3),
-                version = stats.Version,
-                clientsOnline = stats.ClientsOnline,
-                webMappings = stats.WebMappings,
-                forwardMappings = stats.ForwardMappings,
-                activeConnections = traffic.ActiveConnections,
-                pendingSwaps = stats.PendingSwaps,
-                proxyCount = traffic.Proxies.Count,
-                requestsTotal = traffic.RequestsTotal,
-                rejected = new { banned = traffic.RejectedBanned, allowlist = traffic.RejectedAllowlist },
-                bytes = new { inbound = traffic.TotalBytesIn, outbound = traffic.TotalBytesOut },
-                credentials = new
-                {
-                    named = stats.ConfiguredCredentials,
-                    legacy = stats.LegacyCredentials,
-                    warnings = stats.Warnings,
-                },
-            });
+            return Ok(new HealthResponseView(
+                "ok",
+                Math.Round(traffic.UptimeSeconds, 3),
+                stats.Version,
+                stats.ClientsOnline,
+                stats.WebMappings,
+                stats.ForwardMappings,
+                traffic.ActiveConnections,
+                stats.PendingSwaps,
+                traffic.Proxies.Count,
+                traffic.RequestsTotal,
+                new HealthRejectedView(traffic.RejectedBanned, traffic.RejectedAllowlist),
+                new HealthBytesView(traffic.TotalBytesIn, traffic.TotalBytesOut),
+                new HealthCredentialsView(stats.ConfiguredCredentials, stats.LegacyCredentials, stats.Warnings)));
         }
 
         /// <summary>Prometheus 0.0.4 文本格式。累计 counter 的速率由抓取端用 rate() 计算。</summary>
@@ -87,7 +84,7 @@ namespace FastTunnel.Api.Controllers
         {
             if (!PublicAllowed())
             {
-                return Unauthorized(new { error = "Ops:PublicEndpoints=false，请携带 JWT" });
+                return Unauthorized(new ApiErrorView("Ops:PublicEndpoints=false，请携带 JWT"));
             }
 
             var text = PrometheusText.Render(
@@ -102,37 +99,36 @@ namespace FastTunnel.Api.Controllers
         public IActionResult Traffic()
         {
             var traffic = meter.Snapshot();
-            var response = new ApiResponse();
-            response.data = new
+            var response = new ApiResponse
             {
-                traffic.UptimeSeconds,
-                traffic.TotalBytesIn,
-                traffic.TotalBytesOut,
-                traffic.RequestsTotal,
-                traffic.RejectedBanned,
-                traffic.RejectedAllowlist,
-                traffic.ActiveConnections,
-                traffic.ThrottleDelaySeconds,
-                Proxies = traffic.Proxies.Select(x => new
-                {
-                    x.Proxy,
-                    x.Client,
-                    x.BytesIn,
-                    x.BytesOut,
-                    x.BytesTotal,
-                    x.ConnectionsTotal,
-                    x.ActiveConnections,
-                    x.ThrottleDelaySeconds,
-                    x.LimitBytesPerSecond,
-                    x.FirstSeenUtc,
-                }).ToArray(),
+                data = new TrafficView(
+                    traffic.UptimeSeconds,
+                    traffic.TotalBytesIn,
+                    traffic.TotalBytesOut,
+                    traffic.RequestsTotal,
+                    traffic.RejectedBanned,
+                    traffic.RejectedAllowlist,
+                    traffic.ActiveConnections,
+                    traffic.ThrottleDelaySeconds,
+                    traffic.Proxies.Select(x => new TrafficProxyView(
+                        x.Proxy,
+                        x.Client,
+                        x.BytesIn,
+                        x.BytesOut,
+                        x.BytesTotal,
+                        x.ConnectionsTotal,
+                        x.ActiveConnections,
+                        x.ThrottleDelaySeconds,
+                        x.LimitBytesPerSecond,
+                        x.FirstSeenUtc)).ToArray()),
             };
 
             return Ok(response);
         }
 
         private bool PublicAllowed()
-            => options.CurrentValue.Ops.PublicEndpoints || (User?.Identity?.IsAuthenticated ?? false);
+            => options.CurrentValue.Ops.PublicEndpoints
+            || (accessor.HttpContext?.User?.Identity?.IsAuthenticated ?? false);
 
         private ServerStats BuildStats() => new()
         {

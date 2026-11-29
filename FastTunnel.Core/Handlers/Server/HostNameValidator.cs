@@ -15,8 +15,8 @@ namespace FastTunnel.Core.Handlers.Server;
 /// 客户端声明的域名在写入路由表之前的校验。
 ///
 /// 这一层做的是「语法 + 平台归属边界」校验，不是 DNS 所有权验证：服务端不掌握用户的
-/// DNS 账号，无法仅凭一条 LogIn 消息确认 WWW 域名确实归声明者所有。真正的所有权验证
-/// （DNS TXT 挑战、ICP 备案查询）属于后续接入流程，见 docs/content-compliance-plan-v0.1.md。
+/// DNS 账号，无法仅凭一条 LogIn 消息确认 WWW 域名确实归声明者所有。真正的
+/// DNS 所有权验证（TXT 挑战）尚未实现。
 /// 但至少可以杜绝 Host 头注入、平台子域抢注和覆盖他人已登记的映射。
 /// </summary>
 public static class HostNameValidator

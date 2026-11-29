@@ -1,6 +1,5 @@
 using System.Globalization;
 using System.Linq;
-using FastTunnel.Core.Config;
 
 namespace FastTunnel.Core.P2P;
 
@@ -16,9 +15,6 @@ internal sealed class PeerPortPolicy
     private readonly (int Start, int End)[] ranges;
 
     private PeerPortPolicy((int Start, int End)[] ranges) => this.ranges = ranges;
-
-    /// <summary>写法只落到一个端口时可以忽略访客请求的端口，按配置连。</summary>
-    internal int? FixedPort => ranges is [{ Start: var start, End: var end }] && start == end ? start : null;
 
     /// <summary>解析 <c>"22"</c>、<c>"22,3389"</c>、<c>"8000-8100"</c>、<c>"*"</c>；不合法返回 null。</summary>
     internal static PeerPortPolicy? Parse(string? spec)
@@ -58,10 +54,6 @@ internal sealed class PeerPortPolicy
     }
 
     internal bool Allows(int port) => ranges.Any(x => port >= x.Start && port <= x.End);
-
-    /// <summary>未写 Ports 的服务退化成只提供 LocalPort 一个端口，访客请求的端口一律忽略。</summary>
-    internal static PeerPortPolicy For(PeerServiceOptions service)
-        => Parse(service.Ports) ?? new PeerPortPolicy([(service.LocalPort, service.LocalPort)]);
 
     private static bool TryPort(string value, out int port)
         => int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out port) && port is > 0 and <= 65535;

@@ -92,8 +92,8 @@ Method, raw data and reproducible scripts: [FastTunnel/fasttunnel-bench](https:/
 - [x] Client authentication (Token); the matched credential is bound to the session for auditing / bans
 - [x] Visitor IP allowlist (`FastTunnel:WebAllowAccessIps`, IP or CIDR)
 - [x] Real client IP recovery: forwarding headers trusted only from `FastTunnel:TrustedProxyIps`
-- [x] Abuse takedown: banned hosts/tokens get `451`, mappings are revoked, sessions disconnected, audit written
-- [x] Disposition API (`api/Abuse/*`): ban / unban / human review / anonymous report; automation cannot permanently ban
+- [x] Access blocking: banned hosts/tokens/accounts get `451`, mappings are revoked, sessions disconnected, audit written
+- [x] Blocking API (`api/Abuse/*`): ban / unban / record list / audit query; `permanent` level never auto-expires
 - [x] One token per account (`FastTunnel:Clients`): stable subject, domain authorization, single-session enforcement, account-level bans
 - [x] Ops endpoints: `/healthz`, `/metrics` (Prometheus text), `api/Ops/Traffic` per-proxy JSON
 - [x] Per-proxy traffic accounting and token-bucket rate limiting (`FastTunnel:Bandwidth`), all four data paths covered
@@ -101,12 +101,18 @@ Method, raw data and reproducible scripts: [FastTunnel/fasttunnel-bench](https:/
       under `config/`, the client the same variants in its app directory; later files override
       earlier ones, all hot-reloadable (sample: `FastTunnel.Server/config/appsettings.sample.ini`;
       INI has no native arrays — use indexed sections for lists)
-- [ ] Content inspection (out-of-band review, active crawling): requires user-agreement consent first
 - [x] Private TCP P2P with managed UDP direct connections and WSS relay fallback; `p2p-enroll` codes let a
-      device join with one command; a visitor-side SOCKS5 exit reaches any authorized port via
+      device join with one command; enrolled devices are **isolated by default** — the admin grants a pair
+      once on the server (`p2p-allow`) and neither client needs any P2P config or restart; a visitor-side
+      SOCKS5 exit reaches any authorized port via
       `service.provider.ft:port`; `P2P:EnableL3` turns the group into a real virtual network (TUN + virtual IP +
       `.ft` names) for any protocol ([setup](README_zh.md#私有-tcp-p2p))
-- [ ] Dashboard / Admin UI (metrics via `/metrics`, health via `/healthz` are already available)
+- [x] Built-in admin dashboard served by the server itself at `http://<node>:<BinPort>/ui/` — devices,
+      enrollment codes, P2P grants, tunnel mappings, traffic, device blocking and the audit log, all backed by
+      the same JWT API and ledger file as the CLI; no extra port, reverse proxy or restart needed. The
+      React + TypeScript + Vite sources live in `dashboard/` and are compiled into the release archives and
+      the Docker image ([details](README_zh.md#管理台上面这些命令都能点着做))
+- [x] Metrics via `/metrics`, health via `/healthz`
 
 > Two different "whitelists": the "domain name whitelist" claimed by older docs was never
 > implemented — `WebAllowAccessIps` had no reader and was removed in v3.3.0. It is now

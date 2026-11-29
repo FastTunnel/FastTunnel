@@ -41,6 +41,13 @@ public sealed class PeerOptions
     /// 提供端放行端口范围时，键写成「提供端ID/服务名/远端端口」。</summary>
     public Dictionary<string, string> Connect { get; set; } = new();
 
+    /// <summary>
+    /// 本机凭据来自服务端入网台账（<c>fasttunnel-peer.json</c>），由入网命令写入，不用手填。
+    /// 为 true 时即使没写任何 P2P 配置，客户端也会向服务端领取授权策略并自动接入：
+    /// 默认隔离下「谁能连谁」只在服务端台账里维护一次。显式写 false 可以关掉这条自动通道。
+    /// </summary>
+    public bool Enrolled { get; set; }
+
     /// <summary>本客户端发布的服务。</summary>
     public PeerServiceOptions[] Services { get; set; } = [];
 

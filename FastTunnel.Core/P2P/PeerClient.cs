@@ -1,5 +1,6 @@
 using System.IO.Pipelines;
 using System.Net;
+using System.Net.Http;
 using System.Net.Sockets;
 using System.Net.WebSockets;
 using FastTunnel.Core.Config;
@@ -24,6 +25,10 @@ internal sealed class PeerClient(IOptionsMonitor<DefaultClientConfig> options, I
     private const double MaxRetrySeconds = 300;
     private static readonly TimeSpan DeviceRetry = TimeSpan.FromMinutes(5);
     private static readonly TimeSpan BlockedRetry = TimeSpan.FromMinutes(15);
+
+    /// <summary>单个台账服务一次放行的访客数上限，与 <see cref="Validate"/> 里的名单上限一致。</summary>
+    private const int MaxLedgerVisitors = 60;
+
     private readonly SemaphoreSlim providerSessions = new(96);
     private PeerUdpHub? udp;
     private PeerTcpHub? tcp;
@@ -31,13 +36,92 @@ internal sealed class PeerClient(IOptionsMonitor<DefaultClientConfig> options, I
     private SuiDaoServer[] discoveryNodes = [];
     private PeerGatewayMapper? gateway;
 
+    /// <summary>上一次领取台账策略后得到的下次等待。</summary>
+    private TimeSpan policyWait = TimeSpan.FromSeconds(1);
+
+    /// <summary>策略驱动的 SOCKS5 默认端口；用户显式配置 <c>P2P:Socks5</c> 时以配置为准。</summary>
+    private const int DefaultSocks5Port = 1080;
+
     protected override async Task ExecuteAsync(CancellationToken token)
     {
         var config = options.CurrentValue;
         var peer = config.P2P;
-        if (peer is not { HasEndpoints: true })
+        // 用户显式配了 P2P 端点，或本机持台账凭据（默认隔离下由服务端授权决定这台设备要不要真的跑起来）
+        if (peer is not { HasEndpoints: true } && !peer.Enrolled)
             return;
 
+        var servers = new[] { config.Server }.Concat(peer.AdditionalRelays).ToArray();
+        PeerPolicy? policy = null;
+        while (!token.IsCancellationRequested)
+        {
+            if (peer.Enrolled)
+            {
+                // 策略只在主节点领取：台账是服务端全局状态，各节点读到的本来就是同一份
+                var fetched = await FetchPolicyAsync(servers, config.Token, token);
+                if (fetched == null)
+                {
+                    logger.LogDebug("台账策略暂未领到，本机授权改动最长 {Wait} 秒后再试", policyWait.TotalSeconds);
+                    if (!peer.HasEndpoints)
+                    {
+                        // 服务端没开 P2P、凭据不在台账或网络故障：这台设备暂时还没事可做
+                        await Task.Delay(policyWait, token);
+                        continue;
+                    }
+                }
+                else
+                {
+                    policy = fetched;
+                }
+            }
+
+            // 跑一轮隧道；台账授权变了就整套重建，等价于重新配置 Share/Connect，管理员不必重启客户端
+            if (!await RunAsync(config, servers, policy, token))
+                return;
+
+            policy = null;
+        }
+    }
+
+    /// <summary>领一次台账策略；失败时按服务端语义给出下次尝试的等待，不让重试打成洪水。</summary>
+    private async Task<PeerPolicy?> FetchPolicyAsync(SuiDaoServer[] servers, string credential, CancellationToken token)
+    {
+        if (Primary(servers) is not { } server)
+        {
+            logger.LogDebug("P2P 没有可用的 wss 主节点，暂不领取台账授权");
+            policyWait = BlockedRetry;
+            return null;
+        }
+
+        using var directory = new PeerPolicyDirectory(server, credential, logger);
+        try
+        {
+            var policy = await directory.FetchAsync(token);
+            policyWait = directory.RefreshAfter;
+            return policy;
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            policyWait = TimeSpan.Zero;
+            return null;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException)
+        {
+            policyWait = directory.RefreshAfter;
+            logger.LogDebug("领取 P2P 授权策略异常：{Message}", ex.Message);
+            return null;
+        }
+    }
+
+    /// <summary>组网目录与授权策略都只向第一个可用的 wss 协调节点领取。</summary>
+    private static SuiDaoServer? Primary(SuiDaoServer[] servers) => servers.FirstOrDefault(x => x != null
+        && !string.IsNullOrWhiteSpace(x.ServerAddr)
+        && string.Equals(x.Protocol, "wss", StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>按当前配置与台账策略跑一轮 P2P 隧道。返回 true 表示授权变了，需要整套重建。</summary>
+    private async Task<bool> RunAsync(DefaultClientConfig config, SuiDaoServer[] servers, PeerPolicy? policy,
+        CancellationToken token)
+    {
+        var peer = config.P2P;
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(token);
         if (PeerInvites.IsInvite(config.Token))
         {
@@ -45,16 +129,21 @@ internal sealed class PeerClient(IOptionsMonitor<DefaultClientConfig> options, I
             if (remaining is not { } duration || duration <= TimeSpan.Zero || duration > TimeSpan.FromMinutes(PeerInvites.MaxMinutes + 1))
             {
                 logger.LogWarning("P2P 测试邀请无效或已过期");
-                return;
+                return false;
             }
             lifetime.CancelAfter(duration);
         }
 
         var services = peer.GetServices();
         var visitors = peer.GetVisitors();
-        var servers = new[] { config.Server }.Concat(peer.AdditionalRelays).ToArray();
+        var socks5 = peer.Socks5;
         var exits = peer.Socks5 != 0 ? PeerSocks5.ResolveExits(peer, visitors) : [];
-        Validate(config, servers, services, visitors, exits);
+        if (policy != null)
+            (services, exits, socks5) = ApplyLedger(policy, services, exits, socks5);
+        // 台账说了算时，「还没授权」就等于没有出口：既不判非法也不开监听，等复检拿到授权再整套重建
+        if (peer.Enrolled && socks5 != 0 && exits.Length == 0)
+            socks5 = 0;
+        Validate(config, servers, services, visitors, exits, socks5);
         discoveryNodes = servers;
         if (peer.EnableDirect)
         {
@@ -74,6 +163,7 @@ internal sealed class PeerClient(IOptionsMonitor<DefaultClientConfig> options, I
             gateway = new PeerGatewayMapper(udp.Port, logger, token);
         await using var gatewayLifetime = gateway;
 
+        var changed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         // 每个「提供端/服务」只维护一条通道：连接器建一次，本机监听端口和 SOCKS5 出口在同一条路上开流
         var channels = new Dictionary<string, PeerChannel>(StringComparer.OrdinalIgnoreCase);
         foreach (var target in visitors.Select(visitor => (visitor.Provider, visitor.Service))
@@ -87,10 +177,16 @@ internal sealed class PeerClient(IOptionsMonitor<DefaultClientConfig> options, I
                 MaintainVisitorAsync(config, server, channel, direct, index, lifetime.Token))))
             .Concat(visitors.Select(visitor => RunVisitorAsync(config,
                 channels[PeerChannel.Key(visitor.Provider, visitor.Service)], visitor, lifetime.Token)))
-            .Concat(peer.Socks5 != 0 ? new[] { RunSocks5Async(config, exits, channels, lifetime.Token) } : [])
+            .Concat(socks5 != 0
+                ? new[] { RunSocks5Async(config, socks5, peer.Socks5 != 0, exits, channels, lifetime.Token) }
+                : [])
             .Concat(peer.EnableL3 ? new[] { RunL3Async(config, servers, direct, lifetime.Token) } : [])
+            .Concat(policy != null && Primary(servers) is { } node
+                ? new[] { WatchLedgerAsync(config, node, policy, changed, lifetime.Token) }
+                : [])
             .ToArray();
-        try { await await Task.WhenAny(tasks); }
+        // changed.Task 只用来唤醒这一轮，不进 tasks：finally 里的 WhenAll 要等的是真正的隧道任务
+        try { await await Task.WhenAny([.. tasks, changed.Task]); }
         catch (OperationCanceledException) when (lifetime.IsCancellationRequested)
         {
             if (!token.IsCancellationRequested)
@@ -101,10 +197,74 @@ internal sealed class PeerClient(IOptionsMonitor<DefaultClientConfig> options, I
             lifetime.Cancel();
             await Task.WhenAll(tasks).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
         }
+
+        if (!changed.Task.IsCompleted || token.IsCancellationRequested)
+            return false;
+
+        logger.LogInformation("台账授权已变更，按新策略重建 P2P 通道");
+        return true;
+    }
+
+    /// <summary>
+    /// 轮询台账授权，内容变了就通知上层整套重建。轮询周期由服务端按本机有没有授权决定
+    /// （闲置设备放宽到分钟级），新加的授权最多一分钟就能自己长出来，不用重启客户端。
+    /// </summary>
+    private async Task WatchLedgerAsync(DefaultClientConfig config, SuiDaoServer server, PeerPolicy current,
+        TaskCompletionSource changed, CancellationToken token)
+    {
+        using var directory = new PeerPolicyDirectory(server, config.Token, logger);
+        while (!token.IsCancellationRequested)
+        {
+            await Task.Delay(directory.RefreshAfter, token);
+            var policy = await directory.FetchAsync(token);
+            logger.LogDebug("P2P 台账授权复检：提供 {Serve} 条、可访问 {Reach} 条，{Wait} 秒后再问",
+                policy?.Serve.Length ?? -1, policy?.Reach.Length ?? -1, directory.RefreshAfter.TotalSeconds);
+            if (policy != null && !SameLedger(current, policy))
+                changed.TrySetResult();
+        }
+    }
+
+    /// <summary>两份策略是否等价：只看与本机相关的授权条目，顺序无关。</summary>
+    private static bool SameLedger(PeerPolicy left, PeerPolicy right)
+        => string.Equals(left.Self, right.Self, StringComparison.OrdinalIgnoreCase)
+            && SameEntries(left.Serve, right.Serve) && SameEntries(left.Reach, right.Reach);
+
+    private static bool SameEntries(PeerPolicyEntry[] left, PeerPolicyEntry[] right)
+        => left.Length == right.Length && left.All(entry => Array.Find(right, x =>
+            string.Equals(x.Peer, entry.Peer, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(x.Ports, entry.Ports, StringComparison.Ordinal)) != null);
+
+    /// <summary>
+    /// 台账授权翻译成端点：Serve 变成提供端服务（同一服务名下按端口段分组，各自带自己的访客名单），
+    /// Reach 变成 SOCKS5 出口。手工写过的 Share/Connect 照样保留，两边取并集。
+    /// </summary>
+    private static (PeerServiceOptions[] Services, PeerSocks5.Exit[] Exits, int Socks5) ApplyLedger(
+        PeerPolicy policy, PeerServiceOptions[] services, PeerSocks5.Exit[] exits, int socks5)
+    {
+        var serve = policy.Serve
+            .Where(x => PeerProtocol.IsName(x.Peer) && PeerPortPolicy.Parse(x.Ports) != null)
+            .GroupBy(x => x.Ports, StringComparer.OrdinalIgnoreCase)
+            .Select(group => new PeerServiceOptions
+            {
+                Name = PeerProtocol.GrantService,
+                Ports = group.Key,
+                AllowVisitors = [.. group.Select(x => x.Peer).Distinct(StringComparer.OrdinalIgnoreCase).Take(MaxLedgerVisitors)],
+            });
+
+        var reach = policy.Reach.Where(x => PeerProtocol.IsName(x.Peer))
+            .Select(x => new PeerSocks5.Exit(x.Peer, PeerProtocol.GrantService))
+            .Distinct()
+            .Take(PeerSocks5.MaxExits)
+            .ToArray();
+
+        if (socks5 == 0 && reach.Length != 0)
+            socks5 = DefaultSocks5Port;
+
+        return (services.Concat(serve).ToArray(), exits.Concat(reach).Distinct().ToArray(), socks5);
     }
 
     private static void Validate(DefaultClientConfig config, SuiDaoServer[] servers,
-        PeerServiceOptions[] services, PeerVisitorOptions[] visitors, PeerSocks5.Exit[] exits)
+        PeerServiceOptions[] services, PeerVisitorOptions[] visitors, PeerSocks5.Exit[] exits, int socks5)
     {
         var peer = config.P2P;
         if (servers.Length > 4 || servers.Any(server => server == null
@@ -115,8 +275,11 @@ internal sealed class PeerClient(IOptionsMonitor<DefaultClientConfig> options, I
             || servers.Select(server => (server.ServerAddr.ToUpperInvariant(), server.ServerPort)).Distinct().Count() != servers.Length)
             throw new InvalidOperationException("P2P 要求 WSS 服务端和独立客户端 Token");
 
+        // 台账授权会为同一服务名生成多条不同端口段的条目（服务端把同名槽位取并集），
+        // 所以唯一性按「服务名 + 端口 + 名单」判定，而不是只看名字
         if (services.Length * servers.Length > 64
-            || services.Select(service => service.Name).Distinct(StringComparer.Ordinal).Count() != services.Length
+            || services.Select(service => (service.Name, service.Ports ?? service.LocalPort.ToString(),
+                string.Join(',', service.AllowVisitors))).Distinct().Count() != services.Length
             || services.Any(service => !PeerProtocol.IsName(service.Name) || !HasPorts(service)
                 || string.IsNullOrWhiteSpace(service.LocalHost) || service.AllowVisitors.Length is 0 or > 60
                 || !service.AllowVisitors.All(PeerProtocol.IsName)))
@@ -128,8 +291,11 @@ internal sealed class PeerClient(IOptionsMonitor<DefaultClientConfig> options, I
             || !IPAddress.IsLoopback(NetUtil.Unmap(address)!)))
             throw new InvalidOperationException("P2P Visitors/Connect 要求有效的服务名、主体、端口和本机回环监听地址");
 
-        if (peer.Socks5 is < 0 or > 65535 || peer.Socks5 != 0 && exits.Length * servers.Length > 64)
-            throw new InvalidOperationException("P2P Socks5 需要 1–65535 的本机监听端口，且出口数乘以节点数不超过 64");
+        // 出口数为空说明既没写 Socks5Via/Connect，云端也没给它授权，SOCKS5 无从指向
+        if (socks5 is < 0 or > 65535 || socks5 != 0 && (exits.Length is 0 or > PeerSocks5.MaxExits
+                || exits.Length * servers.Length > 64))
+            throw new InvalidOperationException(
+                $"P2P Socks5 需要 1–{PeerSocks5.MaxExits} 个出口（Socks5Via、Connect 或云端授权），且出口数乘以节点数不超过 64");
 
         if (peer.StunServers.Length > 8 || peer.StunServers.Any(server =>
             !server.StartsWith("stun:", StringComparison.OrdinalIgnoreCase) || server.Length > 256 || server.Contains('\0')))
@@ -290,6 +456,14 @@ internal sealed class PeerClient(IOptionsMonitor<DefaultClientConfig> options, I
     private async Task<(PeerNetworkRoster? Roster, TimeSpan Delay)> RunNetworkAsync(DefaultClientConfig config,
         SuiDaoServer[] servers, bool direct, PeerNetworkRoster roster, PeerNetworkDirectory directory, CancellationToken token)
     {
+        // 默认隔离：成员表里只有自己时不建网卡，免得这台机器凭空多出网段路由。
+        // 台账里加上授权后，下一轮领取目录就会带上成员。
+        if (!roster.Peers.Any(x => !string.Equals(x.Id, roster.Self, StringComparison.OrdinalIgnoreCase)))
+        {
+            logger.LogDebug("台账尚未授权本机访问任何组网成员，暂不创建虚拟网卡");
+            return (null, DeviceRetry);
+        }
+
         var device = PeerTun.Open(roster, config.P2P, logger);
         if (device is null)
             return (null, DeviceRetry);
@@ -448,23 +622,23 @@ internal sealed class PeerClient(IOptionsMonitor<DefaultClientConfig> options, I
     internal static bool IsDialer(string self, string peer)
         => string.Compare(self, peer, StringComparison.OrdinalIgnoreCase) < 0;
 
-    private async Task RunSocks5Async(DefaultClientConfig config, PeerSocks5.Exit[] exits,
+    private async Task RunSocks5Async(DefaultClientConfig config, int port, bool configured, PeerSocks5.Exit[] exits,
         Dictionary<string, PeerChannel> channels, CancellationToken token)
     {
         // 两个回环族都监听，应用填 localhost 不会因为解析到 ::1 而连不上
-        var listeners = new List<Task> { RunSocks5ListenerAsync(config, IPAddress.Loopback, exits, channels, token) };
+        var listeners = new List<Task> { RunSocks5ListenerAsync(config, port, configured, IPAddress.Loopback, exits, channels, token) };
         if (Socket.OSSupportsIPv6)
-            listeners.Add(RunSocks5ListenerAsync(config, IPAddress.IPv6Loopback, exits, channels, token));
+            listeners.Add(RunSocks5ListenerAsync(config, port, configured, IPAddress.IPv6Loopback, exits, channels, token));
         await Task.WhenAll(listeners);
     }
 
-    private async Task RunSocks5ListenerAsync(DefaultClientConfig config, IPAddress address,
+    private async Task RunSocks5ListenerAsync(DefaultClientConfig config, int port, bool configured, IPAddress address,
         PeerSocks5.Exit[] exits, Dictionary<string, PeerChannel> channels, CancellationToken token)
     {
         using var listener = new Socket(address.AddressFamily, SocketType.Stream, ProtocolType.Tcp);
         try
         {
-            listener.Bind(new IPEndPoint(address, config.P2P.Socks5));
+            listener.Bind(new IPEndPoint(address, port));
         }
         catch (SocketException ex) when (!address.Equals(IPAddress.Loopback))
         {
@@ -472,15 +646,21 @@ internal sealed class PeerClient(IOptionsMonitor<DefaultClientConfig> options, I
             logger.LogDebug("P2P SOCKS5 跳过 {Address} 监听 Socket错误={SocketError}", address, ex.SocketErrorCode);
             return;
         }
+        catch (SocketException ex) when (!configured)
+        {
+            // 端口是台账模式自动选的，被别的代理占用就不开出口，不能连带把隧道也停掉
+            logger.LogWarning("P2P SOCKS5 端口 {Port} 已被占用，本机代理出口未启用；要用代理请配置 FastTunnel:P2P:Socks5 换端口", port);
+            return;
+        }
         catch (SocketException ex)
         {
-            throw new InvalidOperationException($"P2P SOCKS5 无法监听 {address}:{config.P2P.Socks5}（{ex.SocketErrorCode}）");
+            throw new InvalidOperationException($"P2P SOCKS5 无法监听 {address}:{port}（{ex.SocketErrorCode}）");
         }
 
         listener.Listen(128);
         if (address.Equals(IPAddress.Loopback))
-            logger.LogInformation("P2P SOCKS5 出口已就绪：把代理设为 {Address}:{Port}，目标写 服务名.提供端ID.ft",
-                address, config.P2P.Socks5);
+            logger.LogInformation("P2P SOCKS5 出口已就绪：把代理设为 {Address}:{Port}，目标写 提供端ID.ft:端口",
+                address, port);
 
         var active = new HashSet<Task>();
         using var permits = new SemaphoreSlim(256);
@@ -721,9 +901,17 @@ internal sealed class PeerClient(IOptionsMonitor<DefaultClientConfig> options, I
     /// <summary>这条流该连到提供端的哪个端口。未放行、或旧版访客端只带占位端口时返回 false。</summary>
     internal static bool TryPickPort(PeerServiceOptions service, SwapRequest target, out int port)
     {
-        var policy = PeerPortPolicy.For(service);
-        port = policy.FixedPort ?? target.Port;
-        return (policy.FixedPort is not null || target.Port != PrivateStream.Port) && policy.Allows(port);
+        // 没写 Ports 的写法端口固定在 LocalPort，访客说了不算；旧版客户端连端口都不带，也只能按配置连。
+        if (service.Ports is null)
+        {
+            port = service.LocalPort;
+            return PeerProtocol.IsPort(port);
+        }
+
+        // 写了 Ports（含台账授权）后访客的端口才是目标。单端口授权也不能当成固定端口，
+        // 否则访客要 3389 却被送到别的端口，越界与偷换都失去意义。
+        port = target.Port;
+        return port != PrivateStream.Port && PeerPortPolicy.Parse(service.Ports)?.Allows(port) == true;
     }
 
     /// <summary>访客开流时带的目标；未写远端端口时保留占位端口，由提供端按自己的 LocalPort 连接。</summary>

@@ -158,7 +158,7 @@ public class DefaultServerConfig : IServerConfig
     /// <summary>负载均衡组：被动摘除阈值与恢复窗口。</summary>
     public LoadBalancerOptions LoadBalancer { get; set; } = new();
 
-    /// <summary>违规管控：封禁状态持久化与审计留痕。</summary>
+    /// <summary>访问阻断：封禁状态持久化与审计留痕。</summary>
     public AbuseOptions Abuse { get; set; } = new();
 
     public class AbuseOptions
@@ -197,7 +197,9 @@ public class DefaultServerConfig : IServerConfig
 
     public class JWTOptions
     {
-        public int ClockSkew { get; set; }
+        // 部署清单只往 Secret 里写 IssuerSigningKey，其余键缺省。这里必须自带可用值，
+        // 否则 Expires 取 0，签出的令牌过期时间等于签发时间，登录能过、接口全回 invalid_token。
+        public int ClockSkew { get; set; } = 10;
 
         public string ValidAudience { get; set; }
 
@@ -205,7 +207,7 @@ public class DefaultServerConfig : IServerConfig
 
         public string IssuerSigningKey { get; set; }
 
-        public int Expires { get; set; }
+        public int Expires { get; set; } = 120;
     }
 
     public class Account

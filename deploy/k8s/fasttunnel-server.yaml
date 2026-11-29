@@ -26,11 +26,36 @@
 # 关掉 AutoGenerate——注意 ServerCertificateProvider 只读 PKCS#12，PEM 加载不了。
 # 证书放在持久卷 /app/config 里，Pod 重建不换指纹，客户端不用重新固定。
 #
+# Web 穿透（访客 https）：必须配 FastTunnel:WebDomain，服务端按 Host 的
+# ${SubDomain}.${WebDomain} 路由，访客写 https://app.ft.datawalk.cn:1270。
+# 自签证书的 SAN 会带上 WebDomain 与 *.WebDomain（ServerCertificateProvider.cs:156），
+# 浏览器只剩「不受信 issuer」一类告警，不会再报主机名不符。但 pfx 只在文件不存在时
+# 生成（:104 直接复用已有的），所以改了 WebDomain 要删掉 /app/config/ft-server.pfx
+# 再重启才生效——这一步必然换指纹，已固定旧指纹的客户端与已入网设备都得重新固定。
+# 泛域名 *.ft.datawalk.cn 的 Let's Encrypt 证书（acme.sh DNS-01）转成 pfx 放同一个卷、
+# 指到 CertFile，才能彻底没有告警；443 被 ingress-nginx 占着，访客端口只能写 1270。
+#
 # 部署前先创建凭据 Secret（口令与签名密钥都留在节点上，不入库）：
 #   kubectl -n fasttunnel create secret generic fasttunnel-secret \
 #     --from-literal=FastTunnel__P2PInviteKey="$(openssl rand -hex 32)" \
+#     --from-literal=FastTunnel__Api__JWT__IssuerSigningKey="$(openssl rand -hex 32)" \
+#     --from-literal=FastTunnel__Api__Accounts__0__Name=admin \
+#     --from-literal=FastTunnel__Api__Accounts__0__Password='<管理台口令>' \
 #     --from-literal=FastTunnel__Clients__0__Id=owner \
 #     --from-literal=FastTunnel__Clients__0__Token="$(openssl rand -hex 24)"
+#
+# 管理台（Dashboard）：与本清单的 BinPort 同源，浏览器开 http://<节点IP>:1270/ui/，
+# 用上面 Accounts 里的账号登录，不需要再开端口或建 Ingress。签名密钥必须 ≥32 字节，
+# 太短 Microsoft.IdentityModel.Tokens.SymmetricSecurityKey 会在签发时抛 IDX10720；
+# 现在 /api/Account/GetToken 会直接回一句「IssuerSigningKey 不足 32 字节」，不再只是空 body。
+# 未配 Api:Accounts 时没有任何账号，管理台登不进去。
+# 注意加载顺序：config/ 下的 appsettings 文件是在环境变量之后追加的，同名键以文件为准，
+# 所以这里的 Api:* 走 Secret 环境变量时，ConfigMap 里就不要再写 Api 段；
+# 反过来想覆盖 ConfigMap 里的键，把值写进 config/appsettings.Production.ini
+# （环境变体最后加载），可以用同一个 Secret 以 subPath 挂进去。
+# 「接入配置」页保存的闸门写在 config/appsettings.override.json（最后加载、优先级最高），
+# 落在下面那块 PVC 上，Pod 重建不丢；想回到 ConfigMap 的手写值，在页面上点「回退到手写配置」
+# 或直接 kubectl exec 删掉该文件，配置监听会立刻回读，不需要重启 Pod。
 #
 # 私有 registry 需要拉取凭据，否则 ImagePullBackOff：
 #   kubectl -n fasttunnel create secret docker-registry acr-pull \
@@ -43,7 +68,8 @@
 # Clients 只放一条 owner 凭据即可让服务端从第一次启动就强制校验 token：
 # 未配置任何凭据时 FastTunnel 沿用「不校验」旧行为，公网节点上等于开放代理。
 # 设备入网走 `kubectl -n fasttunnel exec deploy/fasttunnel-server -- \
-#   dotnet FastTunnel.Server.dll p2p-enroll <设备名> [分钟]`。
+#   dotnet FastTunnel.Server.dll p2p-enroll <设备名> [分钟]`，
+# 也可以直接在管理台的「入网码」页签发（明文码只显示一次），两者写同一份 config/peers.json。
 
 apiVersion: v1
 kind: Namespace
@@ -70,10 +96,21 @@ data:
       "EnableFileLog": false,
       "FastTunnel": {
         "BinPort": 1270,
+        "WebDomain": "ft.datawalk.cn",
+        # 访客经 ingress-nginx 转发进来时，只有可信代理的 X-Forwarded-For 才被采信
+        # （FastTunnel.Core/Forwarder/Kestrel/ClientIpResolver.cs）。不配则审计与
+        # WebAllowAccessIps 看到的都是 ingress Pod 地址。这里是 flannel 的 Pod 网段。
+        "TrustedProxyIps": ["100.64.0.0/10"],
         "EnableMux": true,
         "EnforceSingleSession": true,
         "EnableForward": false,
         "EnableP2P": true,
+        # 默认隔离：入网设备之间没有授权就连不通。「谁能连谁」只存在这里的台账文件里，
+        # 客户端不写 P2P 配置也不需要重启（改动在下一次拉策略时自动生效）：
+        #   kubectl exec -it <pod> -- ./FastTunnel.Server p2p-allow <提供端> <访客> [端口]
+        #   kubectl exec -it <pod> -- ./FastTunnel.Server p2p-policy [设备]
+        # 省略端口即 *（全部端口）。撤销用 p2p-disallow，进行中的隧道约 10 秒内断开。
+        # 老客户端（写在 Clients 里的手写凭据）不受影响，仍按自己的 P2P:Share 名单工作。
         "Tls": {
           "Enabled": true,
           "AutoGenerate": true
@@ -84,6 +121,9 @@ data:
           "EnrollMinutes": 15
         },
         "P2PNetwork": {
+          # L3 组网：三层通道建成即能送到任意端口，所以只有「双向 + 端口覆盖全段」的
+          # 授权才把对方写进成员表；单向或按端口段的授权只放行 L4 定向隧道。
+          # 两端设备各自还要在客户端配 "P2P:EnableL3": true，才会创建虚拟网卡。
           "Enabled": true,
           "Cidr": "10.128.0.0/16",
           "DirectorySeconds": 60
@@ -160,7 +200,7 @@ spec:
           env:
             # 不要指望 ASPNETCORE_URLS 另开一个 web 端口：服务端只用
             # FastTunnel:BinPort 建唯一监听（FastTunnel.Server/AotServiceRegistration.cs），
-            # 其余地址会被 Kestrel 端点覆盖掉，/healthz、/metrics、访客 HTTP
+            # 其余地址会被 Kestrel 端点覆盖掉，/healthz、/metrics、/ui 管理台、访客 HTTP
             # 全部走 BinPort 的首字节分流。另开端口需要改代码，不是配置项。
             - name: DOTNET_EnableDiagnostics
               value: "0"
@@ -228,3 +268,52 @@ spec:
       port: 1270
       targetPort: tunnel
       protocol: TCP
+---
+# 无端口号的公网入口：访客 URL 写 https://test.ft.datawalk.cn，不带 :1270。
+# 节点 443/TCP 被 ingress-nginx 的 hostPort 占住（见开头注释），FastTunnel 的
+# hostNetwork Pod 抢不到，所以这条路是「ingress 终止 TLS => 明文 HTTP 转
+# fasttunnel:1270 => 按 Host 命中 SubDomain => 隧道客户端 => 内网站点」。
+# 站点到 FastTunnel 客户端这段仍在 wss 隧道里，公网到节点这段由 ingress 加密，
+# 只有 ingress 到 Pod 一跳是集群内明文。
+#
+# 证书：letsencrypt-prod 只配了 http01 solver，签不了泛域名——每个子域名各签一张，
+# cert-manager 在到期前自动续。要 *.ft.datawalk.cn 一张搞定，得给 ClusterIssuer 补
+# DNS-01（阿里云 AK），那是另一件事。
+#
+# 运维端点不会跟着这个域名漏出去：Host 命中 WebList 时优先转发到内网站点，
+# /healthz、/metrics 也一样（实测返回内网站的 404 页），Pod 自身地址 + 1270 才拿得到。
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: ft-web
+  namespace: fasttunnel
+spec:
+  secretName: fasttunnel-web-tls
+  issuerRef:
+    name: letsencrypt-prod
+    kind: ClusterIssuer
+  dnsNames:
+    - test.ft.datawalk.cn
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ft-web
+  namespace: fasttunnel
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts:
+        - test.ft.datawalk.cn
+      secretName: fasttunnel-web-tls
+  rules:
+    - host: test.ft.datawalk.cn
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: fasttunnel
+                port:
+                  name: tunnel

@@ -28,3 +28,17 @@ publish
 
 # WorkBuddy 本地工作数据（会话记忆、构建缓存的 nupkg），非产品内容
 /.workbuddy/
+
+# 管理台：前端源码在 dashboard/，构建产物落服务端 dashboard-ui（由 CI / Dockerfile 生成），不入库
+/FastTunnel.Server/dashboard-ui/
+dashboard/node_modules/
+dashboard/dist/
+
+# 控制面运行时数据：SQLite 文件、DataProtection 密钥环、签名密钥、开发环境落盘的验证邮件
+# 全部等同凭据或本地状态，绝不入库
+/FastTunnel.Control/runtime/
+
+# 本地联调落盘：服务端审计流水、接口响应抓取、临时冒烟脚本，里面有真实访客 IP 和 P2P 邀请密钥
+/FastTunnel.Server/config/audit.jsonl
+/opt.json
+/runtime/

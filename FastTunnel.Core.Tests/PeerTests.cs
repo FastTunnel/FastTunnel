@@ -140,6 +140,12 @@ public class PeerTests
         Assert.True(PeerClient.TryPickPort(everything, PeerClient.NewTarget(6379), out port));
         Assert.Equal(6379, port);
         Assert.False(PeerClient.TryPickPort(everything, PeerClient.NewTarget(70000), out _));
+
+        // 台账只授一个端口时也要按访客请求的端口把关，不能把邻居端口当成它
+        var single = new PeerServiceOptions { Name = "ft", LocalHost = "127.0.0.1", Ports = "18099" };
+        Assert.True(PeerClient.TryPickPort(single, PeerClient.NewTarget(18099), out port));
+        Assert.Equal(18099, port);
+        Assert.False(PeerClient.TryPickPort(single, PeerClient.NewTarget(18100), out _));
     }
 
     [Fact]

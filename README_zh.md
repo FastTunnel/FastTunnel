@@ -90,8 +90,8 @@ FastTunnel 与 frp `type=tcp` 在 10 000 RPS 以内都零错误达成；frp 的 
 - [x] 客户端身份校验（Token）；命中的凭据绑定到会话，便于审计与封禁定位主体
 - [x] 访问来源 IP 白名单（`FastTunnel:WebAllowAccessIps`，支持 IP / CIDR）
 - [x] 真实访客 IP 还原：仅可信代理（`FastTunnel:TrustedProxyIps`）的转发头才被采信
-- [x] 违规熔断：命中黑名单立即返回 451、撤销映射、断开会话并保存审计记录
-- [x] 处置接口（`api/Abuse/*`）：封禁 / 解封 / 人工复核 / 匿名举报；自动系统不能直接永封
+- [x] 访问阻断：命中封禁立即返回 451、撤销映射、断开会话并保存审计记录
+- [x] 阻断接口（`api/Abuse/*`）：封禁 / 解封 / 记录列表 / 审计查询；`permanent` 级别不自动到期
 - [x] 一户一 token（`FastTunnel:Clients`）：独立主体、域名授权、单会话强制；按 account 熔断不误伤他人
 - [x] 运维最小集：`/healthz`、`/metrics`（Prometheus 文本）、`api/Ops/Traffic` 按代理流量明细
 - [x] 按代理带宽统计与令牌桶限速（`FastTunnel:Bandwidth`），覆盖四条数据面
@@ -100,9 +100,14 @@ FastTunnel 与 frp `type=tcp` 在 10 000 RPS 以内都零错误达成；frp 的 
       `FastTunnel.Server/config/appsettings.sample.ini`；INI 无原生数组，列表用节名下标）
 - [ ] 内容检测（旁路送审、主动巡检）：需先完成用户协议授权，尚未实施
 - [x] 私有 TCP P2P：托管 UDP 直连与 WSS 中继自动选路；`p2p-enroll` 入网码让设备免配置接入；无服务端时可 `p2p-pair` 手动配对；
+      入网设备**默认隔离**，`p2p-allow` 在服务端授权一次即可，客户端不写 P2P 配置、改授权也不用重启；
       提供端可放行端口范围，访客端 SOCKS5 出口用 `服务名.提供端ID.ft:端口` 直连任意已授权端口；
       `P2P:EnableL3` 打开后是虚拟网卡组网，任意协议、任意端口按虚拟 IP 或 `成员ID.ft` 直达
-- [ ] Dashboard / Admin UI（指标已有 `/metrics`、健康检查已有 `/healthz`）
+- [x] 内置 Web 管理台：服务端自己在 `http://<节点>:<BinPort>/ui/` 托管，设备台账、入网码、P2P 授权、
+      隧道映射、流量、审计日志一页页点着做，与 CLI 共用同一份台账和同一套 JWT 接口，
+      不需要额外端口或反向代理；前端源码在 `dashboard/`，已并入发布包与镜像（详见
+      [管理台](#管理台上面这些命令都能点着做)）
+- [x] 指标 `/metrics`、健康检查 `/healthz`（与客户端通道同端口，按首字节分流）
 
 > 两个「白名单」别混淆：旧文档打勾的「域名白名单限制」从未实现，那个
 > `WebAllowAccessIps` 没有任何读取点，v3.3.0 曾删除；**现已重新接线**，成为真正生效的
@@ -152,6 +157,98 @@ FastTunnel 与 frp `type=tcp` 在 10 000 RPS 以内都零错误达成；frp 的 
 
 设备数上限由 `FastTunnel:P2PEnrollment:MaxPeers` 控制（默认 512）。台账是单进程状态文件，
 多实例部署需要共享存储，生产环境按**一副本 + 持久卷**挂载 `config/` 运行。
+
+### 默认隔离：谁能连谁只在服务端维护一次
+
+入网设备之间默认**互不相通**：没有在台账里授权过的一对设备，服务端配对时直接拒绝，
+L3 组网目录也不会把彼此列进成员表。管理员只需要在节点上说一句话：
+
+```powershell
+# 服务端工作目录执行；端口省略即 *（全部端口，含 L3 组网）
+.\FastTunnel.Server.exe p2p-allow home laptop            # 允许 laptop 访问 home 的所有端口
+.\FastTunnel.Server.exe p2p-allow nas laptop 22,3389     # 只放行 SSH 与远程桌面
+.\FastTunnel.Server.exe p2p-policy laptop                # 看这台设备能连谁、谁连它
+.\FastTunnel.Server.exe p2p-disallow home laptop         # 撤销：进行中的隧道约 10 秒内断开
+```
+
+同样的能力也在管理接口上：`POST /api/Peers/Allow`、`POST /api/Peers/Disallow`、
+`GET /api/Peers/Grants`（均需 JWT，并写入审计日志）。
+
+客户端不需要为授权写任何配置。两端各自带着凭据向服务端领取与本机关联的策略，
+`FastTunnel.Client` 据此自动生成服务与出口：
+
+- 别人被授权访问本机 → 本机的回环服务按授权端口段开放，越权的端口拨不通；
+- 本机被授权访问别人 → 本机的 SOCKS5 出口（默认 `127.0.0.1:1080`）自动多出这个目标，
+  应用把代理指过去、目标写 `提供端ID.ft:端口` 即可，不需要为本机逐条开监听端口；
+- 授权变了 → 客户端在下一次复检策略时整套重建通道（手上有授权的设备 15 秒一轮，暂时
+  没有任何授权的设备 60 秒一轮），**不用重启**；
+- 手工写过的 `Share` / `Connect` 依旧有效，与云端授权取并集：本地 `Share` 的名单只约束
+  这条本地服务自己，云端授权走的是 `提供端ID.ft` 那条独立通道，本地名单拦不住它。
+
+`*` 与覆盖 `1-65535` 的授权才放行 L3 组网：三层通道一旦建成就能送到任意端口，
+比按端口授权宽得多。要两台设备组网互通，需要**双向**都签上全段授权：
+
+```powershell
+.\FastTunnel.Server.exe p2p-allow home laptop
+.\FastTunnel.Server.exe p2p-allow laptop home
+```
+
+默认隔离只接管入网设备：`FastTunnel:Clients` 里手写凭据的老客户端仍按自己配置的
+`P2P:Share` 名单工作，升级服务端不会让它们连不通。
+
+### 管理台：上面这些命令都能点着做
+
+服务端自带一个 Web 管理台，地址与 API 同源：**`http://<节点>:<BinPort>/ui/`**，
+用 `FastTunnel:Api:Accounts` 里配置的账号登录，不需要额外端口、Nginx 或反向代理。
+
+| 页面 | 能做什么 |
+| --- | --- |
+| 概览 | 在线客户端、设备数、授权数与流量一屏看完 |
+| 设备台账 | 启用/吊销/删除设备，就地阻断或解封某台设备的外网访问，看最近活跃与凭据指纹 |
+| P2P 授权 | 等价于 `p2p-allow` / `p2p-disallow` / `p2p-policy`，含每台设备的可见性视图 |
+| 入网码 | 签发一次性码（等价 `p2p-enroll`），明文码只显示一次并附客户端命令 |
+| 隧道映射 | 只读展示 `WebList` / `ForwardList` 与在线状态 |
+| 接入配置 | 读写服务端准入闸门（`EnableForward` / `WebDomain` / `AllowPorts` / `MaxPortsPerClient` / 域名黑名单 / 访客 IP 白名单 / 可信代理），保存即热生效 |
+| 流量 | 累计计数与按通道明细，另给 `/metrics` 入口 |
+| 审计日志 | 分页检索谁在什么时候动了哪台设备 |
+
+管理台与 CLI 读写同一份台账（`config/peers.json`），改完客户端在下一次策略复检时自动生效，
+不用重启任何一端。前端源码在 `dashboard/`（React + TypeScript + Vite），产物由
+`FastTunnel.Server/dashboard-ui` 托管，**刻意不放 `wwwroot`**：Web SDK 会把 `wwwroot` 下的文件
+登记进静态资源清单，那份清单里的 `/ui/**` 指纹路由会抢走前端深链。
+
+「接入配置」页不动你手写的 `appsettings.json`：它只把改过的键写进
+`config/appsettings.override.json`（最后加载、优先级最高），因此闸门能在客户端下一次登录时
+生效而不重启进程；`EnableForward`、端口白名单、域名黑名单、访客 IP 白名单这些判定都读
+`IOptionsMonitor.CurrentValue`，已在传输的连接不受影响。**回退到手写配置**就是删掉这个覆盖层文件，
+删掉之后配置监听会立刻回读到原值。要临时绕过管理台，直接手工编辑覆盖层同名的键也可以。
+
+发布包与 Docker 镜像已经内置前端构建（release 工作流的 `Build dashboard` 步骤、Dockerfile 的
+`dashboard` 阶段），直接下载即可用。只想自己构建时：
+
+```bash
+cd dashboard && npm ci && npm run build   # 产物 → FastTunnel.Server/dashboard-ui
+```
+
+本地联调前端用 `npm run dev`（5173 端口，已把 `/api`、`/healthz`、`/metrics` 代理到
+`http://127.0.0.1:1270`，可用 `FT_API_TARGET` 覆盖）。没有构建过前端时服务端行为与之前完全一致：
+`/ui` 路由不注册，`dashboard-ui` 目录不存在也不会报错。
+
+登录前确认服务端这两项配置（缺任何一项都进不去）：
+
+```jsonc
+"FastTunnel": {
+  "Api": {
+    // 必须 ≥32 字节：太短时签发 JWT 会抛 IDX10720，
+    // 接口返回 200 但 body 为空，登录页只显示「请求失败」
+    "JWT": { "IssuerSigningKey": "<openssl rand -hex 32 的输出>" },
+    "Accounts": [ { "Name": "admin", "Password": "<自己的口令>" } ]
+  }
+}
+```
+
+仓库自带的 `config/appsettings.json` 里那枚 `IssuerSigningKey` 是 `CHANGE_ME_…` 占位串，
+能被接受但等于公开密钥，上线前务必换成自己的随机串；`Accounts` 为空时管理台没有任何可登录账号。
 
 ### 无 FastTunnel 服务端时手动配对
 

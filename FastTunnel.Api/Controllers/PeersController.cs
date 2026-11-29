@@ -5,6 +5,7 @@
 // Copyright (c) 2019 Gui.H
 
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Net;
 using FastTunnel.Api.Models;
@@ -15,6 +16,7 @@ using FastTunnel.Core.Security;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 
 namespace FastTunnel.Api.Controllers
@@ -30,7 +32,9 @@ namespace FastTunnel.Api.Controllers
         private readonly IOptionsMonitor<DefaultServerConfig> options;
 
         public PeersController(
-            PeerRegistry peers, AuditLog audit, IOptionsMonitor<DefaultServerConfig> options)
+            PeerRegistry peers, AuditLog audit, IOptionsMonitor<DefaultServerConfig> options,
+            IHttpContextAccessor accessor)
+            : base(accessor)
         {
             this.peers = peers;
             this.audit = audit;
@@ -71,12 +75,7 @@ namespace FastTunnel.Api.Controllers
             }
 
             WriteAudit("peer.enroll", credential.Id, remote, "设备入网");
-            ApiResponse.data = new
-            {
-                credential.Id,
-                credential.Name,
-                Token = credential.Token,
-            };
+            ApiResponse.data = new PeerCredentialView(credential.Id, credential.Name, credential.Token);
             return ApiResponse;
         }
 
@@ -108,7 +107,7 @@ namespace FastTunnel.Api.Controllers
             }
 
             WriteAudit("peer.ticket_create", issued.Id.ToString("N"), ResolveClientIp(), $"截止 {issued.Expires:O}");
-            ApiResponse.data = new { issued.Id, issued.Code, issued.Expires };
+            ApiResponse.data = new PeerTicketView(issued.Id, issued.Code, issued.Expires);
             return ApiResponse;
         }
 
@@ -117,15 +116,13 @@ namespace FastTunnel.Api.Controllers
         public ApiResponse List()
         {
             peers.RefreshFromDisk();
-            ApiResponse.data = peers.Peers.Select(x => new
-            {
+            ApiResponse.data = peers.Peers.Select(x => new PeerDeviceView(
                 x.Id,
                 x.Name,
                 x.Enabled,
                 x.EnrolledAt,
-                LastSeen = peers.LastSeenOf(x.Id) ?? x.LastSeen,
-                x.TokenFingerprint,
-            }).ToArray();
+                peers.LastSeenOf(x.Id) ?? x.LastSeen,
+                x.TokenFingerprint)).ToArray();
             return ApiResponse;
         }
 
@@ -155,7 +152,7 @@ namespace FastTunnel.Api.Controllers
             }
 
             WriteAudit("peer.remove", request.Id, ResolveClientIp(), request.Reason);
-            ApiResponse.data = new { Removed = true };
+            ApiResponse.data = new RemovedView(true);
             return ApiResponse;
         }
 
@@ -164,7 +161,68 @@ namespace FastTunnel.Api.Controllers
         public ApiResponse Tickets()
         {
             peers.RefreshFromDisk();
-            ApiResponse.data = peers.PendingTickets();
+            ApiResponse.data = peers.PendingTickets().ToArray();
+            return ApiResponse;
+        }
+
+        /// <summary>
+        /// 授权一台设备访问另一台的指定端口。默认隔离：没有这条授权，P2P 配对与 L3 组网目录都不放行。
+        /// 授权只存在服务端，两端客户端不保存配置，改完在下一次拉取策略或配对时生效。
+        /// </summary>
+        [HttpPost]
+        public ApiResponse Allow([FromBody] PeerGrantRequest request)
+        {
+            if (request == null || string.IsNullOrWhiteSpace(request.Provider) || string.IsNullOrWhiteSpace(request.Visitor))
+            {
+                return Fail("Provider 与 Visitor 不能为空");
+            }
+
+            try
+            {
+                peers.RefreshFromDisk();
+                peers.Allow(request.Provider, request.Visitor, request.Ports);
+            }
+            catch (InvalidOperationException ex)
+            {
+                return Fail(ex.Message);
+            }
+
+            WriteAudit("peer.allow", $"{request.Provider}<-{request.Visitor}", ResolveClientIp(),
+                $"ports={request.Ports ?? "*"} {request.Reason}");
+            ApiResponse.data = peers.GrantsFrom(request.Provider).ToArray();
+            return ApiResponse;
+        }
+
+        /// <summary>撤销授权：进行中的隧道会在服务端下一次复检时断开。</summary>
+        [HttpPost]
+        public ApiResponse Disallow([FromBody] PeerGrantRequest request)
+        {
+            if (request == null || string.IsNullOrWhiteSpace(request.Provider) || string.IsNullOrWhiteSpace(request.Visitor))
+            {
+                return Fail("Provider 与 Visitor 不能为空");
+            }
+
+            peers.RefreshFromDisk();
+            if (!peers.Disallow(request.Provider, request.Visitor))
+            {
+                return Fail($"{request.Provider} 没有对 {request.Visitor} 的授权");
+            }
+
+            WriteAudit("peer.disallow", $"{request.Provider}<-{request.Visitor}", ResolveClientIp(), request.Reason);
+            ApiResponse.data = peers.GrantsFrom(request.Provider).ToArray();
+            return ApiResponse;
+        }
+
+        /// <summary>台账授权全貌。默认隔离下，某台设备的 Serve 为空就是「谁都连不进来」。</summary>
+        [HttpGet]
+        public ApiResponse Grants()
+        {
+            peers.RefreshFromDisk();
+            ApiResponse.data = peers.Peers.Select(x => new PeerGrantsView(
+                x.Id,
+                x.Enabled,
+                peers.GrantsFrom(x.Id).ToArray(),
+                peers.GrantsTo(x.Id).ToArray())).ToArray();
             return ApiResponse;
         }
 
@@ -183,7 +241,7 @@ namespace FastTunnel.Api.Controllers
             }
 
             WriteAudit(revoke ? "peer.revoke" : "peer.restore", request.Id, ResolveClientIp(), request.Reason);
-            ApiResponse.data = new { Changed = true };
+            ApiResponse.data = new ChangedView(true);
             return ApiResponse;
         }
 
@@ -193,23 +251,14 @@ namespace FastTunnel.Api.Controllers
             {
                 Action = action,
                 ClientIp = clientIp?.ToString(),
-                Path = HttpContext.Request.Path,
+                Path = RequestCtx.Request.Path,
                 Method = HttpMethods.Post,
-                Operator = User?.Identity?.Name ?? "anonymous",
+                Operator = RequestCtx.User?.Identity?.Name ?? "anonymous",
                 Detail = string.IsNullOrEmpty(detail) ? $"subject={subject}" : $"subject={subject} {detail}",
             });
         }
 
-        private IPAddress? ResolveClientIp()
-        {
-            var remote = HttpContext.Connection.RemoteIpAddress;
-            var headers = Request.Headers.ToDictionary(
-                x => x.Key,
-                x => x.Value.ToString(),
-                StringComparer.OrdinalIgnoreCase);
-
-            return ClientIpResolver.Resolve(remote, headers, options.CurrentValue.TrustedProxyIps);
-        }
+        private IPAddress ResolveClientIp() => RequestAudit.ResolveClientIp(RequestCtx, options.CurrentValue.TrustedProxyIps);
 
         private ApiResponse Fail(string message)
         {

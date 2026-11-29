@@ -14,7 +14,7 @@ using Xunit;
 
 namespace FastTunnel.Core.Tests;
 
-/// <summary>黑名单的规范化、命中、过期、复核与重启恢复。</summary>
+/// <summary>黑名单的规范化、命中、过期与重启恢复。</summary>
 public class BanRegistryTests
 {
     private static BanRegistry Create(string? stateFile = null)
@@ -90,23 +90,15 @@ public class BanRegistryTests
     }
 
     [Fact]
-    public void 复核驳回整组解封确认可升级为永封()
+    public void Permanent记录命中阻断且不自动到期()
     {
         var registry = Create();
-        var primary = registry.Add(Record(BanSubjectType.Host, "a.test.cc"));
+        var primary = registry.Add(Record(BanSubjectType.Host, "a.test.cc", BanLevel.Permanent));
         registry.AddHosts(primary.GroupId, new[] { "b.test.cc" }, primary);
 
-        var confirmed = registry.Review(primary.Id, ReviewState.Confirmed, "admin", "确认违规", elevate: true);
-        Assert.Equal(BanLevel.Permanent, confirmed!.Level);
-        Assert.All(registry.Snapshot(), x => Assert.Equal(ReviewState.Confirmed, x.ReviewState));
-        Assert.Empty(registry.PendingReviews());
-
-        var rejected = Create();
-        var p2 = rejected.Add(Record(BanSubjectType.Host, "c.test.cc"));
-        rejected.AddHosts(p2.GroupId, new[] { "d.test.cc" }, p2);
-        rejected.Review(p2.Id, ReviewState.Rejected, "admin", "误封", elevate: false);
-        Assert.False(rejected.IsHostBanned("c.test.cc"));
-        Assert.False(rejected.IsHostBanned("d.test.cc"));
+        Assert.True(registry.IsHostBanned("a.test.cc"));
+        Assert.True(registry.IsHostBanned("b.test.cc"));
+        Assert.All(registry.Snapshot(), x => Assert.Null(x.ExpiresAt));
     }
 
     [Fact]

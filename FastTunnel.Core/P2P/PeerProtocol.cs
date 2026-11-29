@@ -10,6 +10,13 @@ internal static class PeerProtocol
     /// <summary>L3 组网目录：GET，用与 P2P 信令相同的 Token 请求头鉴权。</summary>
     internal const string NetworkPath = "/p2p/v1/network";
 
+    /// <summary>台账授权策略：GET，返回本设备该发布的服务与该开的出口，客户端零配置的依据。</summary>
+    internal const string PolicyPath = "/p2p/v1/policy";
+
+    /// <summary>L3 组网目录里保留的服务名之外，台账自动生成的服务名：
+    /// 访客用 <c>提供端ID.ft:端口</c> 访问它，不需要在两端写服务名。</summary>
+    internal const string GrantService = "ft";
+
     /// <summary>承载虚拟网卡流量的保留服务名，成员之间不用为它写配置。</summary>
     internal const string IpService = "ip";
 

@@ -26,12 +26,12 @@ public class AuditLogTests
     {
         var log = Create();
         log.Write(new AuditEntry { Action = "ban", Host = "a.test.cc", ClientIp = "203.0.113.9" });
-        log.Write(new AuditEntry { Action = "report", Host = "b.test.cc" });
+        log.Write(new AuditEntry { Action = "unban", Host = "b.test.cc" });
         log.Write(new AuditEntry { Action = "blocked_request", Host = "a.test.cc" });
 
         Assert.Equal("blocked_request", log.Query()[0].Action);
         Assert.Equal(2, log.Query(host: "a.test.cc").Count);
-        Assert.Single(log.Query(action: "report"));
+        Assert.Single(log.Query(action: "unban"));
         Assert.Equal(2, log.Query(take: 2).Count);
         Assert.Single(log.Query(skip: 2, take: 10));
     }
@@ -59,7 +59,7 @@ public class AuditLogTests
         var log = Create(new DefaultServerConfig.AuditOptions { FilePath = file, MemoryCapacity = 100 });
 
         log.Write(new AuditEntry { Action = "ban", Host = "a.test.cc", BanId = "id-1" });
-        log.Write(new AuditEntry { Action = "review", Host = "a.test.cc", Operator = "admin" });
+        log.Write(new AuditEntry { Action = "unban", Host = "a.test.cc", Operator = "admin" });
 
         var lines = File.ReadAllLines(file);
         Assert.Equal(2, lines.Length);

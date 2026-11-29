@@ -32,4 +32,19 @@ namespace FastTunnel.Api.Models
 
         public string? Reason { get; set; }
     }
+
+    /// <summary>新增 / 撤销一条 P2P 授权。默认隔离下，没有这条记录的两台设备连不通。</summary>
+    public class PeerGrantRequest
+    {
+        /// <summary>被访问的一方（提供服务端）。</summary>
+        public string Provider { get; set; } = string.Empty;
+
+        /// <summary>被允许发起访问的一方。</summary>
+        public string Visitor { get; set; } = string.Empty;
+
+        /// <summary>允许的端口写法，省略即 <c>*</c>；撤销时不使用。</summary>
+        public string? Ports { get; set; }
+
+        public string? Reason { get; set; }
+    }
 }

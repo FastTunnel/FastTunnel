@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Description>Shared contracts between the FastTunnel control plane, edge nodes and clients. Kept free of EF Core and reflection-based JSON so the data plane can still publish NativeAOT.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="FastTunnel.Core.Tests" />
+  </ItemGroup>
+</Project>

@@ -1,6 +1,12 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk.Web">
   <PropertyGroup>
     <RunAnalyzersDuringBuild>false</RunAnalyzersDuringBuild>
+    <!-- [ApiController] 的参数绑定推断要读 ModelMetadata.IsComplexType，这个属性只在「增强模型元数据」
+         打开时才被填充；不打开时 MapControllers 直接抛 NotSupportedException，整层 API 起不来。
+         开关必须由宿主配置在托管代码之前给出（MVC 读它比 Program.Main 还早，运行时 SetSwitch 来不及）。
+         只能改这个属性，不能自己加 RuntimeHostConfigurationOption 项：Web SDK 无条件追加同名项、
+         默认 false 且排在后面，会把自定义值顶掉。框架依赖包与 NativeAOT 都由它生成配置。 -->
+    <MvcEnhancedModelMetadataSupport>true</MvcEnhancedModelMetadataSupport>
   </PropertyGroup>
 
   <ItemGroup>
@@ -23,6 +29,19 @@
   <ItemGroup>
     <ProjectReference Include="..\FastTunnel.Api\FastTunnel.Api.csproj" />
     <ProjectReference Include="..\FastTunnel.Hosting\FastTunnel.Hosting.csproj" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(PublishAot)' == 'true'">
+    <!-- 控制器是 MVC 在运行时按 application part 反射发现的，裁剪器看不到静态引用点，
+         不显式保留就会在 AOT 包里被裁掉，/api/* 全 404（配合 AotServiceRegistration
+         里显式的 AddApplicationPart 才恢复）。 -->
+    <TrimmerRootAssembly Include="FastTunnel.Api" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- 管理台前端产物（由 dashboard/ 构建输出）。刻意不放 wwwroot：SDK 会把 wwwroot 下的
+         文件登记进静态资源清单，/ui/** 的指纹路由会抢走前端深链，交给 Startup 里的物理目录托管。 -->
+    <Content Include="dashboard-ui\**" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

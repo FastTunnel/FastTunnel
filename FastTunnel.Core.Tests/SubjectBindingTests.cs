@@ -162,7 +162,7 @@ public class SubjectBindingTests
         {
             SubjectType = BanSubjectType.Account,
             Subject = "alice",
-            Reason = "复核确认",
+            Reason = "手工阻断",
         });
 
         Assert.True(result.Success);

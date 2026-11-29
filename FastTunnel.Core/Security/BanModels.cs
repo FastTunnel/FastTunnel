@@ -31,19 +31,12 @@ public enum BanLevel
     Permanent = 3,
 }
 
-public enum ReviewState
-{
-    Pending = 0,
-    Confirmed = 1,
-    Rejected = 2,
-}
-
-/// <summary>一条封禁 / 观察 / 举报记录。Subject 在入库前会被规范化：token 只存指纹。</summary>
+/// <summary>一条封禁 / 观察记录。Subject 在入库前会被规范化：token 只存指纹。</summary>
 public sealed class BanRecord
 {
     public string Id { get; set; } = Guid.NewGuid().ToString("N");
 
-    /// <summary>一次熔断可能同时产生主体记录与若干关联域名记录，用 GroupId 一起解封 / 复核。</summary>
+    /// <summary>一次熔断可能同时产生主体记录与若干关联域名记录，用 GroupId 一起解封。</summary>
     public string GroupId { get; set; } = Guid.NewGuid().ToString("N");
 
     public BanSubjectType SubjectType { get; set; }
@@ -51,8 +44,6 @@ public sealed class BanRecord
     public string Subject { get; set; } = string.Empty;
 
     public BanLevel Level { get; set; } = BanLevel.Block;
-
-    public ReviewState ReviewState { get; set; } = ReviewState.Pending;
 
     public string? RuleId { get; set; }
 
@@ -66,18 +57,11 @@ public sealed class BanRecord
 
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
 
-    /// <summary>为空表示不自动解封。违法内容不应因超时自动恢复，解封必须走人工复核。</summary>
+    /// <summary>为空表示不自动到期，需运维手动解封。</summary>
     public DateTimeOffset? ExpiresAt { get; set; }
-
-    public string? ReviewedBy { get; set; }
-
-    public DateTimeOffset? ReviewedAt { get; set; }
-
-    public string? ReviewNote { get; set; }
 
     public bool IsActive(DateTimeOffset now)
         => Level >= BanLevel.Block
-           && ReviewState != ReviewState.Rejected
            && (ExpiresAt is null || ExpiresAt > now);
 }
 
@@ -100,7 +84,7 @@ public sealed class BanCommand
 
     public DateTimeOffset? ExpiresAt { get; set; }
 
-    /// <summary>请求级别。Permanent 会被强制降级为 Block——永封只能由人工复核升级。</summary>
+    /// <summary>请求级别。Permanent 直接生效，配合留空的 ExpiresAt 表示不自动到期。</summary>
     public BanLevel RequestedLevel { get; set; } = BanLevel.Block;
 
     // 以下为证据字段，随审计日志一起留存
@@ -115,20 +99,6 @@ public sealed class BanCommand
     public string? TokenFingerprint { get; set; }
 }
 
-/// <summary>举报受理命令。举报只进人工复核队列，绝不自动封禁。</summary>
-public sealed class ReportCommand
-{
-    public string Host { get; set; } = string.Empty;
-
-    public string? Path { get; set; }
-
-    public string? Reason { get; set; }
-
-    public string? Contact { get; set; }
-
-    public string? ClientIp { get; set; }
-}
-
 public sealed class BanResult
 {
     public bool Success { get; set; }
@@ -140,9 +110,6 @@ public sealed class BanResult
     public int AffectedHosts { get; set; }
 
     public int DisconnectedClients { get; set; }
-
-    /// <summary>非空表示请求的级别被安全策略降级了。</summary>
-    public string? DowngradedFrom { get; set; }
 
     public static BanResult Fail(string error) => new() { Success = false, Error = error };
 }

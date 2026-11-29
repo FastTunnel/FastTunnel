@@ -90,8 +90,8 @@ public class FastTunnelServer
     /// 监听与 mux 会话，最后 Abort 控制面。活动转发连接会随 CTS 一并取消。
     /// </summary>
     /// <param name="client">要断开的会话。</param>
-    /// <param name="reason">写进日志的断链原因（违规熔断 / 同主体重复登录）。</param>
-    public void TerminateClient(TunnelClient client, string reason = "违规熔断")
+    /// <param name="reason">写进日志的断链原因（访问阻断 / 同主体重复登录）。</param>
+    public void TerminateClient(TunnelClient client, string reason = "访问阻断")
     {
         if (client.MuxId != Guid.Empty)
         {

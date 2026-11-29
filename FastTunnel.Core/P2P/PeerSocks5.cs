@@ -38,14 +38,18 @@ internal static class PeerSocks5
     /// <summary>一个可选出口，对应一条已配置的 P2P 访客通道。</summary>
     internal readonly record struct Exit(string Provider, string Service);
 
-    /// <summary>SOCKS5 的可用出口：显式配了 Socks5Via 就用它，否则取已配置的 Visitors/Connect 通道。</summary>
+    /// <summary>
+    /// SOCKS5 的可用出口：显式配了 Socks5Via 就用它，否则取已配置的 Visitors/Connect 通道。
+    /// 靠台账授权的端点两条都没写，此时返回空数组交给策略补，不能提前判非法。
+    /// </summary>
     internal static Exit[] ResolveExits(PeerOptions peer, PeerVisitorOptions[] visitors)
-        => ParseExits(peer.Socks5Via.Length != 0
-            ? peer.Socks5Via
-            : visitors.Select(visitor => visitor.Provider + "/" + visitor.Service).Distinct(StringComparer.OrdinalIgnoreCase));
+        => peer.Socks5Via.Length != 0
+            ? ParseExits(peer.Socks5Via)
+            : ParseExits(visitors.Select(visitor => visitor.Provider + "/" + visitor.Service)
+                .Distinct(StringComparer.OrdinalIgnoreCase), allowEmpty: true);
 
     /// <summary>解析 Via 里的「提供端ID/服务名」；写法不合法、重复或数量超限时抛异常。</summary>
-    internal static Exit[] ParseExits(IEnumerable<string> via)
+    internal static Exit[] ParseExits(IEnumerable<string> via, bool allowEmpty = false)
     {
         var exits = new List<Exit>();
         foreach (var entry in via)
@@ -60,7 +64,7 @@ internal static class PeerSocks5
             exits.Add(exit);
         }
 
-        if (exits.Count is 0 or > MaxExits)
+        if ((exits.Count == 0 && !allowEmpty) || exits.Count > MaxExits)
             throw new InvalidOperationException($"P2P Socks5 需要 1–{MaxExits} 个 Via 出口");
 
         return exits.ToArray();

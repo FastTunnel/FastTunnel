@@ -20,8 +20,7 @@ using Xunit;
 namespace FastTunnel.Core.Tests;
 
 /// <summary>
-/// 熔断链：立标记 → 关联域名拉黑 → 摘映射 / 停监听 / 关 mux / 断控制面 → 留证 → 待复核。
-/// 自动系统不得直接永封，举报不得自动封禁。
+/// 熔断链：立标记 → 关联域名拉黑 → 摘映射 / 停监听 / 关 mux / 断控制面 → 留证。
 /// </summary>
 public class BanServiceTests
 {
@@ -87,7 +86,7 @@ public class BanServiceTests
         {
             SubjectType = BanSubjectType.Host,
             Subject = "a.test.cc",
-            Reason = "命中违规 URL 情报",
+            Reason = "命中情报规则",
             RuleId = "R-1",
             EvidenceId = "E-1",
             Operator = "moderator",
@@ -101,7 +100,6 @@ public class BanServiceTests
         Assert.Empty(h.Server.WebList);
         Assert.True(h.Client.IsOffline);
         Assert.Contains(h.Audit.Query(action: "ban"), x => x.BanId == result.Record.Id && x.EvidenceId == "E-1");
-        Assert.Contains(h.Bans.PendingReviews(), x => x.Id == result.Record.Id);
     }
 
     [Fact]
@@ -127,7 +125,7 @@ public class BanServiceTests
     }
 
     [Fact]
-    public void 自动系统请求永封会被降级为熔断()
+    public void 运维请求永封直接生效且不自动到期()
     {
         var h = new Harness();
         h.Register("a.test.cc");
@@ -140,39 +138,12 @@ public class BanServiceTests
             RequestedLevel = BanLevel.Permanent,
         });
 
-        Assert.Equal("Permanent", result.DowngradedFrom);
-        Assert.Equal(BanLevel.Block, result.Record!.Level);
-        Assert.NotEqual(BanLevel.Permanent, h.Bans.Snapshot().Single(x => x.Id == result.Record.Id).Level);
-    }
-
-    [Fact]
-    public void 人工复核确认后才能升级为永封()
-    {
-        var h = new Harness();
-        h.Register("a.test.cc");
-        h.Login();
-        var banned = h.Service.Ban(new BanCommand { SubjectType = BanSubjectType.Host, Subject = "a.test.cc" });
-
-        var reviewed = h.Service.Review(banned.Record!.Id, ReviewState.Confirmed, "admin", "确认违法", elevate: true);
-
-        Assert.True(reviewed.Success);
-        Assert.Equal(BanLevel.Permanent, reviewed.Record!.Level);
-        Assert.Contains(h.Audit.Query(action: "review"), x => x.Operator == "admin");
-    }
-
-    [Fact]
-    public void 复核驳回视为误封立即整组解封()
-    {
-        var h = new Harness();
-        h.Register("a.test.cc", "b.example.com");
-        h.Login();
-        var banned = h.Service.Ban(new BanCommand { SubjectType = BanSubjectType.Host, Subject = "a.test.cc" });
-
-        var reviewed = h.Service.Review(banned.Record!.Id, ReviewState.Rejected, "admin", "误报", elevate: false);
-
-        Assert.True(reviewed.Success);
-        Assert.False(h.Bans.IsHostBanned("a.test.cc"));
-        Assert.False(h.Bans.IsHostBanned("b.example.com"));
+        Assert.True(result.Success);
+        Assert.Equal(BanLevel.Permanent, result.Record!.Level);
+        Assert.Null(result.Record.ExpiresAt);
+        var stored = h.Bans.Snapshot().Single(x => x.Id == result.Record.Id);
+        Assert.Equal(BanLevel.Permanent, stored.Level);
+        Assert.True(h.Bans.IsHostBanned("a.test.cc"), "permanent 记录必须命中阻断");
     }
 
     [Fact]
@@ -183,7 +154,7 @@ public class BanServiceTests
         h.Login();
         h.Service.Ban(new BanCommand { SubjectType = BanSubjectType.Host, Subject = "a.test.cc" });
 
-        var result = h.Service.Unban(BanSubjectType.Host, "a.test.cc", "admin", "复核通过");
+        var result = h.Service.Unban(BanSubjectType.Host, "a.test.cc", "admin", "人工恢复");
 
         Assert.True(result.Success);
         Assert.False(h.Bans.IsHostBanned("a.test.cc"));
@@ -192,33 +163,11 @@ public class BanServiceTests
     }
 
     [Fact]
-    public void 举报只进复核队列绝不自动封禁()
-    {
-        var h = new Harness();
-        h.Register("a.test.cc");
-        h.Login();
-
-        var id = h.Service.Report(new ReportCommand
-        {
-            Host = "a.test.cc",
-            Path = "/page",
-            Reason = "疑似违规内容",
-            ClientIp = "203.0.113.9",
-        });
-
-        Assert.False(h.Bans.IsHostBanned("a.test.cc"));
-        Assert.False(h.Client.IsOffline);
-        Assert.Contains(h.Bans.PendingReviews(), x => x.Id == id);
-        Assert.Contains(h.Audit.Query(action: "report"), x => x.BanId == id);
-    }
-
-    [Fact]
-    public void 空主体与不存在的复核对象返回失败()
+    public void 空主体与不存在的解封对象返回失败()
     {
         var h = new Harness();
 
         Assert.False(h.Service.Ban(new BanCommand { SubjectType = BanSubjectType.Host, Subject = "  " }).Success);
         Assert.False(h.Service.Unban(BanSubjectType.Host, "none.test.cc", "admin", null).Success);
-        Assert.False(h.Service.Review("missing", ReviewState.Confirmed, "admin", null, false).Success);
     }
 }

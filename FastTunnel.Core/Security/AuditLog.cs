@@ -21,7 +21,7 @@ using Microsoft.Extensions.Options;
 namespace FastTunnel.Core.Security;
 
 /// <summary>
-/// 一条审计 / 留证记录。字段对齐合规方案 §6.5；token 只存指纹，
+/// 一条审计 / 留证记录。token 只存指纹，
 /// Cookie、Authorization 等凭据头从源头就不进入 <c>IFastTunnelFeature.Headers</c>。
 /// </summary>
 public sealed class AuditEntry
@@ -58,8 +58,8 @@ public sealed class AuditEntry
 }
 
 /// <summary>
-/// 内存环形缓冲 + JSONL 追加文件。检索走内存，长期留存与 6 个月归档由部署层的
-/// 日志轮转 / 备份保证（见合规方案 §6.5、§11）；这里不做证据链签名。
+/// 内存环形缓冲 + JSONL 追加文件。检索走内存，长期留存由部署层的
+/// 日志轮转 / 备份保证；这里不做证据链签名。
 /// </summary>
 public sealed class AuditLog
 {

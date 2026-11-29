@@ -62,6 +62,12 @@ public class FastTunnelClientHandler
                 return;
             }
 
+            if (context.Request.Path == PeerProtocol.PolicyPath)
+            {
+                await WritePeerPolicyAsync(context);
+                return;
+            }
+
             if (context.Request.Path == PeerProtocol.Path && context.WebSockets.IsWebSocketRequest
                 && context.Request.Headers.ContainsKey(ProtocolConst.FASTTUNNEL_VERSION))
             {
@@ -96,7 +102,7 @@ public class FastTunnelClientHandler
                     return;
                 }
 
-                await peers.RunAsync(context, identity, IsPeerAuthorized);
+                await peers.RunAsync(context, identity, IsPeerAuthorized, IsPairGranted);
                 return;
             }
 
@@ -262,6 +268,75 @@ public class FastTunnelClientHandler
     }
 
     /// <summary>
+    /// 台账授权判定：默认隔离，管理员没在台账里点过允许的一对设备配不上对，
+    /// 客户端 <c>Share</c> 名单只是提供端自己的二次收紧。L3 组网额外要求端口覆盖全段——
+    /// 三层通道一旦建成就能送到任意端口，按端口授权的设备只放行定向隧道。
+    /// 配对时访客要连哪个端口还没送到服务端，端口粒度由提供端按同一份台账把关。
+    /// </summary>
+    private bool IsPairGranted(PeerIdentity provider, PeerIdentity visitor, string service)
+    {
+        // 一次性测试邀请在签发时就双边绑定了主体，不占用台账
+        if (provider.Invite is not null || visitor.Invite is not null)
+            return true;
+
+        // 未注入台账时（例如直接构造本类的测试替身）退化成只看提供端自己声明的名单
+        if (registry == null)
+            return true;
+
+        // 默认隔离只管入网设备：提供端不在台账里（服务端 Clients 手写的老客户端），继续沿用它上传的名单
+        if (!registry.IsEnrolled(provider.Id))
+            return true;
+
+        return string.Equals(service, PeerProtocol.IpService, StringComparison.OrdinalIgnoreCase)
+            ? registry.AllowsNetwork(provider.Id, visitor.Id)
+            : registry.HasGrant(provider.Id, visitor.Id);
+    }
+
+    /// <summary>
+    /// 下发本设备的 P2P 授权策略。客户端拿它自动生成服务与出口，所以「云端改一次授权，
+    /// 两端都不用重新配置、不用重启」。只回与本机有关的条目，别人之间的授权不外泄。
+    /// </summary>
+    private async Task WritePeerPolicyAsync(HttpContext context)
+    {
+        if (!fastTunnelServer.ServerOption.CurrentValue.EnableP2P || registry == null)
+        {
+            context.Response.StatusCode = StatusCodes.Status404NotFound;
+            return;
+        }
+
+        // 策略里是全网拓扑，与信令同一门槛：必须走 TLS
+        if (!context.Request.IsHttps && context.Features.Get<TunnelTlsFeature>() == null)
+        {
+            context.Response.StatusCode = StatusCodes.Status400BadRequest;
+            return;
+        }
+
+        if (!checkToken(context, out _, out var credential) || credential is not { IsLegacy: false })
+        {
+            context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+            return;
+        }
+
+        registry.RefreshFromDisk();
+        var policy = new PeerPolicy
+        {
+            Self = credential.Id,
+            Serve = [.. registry.GrantsFrom(credential.Id)
+                .Select(x => new PeerPolicyEntry { Peer = x.Peer, Ports = x.Ports })],
+            Reach = [.. registry.GrantsTo(credential.Id)
+                .Select(x => new PeerPolicyEntry { Peer = x.Peer, Ports = x.Ports })],
+        };
+
+        context.Response.ContentType = "application/json; charset=utf-8";
+        // 授权改动要尽快生效：有授权的设备 15 秒一轮，一条授权都没有的放宽到一分钟，
+        // 免得大批闲置设备一起盯着节点问
+        context.Response.Headers.CacheControl =
+            $"private, max-age={(policy.Serve.Length + policy.Reach.Length == 0 ? 60 : 15)}";
+        await System.Text.Json.JsonSerializer.SerializeAsync(
+            context.Response.Body, policy, AppJsonContext.Default.PeerPolicy, context.RequestAborted);
+    }
+
+    /// <summary>
     /// L3 组网目录。默认关闭：没开 <c>FastTunnel:P2PNetwork:Enabled</c> 时这里就是 404，
     /// 客户端只会记一条日志，不会创建虚拟网卡。开启用后按入网台账发放虚拟 IP。
     /// </summary>
@@ -320,7 +395,12 @@ public class FastTunnelClientHandler
         {
             Cidr = cidr.Text,
             Self = credential.Id,
-            Peers = [.. members.Select(x => new PeerNetworkEntry { Id = x.Id, Name = x.Name, Ip = x.Ip })],
+            // 默认隔离：成员表只留「互相授权且端口覆盖全段」的设备。L3 通道一旦建成就能送到任意端口，
+            // 比按端口的定向授权宽得多，所以不吃单向授权；单向授权走 L4 隧道即可。
+            Peers = [.. members
+                .Where(x => string.Equals(x.Id, credential.Id, StringComparison.OrdinalIgnoreCase)
+                    || registry.AllowsNetwork(x.Id, credential.Id) && registry.AllowsNetwork(credential.Id, x.Id))
+                .Select(x => new PeerNetworkEntry { Id = x.Id, Name = x.Name, Ip = x.Ip })],
         };
 
         context.Response.ContentType = "application/json; charset=utf-8";

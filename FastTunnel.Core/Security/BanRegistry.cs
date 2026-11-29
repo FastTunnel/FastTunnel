@@ -24,7 +24,7 @@ namespace FastTunnel.Core.Security;
 /// <summary>
 /// 三级黑名单（token / host / account）。内存判定 + JSON 状态文件持久化，
 /// 保证「封禁不会因进程重启而失效」。这是单机持久化，不是审计级防篡改存储，
-/// 多实例部署需替换为共享存储，见合规方案 §11。
+/// 多实例部署需替换为共享存储。
 /// </summary>
 public sealed class BanRegistry
 {
@@ -162,7 +162,6 @@ public sealed class BanRegistry
                 SubjectType = BanSubjectType.Host,
                 Subject = normalized,
                 Level = template.Level,
-                ReviewState = template.ReviewState,
                 RuleId = template.RuleId,
                 EvidenceId = template.EvidenceId,
                 Score = template.Score,
@@ -231,46 +230,8 @@ public sealed class BanRegistry
         return true;
     }
 
-    /// <summary>
-    /// 人工复核。驳回视为误封，整组（含关联域名）立即解除；
-    /// 确认且要求升级时才允许把 Level 提到 Permanent——自动系统没有这条路径。
-    /// </summary>
-    public BanRecord? Review(string id, ReviewState state, string reviewer, string? note, bool elevate)
-    {
-        if (!TryGet(id, out var record))
-        {
-            return null;
-        }
-
-        if (state == ReviewState.Rejected)
-        {
-            RemoveGroup(record.GroupId);
-            return record;
-        }
-
-        // 复核结论覆盖整组：否则关联域名记录会一直留在待复核队列里
-        var now = DateTimeOffset.UtcNow;
-        foreach (var item in records.Values.Where(x => string.Equals(x.GroupId, record.GroupId, StringComparison.Ordinal)))
-        {
-            item.ReviewState = state;
-            item.ReviewedBy = reviewer;
-            item.ReviewedAt = now;
-            item.ReviewNote = note;
-            if (elevate && state == ReviewState.Confirmed)
-            {
-                item.Level = BanLevel.Permanent;
-            }
-        }
-
-        Save();
-        return record;
-    }
-
     public IReadOnlyList<BanRecord> Snapshot()
         => records.Values.OrderByDescending(x => x.CreatedAt).ToArray();
-
-    public IReadOnlyList<BanRecord> PendingReviews()
-        => Snapshot().Where(x => x.ReviewState == ReviewState.Pending).ToArray();
 
     private void Load()
     {

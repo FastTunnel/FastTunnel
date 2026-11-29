@@ -187,6 +187,9 @@ internal static class PeerEnrollCommand
                 return null;
             }
 
+            // 这份文件只可能由 p2p-enroll 生成，所以它的存在本身就是「本机已在台账入网」的凭据。
+            // 客户端据此去领取授权策略，用户不必再写任何 P2P 配置。
+            values.TryAdd("FastTunnel:P2P:Enrolled", "true");
             return values;
         }
         catch (Exception ex)

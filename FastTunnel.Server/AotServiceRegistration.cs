@@ -5,7 +5,9 @@
 // Copyright (c) 2019 Gui.H
 
 using System.Text;
+using FastTunnel.Api.Controllers;
 using FastTunnel.Api.Filters;
+using FastTunnel.Api.Models;
 using FastTunnel.Core.Config;
 using FastTunnel.Core.Extensions;
 using FastTunnel.Core.Protocol;
@@ -48,8 +50,18 @@ public static class AotServiceRegistration
     /// <summary>原 FastTunnelApiHostingStartup.Configure 中的服务注册部分。</summary>
     private static void ConfigureApiServices(Microsoft.Extensions.Configuration.IConfiguration configuration, IServiceCollection services)
     {
-        services.AddControllers();
+        // AddControllers 默认按 deps.json 里的依赖清单发现控制器所在程序集；NativeAOT 单文件
+        // 发布既没有 deps.json 也没有 FastTunnel.Api.dll，控制器会被当成「不存在」，
+        // 结果是 /api/* 全部落到 Startup 的 404~ 兜底，管理台在 AOT 包里完全不可用。
+        // 这里显式把 API 程序集挂成 application part，让控制器静态可见。
+        // Filters.AddService 走 DI 取实例，异常过滤器才能拿到它的 ILogger 构造函数参数。
+        // 不挂这层的话，控制器里任何异常都变成框架默认的 500 空响应体，
+        // 管理台按 ApiResponse 信封解析会直接报「请求失败」而看不到真正原因。
+        services.AddControllers(options => options.Filters.AddService<CustomExceptionFilterAttribute>())
+            .AddApplicationPart(typeof(AccountController).Assembly)
+            .AddFastTunnelApiJson();
         services.AddAuthorization();
+        services.AddHttpContextAccessor();
 
         var serverOptions = configuration.GetSection("FastTunnel").Get<DefaultServerConfig>();
         if (serverOptions?.Api?.JWT != null)

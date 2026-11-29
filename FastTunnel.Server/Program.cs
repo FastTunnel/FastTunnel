@@ -34,6 +34,8 @@ public class Program
                 return PeerInviteCommand.Run(args);
             if (args is ["p2p-enroll", ..])
                 return PeerEnrollCommand.Run(args);
+            if (args is ["p2p-allow", ..] or ["p2p-disallow", ..] or ["p2p-policy", ..])
+                return PeerGrantCommand.Run(args);
             CreateHostBuilder(args).Build().Run();
 
             Log.Information("Stopped cleanly");

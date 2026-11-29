@@ -50,6 +50,21 @@ jobs:
         with:
           dotnet-version: ${{ env.DOTNET_VERSION }}
 
+      # 管理台产物（dashboard-ui）是 FastTunnel.Server 的 Content 项，必须在 publish 之前构建好，
+      # 否则发出去的包里就没有 /ui。产物目录被 .gitignore 排除，只能每次现场构建。
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+          cache-dependency-path: dashboard/package-lock.json
+
+      - name: Build dashboard
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd dashboard && npm ci --no-audit --no-fund && npm run build)
+          test -f FastTunnel.Server/dashboard-ui/index.html
+
       - name: Publish portable IL (framework-dependent)
         shell: bash
         run: |
@@ -90,6 +105,19 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+          cache-dependency-path: dashboard/package-lock.json
+
+      - name: Build dashboard
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd dashboard && npm ci --no-audit --no-fund && npm run build)
+          test -f FastTunnel.Server/dashboard-ui/index.html
 
       # Windows 上 NativeAOT 需要 MSVC 的 link.exe + LIB/INCLUDE（本机 advapi32.lib 问题同源）。
       # ilammy/msvc-dev-cmd 把 VS 开发者命令行环境注入 shell。
