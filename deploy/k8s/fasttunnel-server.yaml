@@ -61,9 +61,13 @@
 #   kubectl -n fasttunnel create secret docker-registry acr-pull \
 #     --docker-server=crpi-gr7j2r1czfy1t1uu.cn-hangzhou.personal.cr.aliyuncs.com \
 #     --docker-username=<ACR账号> --docker-password=<ACR密码>
-# 另注：CI 只有在仓库配了 ACR_USERNAME/ACR_PASSWORD 时才推 ACR，否则只出 Docker Hub，
-# 需要在本机把 CI 镜像转推一次：docker pull springhgui/fasttunnel:<sha> &&
-# docker tag ... <ACR地址>/springhgui/fasttunnel:{<sha>,<日期>,latest} && docker push。
+# 另注：CI 的「Push image to ACR」在没配 ACR_USERNAME / ACR_PASSWORD 时只推 Docker Hub 就跳过，
+# 所以钉住 commit sha 上线时以本机直推为准（2026-11-29 生产就是这么发的）：
+#   docker buildx build --platform linux/amd64 --provenance=false --sbom=false \
+#     --target final -t crpi-gr7j2r1czfy1t1uu.cn-hangzhou.personal.cr.aliyuncs.com/springhgui/fasttunnel:<sha> --push .
+#   kubectl -n fasttunnel set image deploy/fasttunnel-server server=<上面同一串>:<sha>
+# 个人版 ACR 不接受 attestation 索引，provenance 与 sbom 必须关掉，否则 push 报错；
+# --target 也不能省：Dockerfile 最后一段是控制面，省略它会把控制面镜像当节点镜像推上去。
 
 # Clients 只放一条 owner 凭据即可让服务端从第一次启动就强制校验 token：
 # 未配置任何凭据时 FastTunnel 沿用「不校验」旧行为，公网节点上等于开放代理。

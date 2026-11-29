@@ -31,12 +31,16 @@
 #     server 块，绑不上这张精确名证书，握手会回落到内置假证书。所以必须为每个签了证书的租户子域再加一条
 #     **精确 host 的 rule**（下面 `dev--ftdemo.ft.datawalk.cn` 那条），nginx 才会为它建独立 server 块并挂上
 #     `ssl_certificate`。通配 rule 继续留着：承接未签发证书的其它子域的明文 80。
-# 每来一个新租户子域都要补一条 Certificate + 一个 `tls.hosts` 条目 + 一条精确 rule；真正「租户自助 HTTPS」
-# 得等 #34 上 DNS-01（一条泛域名证书 `*.ft.datawalk.cn` 覆盖全部），届时逐名证书整段换成单张泛域名即可。
+# 每来一个新租户子域都要补一条 Certificate + 一个 `tls.hosts` 条目 + 一条精确 rule，这几步已固化成
+# 同目录的 `ft-web-domain.sh <host>`（幂等：已有覆盖该 host 的 Certificate 就复用，unchanged 时不动集群）；
+# 真正「租户自助 HTTPS」得等 #34 上 DNS-01（一条泛域名证书 `*.ft.datawalk.cn` 覆盖全部），
+# 届时逐名证书整段换成单张泛域名即可。
 #
-# 注意：这条 ingress 与证书是「让门户显示的域名真的能承载流量」的手工落地。控制面目前只在数据库里记账
-# 这个 hostname，并不会下发到数据面或 k8s（#33/#34 未实现），所以门户的「使用状态」不会自动变成已绑定；
-# 承载靠的是客户端把 `Webs[].SubDomain` 配成同一个标签（这里是 `dev--ftdemo`）。
+# 注意：这条 ingress 与证书是「让门户显示的域名真的能承载流量」的运维落地。控制面只在数据库里记账
+# hostname，不下发 k8s 资源（#33/#34 未实现）；但数据面观测器会探公网实际结果，所以一旦脚本把证书与
+# 精确 rule 补上、客户端也登记了同一标签（这里是 `dev--ftdemo`），门户的「使用状态」就自己转成
+# available/online（2026-11-29 用新账号 dev--ft-e2e-3 实测：签发令牌 → ft-web-domain.sh → 41s 后证书 Ready，
+# `GET /v1/domains` 返回 usageState=online、servable=true，公网 curl 200 且证书校验通过）。
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:

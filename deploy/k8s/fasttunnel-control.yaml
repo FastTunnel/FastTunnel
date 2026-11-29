@@ -40,7 +40,15 @@
 # 申请的子域标签空间里（客户端把 SubDomain 配成 test 就能顶掉整站），所以门户已迁到裸域；
 # 这条只作为旧入口的兼容保留，穿透演示请改用别的子域标签，确认没人再访问后可以删掉。
 #
-# 升级：推新镜像后 kubectl -n fasttunnel rollout restart deploy/fasttunnel-control。
+# 升级：镜像以本机 buildx 直推 ACR 为准（CI 的 ACR 推送要 ACR_USERNAME/ACR_PASSWORD，未配则跳过）。
+# 个人版 ACR 不收 attestation 索引，provenance 与 sbom 必须关；--target 也不能省，
+# Dockerfile 最后一段才是控制面：
+#   docker buildx build --platform linux/amd64 --provenance=false --sbom=false --target control \
+#     -t crpi-gr7j2r1czfy1t1uu.cn-hangzhou.personal.cr.aliyuncs.com/springhgui/fasttunnel-control:<sha> --push .
+#   kubectl -n fasttunnel set image deploy/fasttunnel-control \
+#     control=crpi-gr7j2r1czfy1t1uu.cn-hangzhou.personal.cr.aliyuncs.com/springhgui/fasttunnel-control:<sha>
+# 换版本用 set image 钉 sha；沿用可变 tag（latest）重拉镜像才需要 rollout restart。
+# 滚动策略是 Recreate，升级有一个短暂不可用窗口——PVC 是 RWO，不允许两个 Pod 同时挂库。
 # 启动期是 fail-fast 的——连不上库或迁移落后于程序就直接退出，看不到半残状态。
 ---
 apiVersion: v1
