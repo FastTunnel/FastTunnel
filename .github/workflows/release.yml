@@ -2,16 +2,21 @@ name: release
 
 # 自动发布：push 任何 v* tag（如 v3.6.0）即触发；也支持手动 dispatch 兜底。
 #
-# 产物分两种形态：
+# 产物分三种形态：
 #   1. dependent（依赖运行时 / framework-dependent）：纯 IL 包，架构无关，全平台只发一份 any。
 #      目标机需装对应架构的 .NET 11 Runtime，用 `dotnet FastTunnel.Server.dll` 启动。
 #   2. aot（NativeAOT / 自包含）：单文件、零运行时依赖，启动快内存省。
 #      AOT 需要各平台原生工具链，故按平台分 runner（win/linux/macos）分别编译。
+#   3. desktop（图形界面版 FastTunnel.Desktop）：Avalonia 窗口，双击即用，登录走浏览器配对。
+#      Avalonia 不支持 NativeAOT，改用自包含单文件（同样不需要目标机装 .NET）；
+#      跨 RID 发布只要 NuGet 里的 runtime pack，不需要目标平台工具链，故三个 RID 统一在 ubuntu 上出。
+#      门户「下载客户端」的默认入口就是这个包——命令行版留给终端用户。
 #
-# dependent 一份 + aot 各平台各一份，汇总后由 release job 统一创建 GitHub Release。
+# dependent 一份 + aot 各平台各一份 + desktop 各平台各一份，汇总后由 release job 统一创建 GitHub Release。
 #
 # 每个 RID 都会产出两个包：完整包 FastTunnel-{kind}-{rid}（含 server/ + client/，自托管用），
 # 与客户端包 FastTunnel-Client-{kind}-{rid}（只含 client/，C 端门户下载用，不夹带服务端）。
+# desktop 例外：它本身只有一个可执行文件，只出 FastTunnel-Desktop-{rid} 一个包，不再切客户端子包。
 #
 # macOS 原生 AOT 走 osx-arm64（Apple Silicon，macos-15 runner）。GitHub 的 mac runner 历史上偶发
 # 排队超时；aot 矩阵已设 fail-fast:false，但仍需留意 mac leg 失败会阻断整个 release job，届时重跑即可。
@@ -158,10 +163,57 @@ jobs:
           path: dist/aot/
           if-no-files-found: error
 
+  # ---------- 形态三：桌面图形界面版（Avalonia，自包含单文件）----------
+  desktop:
+    name: desktop-${{ matrix.rid }}
+    strategy:
+      fail-fast: false
+      matrix:
+        rid: [win-x64, linux-x64, osx-arm64]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - name: Publish ${{ matrix.rid }} (desktop GUI)
+        shell: bash
+        run: |
+          set -euo pipefail
+          RID="${{ matrix.rid }}"
+          ROOT="dist/desktop/FastTunnel-Desktop-${RID}"
+          mkdir -p "$ROOT"
+          dotnet publish FastTunnel.Desktop/FastTunnel.Desktop.csproj \
+            -c Release -r "$RID" --self-contained true \
+            -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true \
+            -p:EnableCompressionInSingleFile=true -p:GeneratePackageOnBuild=false \
+            --nologo -o "$ROOT"
+          # 发布目录会带上 pdb/xml 调试符号（本机实测 100+ MB，比程序本体还大），C 端下载包不需要。
+          find "$ROOT" -maxdepth 1 -type f \( -name '*.pdb' -o -name '*.xml' \) -delete
+          if [[ "$RID" != win-* ]]; then
+            chmod +x "$ROOT/FastTunnel.Desktop"
+            test -f "$ROOT/FastTunnel.Desktop"
+          else
+            test -f "$ROOT/FastTunnel.Desktop.exe"
+          fi
+          cp LICENSE "$ROOT/"
+          echo "--- desktop ${RID} published ---"
+          ls -lh "$ROOT"
+          du -sh "$ROOT"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-${{ matrix.rid }}
+          path: dist/desktop/
+          if-no-files-found: error
+
   # ---------- 统一打包：把各 job 上传的 staging 目录压成 zip/tar.gz ----------
   package:
     name: package
-    needs: [dependent, aot]
+    needs: [dependent, aot, desktop]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -186,10 +238,15 @@ jobs:
           }
 
           for d in staging/*/; do
-            name="$(basename "$d")"          # dependent-any / aot-win-x64 / aot-osx-arm64
-            kind="${name%%-*}"               # dependent / aot
+            name="$(basename "$d")"          # dependent-any / aot-win-x64 / desktop-win-x64
+            kind="${name%%-*}"               # dependent / aot / desktop
             rid="${name#*-}"                 # any / win-x64 / osx-arm64 ...
-            payload="FastTunnel-${kind}-${rid}"
+            # 桌面包名保持大写 Desktop，门户下载链接按这个名字直连 GitHub Release 资产。
+            if [[ "$kind" == desktop ]]; then
+              payload="FastTunnel-Desktop-${rid}"
+            else
+              payload="FastTunnel-${kind}-${rid}"
+            fi
             if [[ "$rid" == win-* ]]; then ext=zip; else ext=tar.gz; fi
             if [[ "$kind" == aot && "$rid" != win-* ]]; then
               chmod +x "$d/$payload/server/FastTunnel.Server" "$d/$payload/client/FastTunnel.Client"
@@ -197,6 +254,9 @@ jobs:
 
             # 完整包：含 server/ + client/，自托管部署用（保持既有行为不变）。
             pack "$d" "$payload" "packages/${payload}.${ext}"
+
+            # 桌面包里只有一个可执行文件，不夹带服务端，无需再切客户端子包。
+            if [[ "$kind" == desktop ]]; then continue; fi
 
             # 客户端包：只把 client/ 提升为顶层，供 C 端门户下载，不夹带服务端。
             client="FastTunnel-Client-${kind}-${rid}"

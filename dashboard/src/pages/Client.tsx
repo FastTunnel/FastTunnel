@@ -16,18 +16,33 @@ import { previewApi } from './GatewayPreview'
 
 const releases = 'https://github.com/FastTunnel/FastTunnel/releases'
 
+// 桌面版（FastTunnel.Desktop）是图形界面：双击打开，点「登录」走浏览器配对，点「启动」发布。
+// 命令行版保留原来的终端流程。portable 没有桌面产物，选中它时只提供命令行版。
 const platforms = {
-  windows: { label: 'Windows x64', file: 'aot-win-x64.zip',
-    instruction: '解压后打开包含 FastTunnel.Client.exe 的文件夹，右键空白处，选择「在终端中打开」，使用 PowerShell。' },
-  mac: { label: 'macOS · Apple 芯片', file: 'aot-osx-arm64.tar.gz',
-    instruction: '解压后，在「终端」里输入 cd 和一个空格，把解压后的文件夹拖进终端，再按回车。' },
-  linux: { label: 'Linux x64', file: 'aot-linux-x64.tar.gz',
-    instruction: '解压后，在终端里用 cd 进入包含 FastTunnel.Client 的文件夹。' },
-  portable: { label: '跨平台 · 含 Intel Mac', file: 'dependent-any.tar.gz',
-    instruction: '安装 .NET 11 ASP.NET Core Runtime，解压客户端，然后在终端进入包含 FastTunnel.Client.dll 的文件夹。' },
+  windows: {
+    label: 'Windows x64', gui: 'FastTunnel-Desktop-win-x64.zip', cli: 'FastTunnel-Client-aot-win-x64.zip',
+    guiHint: '解压后双击 FastTunnel.Desktop.exe，在窗口里点「登录」，浏览器会自动打开确认页。',
+    cliHint: '解压后打开包含 FastTunnel.Client.exe 的文件夹，右键空白处，选择「在终端中打开」，使用 PowerShell。',
+  },
+  mac: {
+    label: 'macOS · Apple 芯片', gui: 'FastTunnel-Desktop-osx-arm64.tar.gz', cli: 'FastTunnel-Client-aot-osx-arm64.tar.gz',
+    guiHint: '解压后双击 FastTunnel.Desktop，在窗口里点「登录」，浏览器会自动打开确认页。',
+    cliHint: '解压后，在「终端」里输入 cd 和一个空格，把解压后的文件夹拖进终端，再按回车。',
+  },
+  linux: {
+    label: 'Linux x64', gui: 'FastTunnel-Desktop-linux-x64.tar.gz', cli: 'FastTunnel-Client-aot-linux-x64.tar.gz',
+    guiHint: '解压后在终端里执行一次 ./FastTunnel.Desktop（需要图形桌面），然后在窗口里点「登录」。',
+    cliHint: '解压后，在终端里用 cd 进入包含 FastTunnel.Client 的文件夹。',
+  },
+  portable: {
+    label: '跨平台 · 含 Intel Mac', gui: null, cli: 'FastTunnel-Client-dependent-any.tar.gz',
+    guiHint: '',
+    cliHint: '安装 .NET 11 ASP.NET Core Runtime，解压客户端，然后在终端进入包含 FastTunnel.Client.dll 的文件夹。',
+  },
 } as const
 
 type Platform = keyof typeof platforms
+type Form = 'gui' | 'cli'
 type AccessStatus = { available: boolean; active: boolean }
 type SetupAccess = { token: string; agentUrl: string }
 
@@ -54,6 +69,9 @@ export function ClientCenter() {
   const { tenant } = useAccount()
   const [selectedPlatform, setPlatform] = useState<Platform>(detectPlatform)
   const platform = platforms[selectedPlatform]
+  // 图形界面是默认形态；平台没有桌面产物时自动落回命令行版。
+  const [form, setForm] = useState<Form>('gui')
+  const variant: Form = platform.gui && form === 'gui' ? 'gui' : 'cli'
   const [params, setParams] = useSearchParams()
   const [pairing] = useState(() => params.get('token'))
 
@@ -65,7 +83,9 @@ export function ClientCenter() {
   return <main className="mx-auto grid w-full max-w-5xl gap-6">
     <header className="grid gap-2">
       <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">把本地网站发布到公网</h1>
-      <p className="max-w-2xl text-sm text-muted-foreground">下载并配置一次。以后在终端运行一条命令，就能把电脑上正在运行的网站分享出去。</p>
+      <p className="max-w-2xl text-sm text-muted-foreground">{variant === 'gui'
+        ? '下载并打开一次。以后要分享电脑上正在运行的网站，在客户端里点一下就行。'
+        : '下载并配置一次。以后在终端运行一条命令，就能把电脑上正在运行的网站分享出去。'}</p>
       {gatewayPreview && <p className="text-xs text-muted-foreground">本地预览 · 配置命令与公网地址都是演示数据</p>}
     </header>
     <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(15rem,19rem)]">
@@ -80,13 +100,20 @@ export function ClientCenter() {
               </select>
               <ChevronDown aria-hidden className="pointer-events-none absolute top-2.5 right-2.5 size-4 text-muted-foreground" />
             </div>
-            <Button asChild><a href={`${releases}/latest/download/FastTunnel-Client-${platform.file}`}><ArrowDownToLine />下载客户端</a></Button>
+            {platform.gui && <div className="relative">
+              <select aria-label="客户端形态" className="h-9 max-w-full appearance-none rounded-md border bg-background pr-8 pl-3 text-sm focus-visible:outline-2 focus-visible:outline-ring" value={variant} onChange={event => setForm(event.target.value as Form)}>
+                <option value="gui">桌面版 · 图形界面</option>
+                <option value="cli">命令行版 · 终端</option>
+              </select>
+              <ChevronDown aria-hidden className="pointer-events-none absolute top-2.5 right-2.5 size-4 text-muted-foreground" />
+            </div>}
+            <Button asChild><a href={`${releases}/latest/download/${variant === 'gui' ? platform.gui : platform.cli}`}><ArrowDownToLine />{variant === 'gui' ? '下载桌面版' : '下载命令行版'}</a></Button>
           </div>
-          <p className="text-sm text-muted-foreground">{platform.instruction}</p>
+          <p className="text-sm text-muted-foreground">{variant === 'gui' ? platform.guiHint : platform.cliHint}</p>
           <a href={releases} className="w-fit text-xs text-muted-foreground underline underline-offset-4" target="_blank" rel="noreferrer">历史版本与校验和</a>
         </SetupStep>
         {tenant || gatewayPreview
-          ? <TunnelSetup key={tenant?.id ?? 'preview'} tenantId={tenant?.id ?? 'preview'} owner={tenant?.role === 'owner' || gatewayPreview} tcpEnabled={tenant?.tcpEnabled ?? false} platform={selectedPlatform} />
+          ? <TunnelSetup key={tenant?.id ?? 'preview'} tenantId={tenant?.id ?? 'preview'} owner={tenant?.role === 'owner' || gatewayPreview} tcpEnabled={tenant?.tcpEnabled ?? false} platform={selectedPlatform} gui={variant === 'gui'} />
           : <div className="p-5 text-sm text-muted-foreground">选择工作空间后即可配置客户端。</div>}
       </div>
       <aside className="rounded-xl border bg-card p-5">
@@ -179,7 +206,7 @@ function TerminalCommand({ command, label, children }: { command: string; label:
   </div>
 }
 
-function TunnelSetup({ tenantId, owner, tcpEnabled, platform }: { tenantId: string; owner: boolean; tcpEnabled: boolean; platform: Platform }) {
+function TunnelSetup({ tenantId, owner, tcpEnabled, platform, gui }: { tenantId: string; owner: boolean; tcpEnabled: boolean; platform: Platform; gui: boolean }) {
   const [access, setAccess] = useState<AccessStatus | null>(gatewayPreview ? { available: true, active: false } : null)
   const [setup, setSetup] = useState<SetupAccess | null>(null)
   const [accessError, setAccessError] = useState('')
@@ -263,28 +290,38 @@ function TunnelSetup({ tenantId, owner, tcpEnabled, platform }: { tenantId: stri
 
   return <>
     <SetupStep number={2} title="首次登录客户端">
-      {!owner ? <p className="text-sm text-muted-foreground">首次配置需要由工作空间所有者完成。</p>
-        : setup ? null
-        : access?.active ? <>
-          <p className="flex items-start gap-2 text-sm"><Check className="mt-0.5 size-4 shrink-0 text-emerald-500" />如果这台电脑已登录，打开原客户端文件夹的终端就能继续。</p>
-        </>
-        : access?.available ? <>
-          <p className="text-sm text-muted-foreground">首次登录只需复制一条带令牌的命令，客户端会自动保存。</p>
-          <Button className="w-fit" variant="outline" disabled={busy} onClick={() => void changeAccess('create')}>{busy ? '正在准备…' : '获取登录命令'}</Button>
-        </>
-        : <p className="text-sm text-muted-foreground">{access ? '接入服务暂不可用，请稍后重试。' : accessError ? '未能读取配置状态。' : '正在检查客户端配置…'}</p>}
-      {owner && access?.active && <TerminalCommand key={shortcut} command={shortcut} label="复制终端设置">
-        <p className="text-sm text-muted-foreground">先把终端设置粘贴到客户端文件夹的终端，为当前终端启用 <code>ftp</code>。</p>
-      </TerminalCommand>}
-      {setup && <TerminalCommand key={setup.token} command={`ftp login ${shellArgument(setup.token, usesPowerShell(platform))}`} label="复制登录命令">
-        <code className="text-sm">ftp login &lt;令牌&gt;</code>
-        <p className="text-sm text-muted-foreground">把登录命令粘贴到同一个终端。看到「已保存」就可以发布。</p>
-      </TerminalCommand>}
-      {setup && !gatewayPreview && <TerminalCommand command={setup.token} label="复制接入令牌">
-        <p className="text-sm text-muted-foreground">使用桌面客户端时，直接粘贴接入令牌。</p>
-      </TerminalCommand>}
+      {gui ? <>
+        {!owner
+          ? <p className="text-sm text-muted-foreground">首次登录需要由工作空间所有者确认。</p>
+          : access?.active
+            ? <p className="flex items-start gap-2 text-sm"><Check className="mt-0.5 size-4 shrink-0 text-emerald-500" />这台电脑已接入，回到客户端填端口就能发布。</p>
+            : <p className="text-sm text-muted-foreground">在客户端点「登录」，浏览器会自动打开这个页面。确认之后令牌直接存进客户端，全程不需要复制粘贴。</p>}
+        {owner && <Button className="w-fit" variant="outline" size="sm" onClick={() => { setAccessError(''); setRefreshAccess(value => value + 1) }}>重新检查</Button>}
+      </> : <>
+        {!owner ? <p className="text-sm text-muted-foreground">首次配置需要由工作空间所有者完成。</p>
+          : setup ? null
+          : access?.active ? <>
+            <p className="flex items-start gap-2 text-sm"><Check className="mt-0.5 size-4 shrink-0 text-emerald-500" />如果这台电脑已登录，打开原客户端文件夹的终端就能继续。</p>
+          </>
+          : access?.available ? <>
+            <p className="text-sm text-muted-foreground">首次登录只需复制一条带令牌的命令，客户端会自动保存。</p>
+            <Button className="w-fit" variant="outline" disabled={busy} onClick={() => void changeAccess('create')}>{busy ? '正在准备…' : '获取登录命令'}</Button>
+          </>
+          : <p className="text-sm text-muted-foreground">{access ? '接入服务暂不可用，请稍后重试。' : accessError ? '未能读取配置状态。' : '正在检查客户端配置…'}</p>}
+        {owner && access?.active && <TerminalCommand key={shortcut} command={shortcut} label="复制终端设置">
+          <p className="text-sm text-muted-foreground">先把终端设置粘贴到客户端文件夹的终端，为当前终端启用 <code>ftp</code>。</p>
+        </TerminalCommand>}
+        {setup && <TerminalCommand key={setup.token} command={`ftp login ${shellArgument(setup.token, usesPowerShell(platform))}`} label="复制登录命令">
+          <code className="text-sm">ftp login &lt;令牌&gt;</code>
+          <p className="text-sm text-muted-foreground">把登录命令粘贴到同一个终端。看到「已保存」就可以发布。</p>
+        </TerminalCommand>}
+        {setup && !gatewayPreview && <TerminalCommand command={setup.token} label="复制接入令牌">
+          <p className="text-sm text-muted-foreground">用其它方式配置时，可以直接取用接入令牌。</p>
+        </TerminalCommand>}
+        {owner && ((!access && accessError) || access?.available === false) && <Button className="w-fit" variant="outline" size="sm" onClick={() => { setAccessError(''); setRefreshAccess(value => value + 1) }}>重新检查</Button>}
+        {owner && access?.active && <p className="text-xs text-muted-foreground">换终端时只需重新启用 <code>ftp</code>。</p>}
+      </>}
       {accessError && <Alert variant="destructive"><AlertDescription>{accessError}</AlertDescription></Alert>}
-      {owner && ((!access && accessError) || access?.available === false) && <Button className="w-fit" variant="outline" size="sm" onClick={() => { setAccessError(''); setRefreshAccess(value => value + 1) }}>重新检查</Button>}
       {owner && access?.active && !gatewayPreview && <details className="text-sm text-muted-foreground">
         <summary className="w-fit cursor-pointer">接入设置</summary>
         <div className="mt-2 grid gap-2">
@@ -295,17 +332,21 @@ function TunnelSetup({ tenantId, owner, tcpEnabled, platform }: { tenantId: stri
           </div>
         </div>
       </details>}
-      {owner && access?.active && <p className="text-xs text-muted-foreground">换终端时只需重新启用 <code>ftp</code>。</p>}
     </SetupStep>
     <SetupStep number={3} title="启动公网访问">
-      <div className="grid w-fit gap-2">
-        <Label htmlFor="local-port">本地网站端口</Label>
-        <Input id="local-port" className="w-28 font-mono" inputMode="numeric" maxLength={5} value={port} aria-invalid={!validPort} aria-describedby="port-description" onChange={event => setPort(event.target.value)} />
-      </div>
-      {validPort ? <>
-        <p id="port-description" className="text-sm text-muted-foreground">先在第二步启用 <code>ftp</code>，再把这条命令粘贴到同一个终端。发布期间请保持终端打开。</p>
-        <CopyValue label="复制发布命令" value={`ftp http ${Number(port)}`} disabled={owner && access?.active !== true} showLabel />
-      </> : <p id="port-description" className="text-sm text-destructive">请输入 1 到 65535 之间的端口。</p>}
+      {gui ? <>
+        <p className="text-sm text-muted-foreground">回到客户端，填本地网站的端口，点「启动」。发布期间保持客户端打开，公网地址会自动出现在下面。</p>
+        {gatewayPreview && !setup && <Button className="w-fit" variant="outline" size="sm" onClick={() => void changeAccess('create')}>模拟确认登录</Button>}
+      </> : <>
+        <div className="grid w-fit gap-2">
+          <Label htmlFor="local-port">本地网站端口</Label>
+          <Input id="local-port" className="w-28 font-mono" inputMode="numeric" maxLength={5} value={port} aria-invalid={!validPort} aria-describedby="port-description" onChange={event => setPort(event.target.value)} />
+        </div>
+        {validPort ? <>
+          <p id="port-description" className="text-sm text-muted-foreground">先在第二步启用 <code>ftp</code>，再把这条命令粘贴到同一个终端。发布期间请保持终端打开。</p>
+          <CopyValue label="复制发布命令" value={`ftp http ${Number(port)}`} disabled={owner && access?.active !== true} showLabel />
+        </> : <p id="port-description" className="text-sm text-destructive">请输入 1 到 65535 之间的端口。</p>}
+      </>}
       <div className="grid min-w-0 gap-2.5 rounded-lg border bg-muted/25 p-3 sm:p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="flex items-center gap-2 text-sm font-medium"><Globe className="size-4 text-muted-foreground" />公网地址</h3>
@@ -316,13 +357,15 @@ function TunnelSetup({ tenantId, owner, tcpEnabled, platform }: { tenantId: stri
           {!gatewayPreview && <Button asChild className="w-fit" variant="outline" size="sm"><a href={publicUrl} target="_blank" rel="noreferrer">打开网站 <ArrowUpRight /></a></Button>}
         </div> : <>
           {domain && <p className="break-all font-mono text-xs text-muted-foreground">{domain.hostname}</p>}
-          <p className="text-xs text-muted-foreground">{online ? '客户端已连接，平台证书就绪后即可访问。' : domainState === 'error' ? '稍后会自动重试。' : domain ? '运行发布命令后，状态会自动更新。' : domainState === 'loaded' ? '工作空间还没有默认域名。' : '正在读取工作空间的默认域名。'}</p>
+          <p className="text-xs text-muted-foreground">{online ? '客户端已连接，平台证书就绪后即可访问。' : domainState === 'error' ? '稍后会自动重试。' : domain ? (gui ? '客户端点「启动」后，状态会自动更新。' : '运行发布命令后，状态会自动更新。') : domainState === 'loaded' ? '工作空间还没有默认域名。' : '正在读取工作空间的默认域名。'}</p>
         </>}
         {domainState === 'error' && <Button variant="outline" size="sm" className="w-fit" onClick={() => setRefreshDomain(value => value + 1)}>刷新状态</Button>}
         {domain && !domain.servable && <Link to={`/domains/${domain.id}`} className="w-fit text-xs underline underline-offset-4">查看域名状态</Link>}
-        {gatewayPreview && <Button variant="outline" size="sm" className="w-fit" disabled={!setup || !validPort} onClick={() => setPreviewOnline(value => !value)}>{previewOnline ? '模拟停止' : '模拟上线'}</Button>}
+        {gatewayPreview && <Button variant="outline" size="sm" className="w-fit" disabled={!setup || (!gui && !validPort)} onClick={() => setPreviewOnline(value => !value)}>{previewOnline ? '模拟停止' : '模拟上线'}</Button>}
       </div>
-      <p className="flex items-center gap-2 text-xs text-muted-foreground"><Terminal className="size-3.5 shrink-0" />在终端按 Ctrl+C 可停止转发。</p>
+      <p className="flex items-center gap-2 text-xs text-muted-foreground">{gui
+        ? <><Monitor className="size-3.5 shrink-0" />在客户端点「停止」可结束转发。</>
+        : <><Terminal className="size-3.5 shrink-0" />在终端按 Ctrl+C 可停止转发。</>}</p>
       {tcpEnabled && <Link to="/tcp-addresses" className="w-fit text-xs underline underline-offset-4">需要转发 TCP？</Link>}
     </SetupStep>
   </>
