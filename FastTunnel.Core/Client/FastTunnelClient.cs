@@ -44,6 +44,21 @@ public class FastTunnelClient : IFastTunnelClient
     private readonly MuxClient muxClient;
 
     /// <summary>
+    /// 服务端为该主体下发的隧道名册。登录前按 token 领取；为 null 表示节点没有该能力或本凭据无名册，
+    /// 客户端完全沿用本地 <see cref="DefaultClientConfig"/>，既有部署行为不变。
+    /// </summary>
+    private volatile TunnelRoster? serverRoster;
+
+    /// <summary>上一次领到的名册指纹，用于判断「管理员改了服务端配置」从而触发重登。</summary>
+    private string rosterFingerprint = string.Empty;
+
+    /// <summary>下次领取前的等待；领不到时由目录按退避设定，避免空问成洪水。</summary>
+    private TimeSpan rosterWait = TimeSpan.FromSeconds(1);
+
+    /// <summary>名册领取与 WebSocket 登录同端口、同 token、同证书规则，整条客户端生命周期复用一份。</summary>
+    private TunnelRosterDirectory? rosterDirectory;
+
+    /// <summary>
     /// 本客户端的多路复用标识，登录时上报给服务端，随后用同一个 id 建立 MUX 连接。
     /// </summary>
     public Guid MuxId { get; } = Guid.NewGuid();
@@ -86,6 +101,10 @@ public class FastTunnelClient : IFastTunnelClient
         {
             try
             {
+                // 登录前先领一次服务端名册：拿到就把该主体该开的隧道并入本次声明；
+                // 领不到（节点不支持、无下发、明文通道）则名册为空，声明完全回退本地，行为一字不变。
+                await RefreshRosterAsync(cancellationToken);
+
                 await loginAsync(cancellationToken);
 
                 using var connectionCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -98,11 +117,14 @@ public class FastTunnelClient : IFastTunnelClient
                     _ = muxClient.RunAsync(connectionCts.Token);
                 }
 
-                // 任一任务结束（连接断开、心跳失败、收到取消）都触发本连接收尾并重连。
-                await Task.WhenAny(receiving, heartbeat);
+                // 名册复检：管理员改了服务端配置就断开重登，让新增/删除的隧道自动生效，无需重启客户端。
+                var rosterWatch = WatchRosterAsync(connectionCts.Token);
+
+                // 任一任务结束（连接断开、心跳失败、收到取消、名册变更）都触发本连接收尾并重连。
+                await Task.WhenAny(receiving, heartbeat, rosterWatch);
 
                 connectionCts.Cancel();
-                await AwaitQuietlyAsync(receiving, heartbeat);
+                await AwaitQuietlyAsync(receiving, heartbeat, rosterWatch);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
@@ -158,11 +180,134 @@ public class FastTunnelClient : IFastTunnelClient
         Server = ClientConfig.Server;
         return new LogInMassage
         {
-            Webs = ClientConfig.Webs,
-            Forwards = ClientConfig.Forwards,
+            Webs = EffectiveWebs(),
+            Forwards = EffectiveForwards(),
             ProtocolVersion = ControlProtocol.Version,
             MuxId = ClientConfig.EnableMux ? MuxId : Guid.Empty,
         }.ToJson();
+    }
+
+    /// <summary>
+    /// 登录前领一次服务端名册并记下下次复检的等待。领不到（节点不支持 / 无下发 / 明文通道）时
+    /// 置空名册，声明回退本地；地址非法（没配 Server）时安静跳过，绝不影响控制面连接。
+    /// </summary>
+    private async Task RefreshRosterAsync(CancellationToken cancellationToken)
+    {
+        if (rosterDirectory == null)
+        {
+            try
+            {
+                rosterDirectory = new TunnelRosterDirectory(Server, ClientConfig.Token, _logger);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogDebug("跳过服务端隧道名册领取：{Message}", ex.Message);
+                return;
+            }
+        }
+
+        ApplyRoster(await rosterDirectory.FetchAsync(cancellationToken));
+    }
+
+    private void ApplyRoster(TunnelRoster? roster)
+    {
+        serverRoster = roster;
+        Volatile.Write(ref rosterFingerprint, Fingerprint(roster));
+        rosterWait = rosterDirectory?.RefreshAfter ?? rosterWait;
+    }
+
+    /// <summary>
+    /// 连接存续期间按 <see cref="rosterWait"/> 轮询名册；内容变化即断开当前连接，
+    /// 交由外层重连循环带新名册重登——与服务端改一次配置、客户端自动生效的语义对齐。
+    /// </summary>
+    private async Task WatchRosterAsync(CancellationToken cancellationToken)
+    {
+        var directory = rosterDirectory;
+        if (directory == null)
+        {
+            // 连目录都建不起来（地址非法）：没有可追踪的服务端配置，静默等待控制面自身的重连
+            await Task.Delay(Timeout.Infinite, cancellationToken);
+            return;
+        }
+
+        while (!cancellationToken.IsCancellationRequested)
+        {
+            await Task.Delay(rosterWait, cancellationToken);
+            var before = Volatile.Read(ref rosterFingerprint);
+            ApplyRoster(await directory.FetchAsync(cancellationToken));
+            if (!string.Equals(before, Volatile.Read(ref rosterFingerprint), StringComparison.Ordinal))
+            {
+                _logger.LogInformation("服务端隧道名册已变更，断开重登以应用新配置");
+                try
+                {
+                    socket?.Abort();
+                }
+                catch (ObjectDisposedException)
+                {
+                    // 连接正在收尾，重连循环会自然接管
+                }
+
+                return;
+            }
+        }
+    }
+
+    /// <summary>本次登录声明的 Webs = 本地配置 ∪ 服务端名册（本地在前，名册补齐缺失项）。</summary>
+    private List<WebConfig> EffectiveWebs()
+    {
+        var result = new List<WebConfig>(ClientConfig.Webs ?? Array.Empty<WebConfig>());
+        foreach (var item in serverRoster?.Webs ?? Array.Empty<WebConfig>())
+        {
+            if (item != null && !result.Any(x => SameWeb(x, item)))
+            {
+                result.Add(item);
+            }
+        }
+
+        return result;
+    }
+
+    /// <summary>本次登录声明的 Forwards = 本地配置 ∪ 服务端名册，去重口径同 <see cref="EffectiveWebs"/>。</summary>
+    private List<ForwardConfig> EffectiveForwards()
+    {
+        var result = new List<ForwardConfig>(ClientConfig.Forwards ?? Array.Empty<ForwardConfig>());
+        foreach (var item in serverRoster?.Forwards ?? Array.Empty<ForwardConfig>())
+        {
+            if (item != null && !result.Any(x => SameForward(x, item)))
+            {
+                result.Add(item);
+            }
+        }
+
+        return result;
+    }
+
+    private static bool SameWeb(WebConfig left, WebConfig right)
+        => string.Equals(left.SubDomain, right.SubDomain, StringComparison.OrdinalIgnoreCase)
+           && string.Equals(left.LocalIp, right.LocalIp, StringComparison.OrdinalIgnoreCase)
+           && left.LocalPort == right.LocalPort;
+
+    private static bool SameForward(ForwardConfig left, ForwardConfig right)
+        => string.Equals(left.LocalIp, right.LocalIp, StringComparison.OrdinalIgnoreCase)
+           && left.LocalPort == right.LocalPort
+           && left.RemotePort == right.RemotePort
+           && left.Protocol == right.Protocol;
+
+    /// <summary>名册的稳定指纹，仅用于判定「服务端是否改过本主体的隧道」；null 名册返回空串。</summary>
+    private static string Fingerprint(TunnelRoster? roster)
+    {
+        if (roster == null)
+        {
+            return string.Empty;
+        }
+
+        var webs = string.Join(";", (roster.Webs ?? Array.Empty<WebConfig>())
+            .Where(x => x != null)
+            .Select(x => $"{x.SubDomain}|{x.LocalIp}|{x.LocalPort}|{string.Join(",", x.WWW ?? Array.Empty<string>())}|{x.Group}|{x.GroupKey}"));
+        var forwards = string.Join(";", (roster.Forwards ?? Array.Empty<ForwardConfig>())
+            .Where(x => x != null)
+            .Select(x => $"{x.LocalIp}|{x.LocalPort}|{x.RemotePort}|{x.Protocol}"));
+        return $"{webs}#{forwards}";
     }
 
     /// <summary>
@@ -275,6 +420,8 @@ public class FastTunnelClient : IFastTunnelClient
         {
             socket.Abort();
         }
+
+        rosterDirectory?.Dispose();
 
         await Task.CompletedTask;
     }

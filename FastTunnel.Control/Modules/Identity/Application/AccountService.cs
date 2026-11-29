@@ -184,6 +184,23 @@ public sealed class AccountService(
         await db.SaveChangesAsync(token);
     }
 
+    /// <summary>当前账号的只读画像，供门户「账号与安全」页显示状态与 2FA 开关；不含任何凭据。</summary>
+    public async Task<object> ProfileAsync(string accountId, CancellationToken token = default)
+    {
+        var account = await db.Accounts.AsNoTracking().FirstOrDefaultAsync(a => a.Id == accountId, token)
+            ?? throw ControlException.NotFound("账号");
+        return new
+        {
+            Email = account.Email,
+            DisplayName = account.DisplayName,
+            Status = account.Status.ToString(),
+            EmailConfirmed = account.EmailConfirmed,
+            TwoFactorEnabled = account.TwoFactorEnabled,
+            ActivationExpiresAt = account.ActivationExpiresAt,
+            DeletionRequestedAt = account.DeletionRequestedAt,
+        };
+    }
+
     /// <summary>注销申请：先落受理时间，再由邮件链接确认。资源处置由 <c>account.purge</c> 作业完成。</summary>
     public async Task<string> RequestDeletionAsync(string accountId, CancellationToken token = default)
     {
@@ -333,6 +350,11 @@ public sealed class AccountService(
         return new string(buffer);
     }
 
+    /// <summary>
+    /// 邮件链接落点是门户 SPA 的根路径深链（<c>/verify-email</c> 等），与节点管理台的 <c>/admin</c>
+    /// 前缀分属两套入口：浏览器只访问 ConsoleDomain，由入口把 /v1 转给本服务、其余转给数据面。
+    /// 路径名要和 dashboard/src/App.tsx 的门户路由保持一致，改一边必须同步另一边。
+    /// </summary>
     private string ConsoleLink(string path, string plaintext) =>
         AntiEnumeration.Link($"https://{options.Gateway.ConsoleDomain}", path, plaintext);
 }

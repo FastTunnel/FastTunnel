@@ -6,13 +6,16 @@ name: release
 #   1. dependent（依赖运行时 / framework-dependent）：纯 IL 包，架构无关，全平台只发一份 any。
 #      目标机需装对应架构的 .NET 11 Runtime，用 `dotnet FastTunnel.Server.dll` 启动。
 #   2. aot（NativeAOT / 自包含）：单文件、零运行时依赖，启动快内存省。
-#      AOT 需要各平台原生工具链，故按平台分 runner（win/linux）分别编译。
+#      AOT 需要各平台原生工具链，故按平台分 runner（win/linux/macos）分别编译。
 #
 # dependent 一份 + aot 各平台各一份，汇总后由 release job 统一创建 GitHub Release。
 #
-# macOS 原生包暂不发布：GitHub 的 macOS runner 长期拿不到可用资源（排队超时/无额度），
-# 因此 aot 的 osx-arm64(macos-15) 已移除；dependent 是架构无关的 IL 包，
-# macOS 用户装好 .NET Runtime 后可直接跑。需要恢复 AOT macOS 时把该项加回 aot matrix 即可。
+# 每个 RID 都会产出两个包：完整包 FastTunnel-{kind}-{rid}（含 server/ + client/，自托管用），
+# 与客户端包 FastTunnel-Client-{kind}-{rid}（只含 client/，C 端门户下载用，不夹带服务端）。
+#
+# macOS 原生 AOT 走 osx-arm64（Apple Silicon，macos-15 runner）。GitHub 的 mac runner 历史上偶发
+# 排队超时；aot 矩阵已设 fail-fast:false，但仍需留意 mac leg 失败会阻断整个 release job，届时重跑即可。
+# Intel Mac 与任意其它架构统一用架构无关的 dependent-any（装好 .NET Runtime 后可直接跑）。
 
 on:
   push:
@@ -97,6 +100,8 @@ jobs:
             os: windows-latest
           - rid: linux-x64
             os: ubuntu-latest
+          - rid: osx-arm64
+            os: macos-15
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
@@ -168,20 +173,36 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p packages
-          for d in staging/*/; do
-            name="$(basename "$d")"          # dependent-any / aot-win-x64
-            kind="${name%%-*}"               # dependent / aot
-            rid="${name#*-}"                 # any / win-x64 ...
-            payload="FastTunnel-${kind}-${rid}"
-            if [[ "$rid" == win-* ]]; then
-              archive="packages/${payload}.zip"
-              (cd "$d" && zip -qr "$GITHUB_WORKSPACE/$archive" "$payload")
+
+          # win 用 zip，其余用 tar.gz；src 目录内以 entry 为顶层打包到 out。
+          pack() {
+            local src="$1" entry="$2" out="$3"
+            if [[ "$out" == *.zip ]]; then
+              (cd "$src" && zip -qr "$GITHUB_WORKSPACE/$out" "$entry")
             else
-              archive="packages/${payload}.tar.gz"
-              (cd "$d" && tar -czf "$GITHUB_WORKSPACE/$archive" "$payload")
+              (cd "$src" && tar -czf "$GITHUB_WORKSPACE/$out" "$entry")
             fi
-            echo "packed: $archive"
+            echo "packed: $out"
+          }
+
+          for d in staging/*/; do
+            name="$(basename "$d")"          # dependent-any / aot-win-x64 / aot-osx-arm64
+            kind="${name%%-*}"               # dependent / aot
+            rid="${name#*-}"                 # any / win-x64 / osx-arm64 ...
+            payload="FastTunnel-${kind}-${rid}"
+            if [[ "$rid" == win-* ]]; then ext=zip; else ext=tar.gz; fi
+
+            # 完整包：含 server/ + client/，自托管部署用（保持既有行为不变）。
+            pack "$d" "$payload" "packages/${payload}.${ext}"
+
+            # 客户端包：只把 client/ 提升为顶层，供 C 端门户下载，不夹带服务端。
+            client="FastTunnel-Client-${kind}-${rid}"
+            stage="$(mktemp -d)"
+            cp -r "$d/$payload/client" "$stage/$client"
+            pack "$stage" "$client" "packages/${client}.${ext}"
+            rm -rf "$stage"
           done
+
           echo "=== all archives ==="
           ls -lh packages
 

@@ -1,0 +1,70 @@
+# C 端用户门户挂在裸域名 ft.datawalk.cn 的根路径上（而不是任何子域、也不是 /ui 这类子路径）。
+#
+# 为什么必须用 apex：ft.datawalk.cn 同时是 WebDomain（`"${SubDomain}.${WebDomain}"`）与
+# Gateway__EdgeDomain，也就是说 `test.` `app.` `www.` 这些都是「租户可申请」的标签命名空间。
+# 2026-11-29 本机客户端把 SubDomain 配成 test，https://test.ft.datawalk.cn/ui 整站就被顶成了
+# 被穿透的本地服务——门户如果继续放在子域，这类覆盖永远防不住（LoginHandler 只拒非法标签、
+# 平台域重复登记和黑名单，不认「这个标签是管理台在用」）。apex 本身是平台自有域名的根，
+# 组不出来也抢不走，放在这里才和租户命名空间天然隔离。
+#
+# 路径分工只有两条，前缀长的优先：
+#   /v1  云控制面（注册 / 验证 / 登录 / 域名与 TCP 地址编排）
+#   /    其余全部给数据面：C 端门户 SPA 就在根路径，节点管理台在 /admin，
+#        自托管接口在 /api，健康检查在 /healthz，旧入口 /ui/** 由服务端 301 到新路径。
+# SPA 的深链兜底由 FastTunnel.Server/Startup.cs 的显式路径清单负责，未登记的租户子域仍然回
+# 404~，所以这里不需要为前端路由配任何 rewrite。
+#
+# 与 1270 上的隧道流量互不影响：网关模式只在 Host 命中已登记映射时才劫持连接，
+# `ft.datawalk.cn` 这个主机名不来自任何客户端配置，ingress 到 1270 的浏览器请求正常走路由。
+#
+# 证书：datawalk.cn 没有泛解析，每个主机名都要单独一张证书；apex 早就是客户端 ServerAddr，
+# A 记录已在 101.37.166.120，80/443 也已放行，所以这里只需要 Certificate + http01 solver。
+# test.ft.datawalk.cn 那张证书（secret fasttunnel-web-tls）继续留给原来的 ft-web ingress，
+# 迁移完成后可以只保留 apex 入口。
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: ft-portal
+  namespace: fasttunnel
+spec:
+  secretName: ft-portal-tls
+  issuerRef:
+    name: letsencrypt-prod
+    kind: ClusterIssuer
+  dnsNames:
+    - ft.datawalk.cn
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ft-portal
+  namespace: fasttunnel
+  annotations:
+    cert-manager.io/issuer-kind: ClusterIssuer
+    cert-manager.io/issuer-name: letsencrypt-prod
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts:
+        - ft.datawalk.cn
+      secretName: ft-portal-tls
+  rules:
+    - host: ft.datawalk.cn
+      http:
+        paths:
+          - path: /v1
+            pathType: Prefix
+            backend:
+              service:
+                name: fasttunnel-control
+                port:
+                  number: 1394
+          # 兜底前缀：ingress-nginx 按「最长前缀」选中后端，所以这条不会盖掉 /v1
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: fasttunnel
+                port:
+                  number: 1270

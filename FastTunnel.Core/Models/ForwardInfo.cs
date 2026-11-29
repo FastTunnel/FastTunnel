@@ -16,4 +16,7 @@ public class ForwardInfo<T>
     public ForwardConfig SSHConfig { get; set; }
 
     public IPortListener Listener { get; set; }
+
+    /// <summary>公网云租户的工作空间 ID，仅用于已授权的节点状态观测。</summary>
+    public string? TenantId { get; init; }
 }

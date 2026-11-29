@@ -27,14 +27,14 @@ export function Overview() {
       <Stats
         items={[
           { label: '在线客户端', value: data ? String(data.clientsOnline) : '—', hint: '已连接隧道控制端口' },
-          { label: '已入网设备', value: String(enrolled), hint: `启用 ${online} · 吊销 ${enrolled - online}`, to: '/peers' },
-          { label: 'P2P 授权', value: String(totalGrants), hint: `${openGrants} 台设备对外提供服务`, to: '/grants' },
+          { label: '已入网设备', value: String(enrolled), hint: `启用 ${online} · 吊销 ${enrolled - online}`, to: '/admin/peers' },
+          { label: 'P2P 授权', value: String(totalGrants), hint: `${openGrants} 台设备对外提供服务`, to: '/admin/grants' },
           { label: '活动连接', value: data ? String(data.activeConnections) : '—', hint: `累计请求 ${data?.requestsTotal ?? 0}` },
           {
             label: '转发流量',
             value: data ? formatBytes(data.bytes.inbound + data.bytes.outbound) : '—',
             hint: `入 ${data ? formatBytes(data.bytes.inbound) : '—'} / 出 ${data ? formatBytes(data.bytes.outbound) : '—'}`,
-            to: '/traffic',
+            to: '/admin/traffic',
           },
         ]}
       />
@@ -78,14 +78,14 @@ export function Overview() {
         <Panel title="下一步">
           <ol className="grid gap-2 text-sm">
             <li>
-              在<Link className="text-primary underline-offset-4 hover:underline" to="/tickets">入网码</Link>页签发一次性码，客户端执行
+              在<Link className="text-primary underline-offset-4 hover:underline" to="/admin/tickets">入网码</Link>页签发一次性码，客户端执行
               <Mono>FastTunnel.Client p2p-enroll wss://节点地址:端口 &lt;码&gt;</Mono> 后即可长期在线。
             </li>
             <li>
-              到<Link className="text-primary underline-offset-4 hover:underline" to="/peers">设备台账</Link>确认设备已上线（<b>最近活跃</b>有更新时间）。
+              到<Link className="text-primary underline-offset-4 hover:underline" to="/admin/peers">设备台账</Link>确认设备已上线（<b>最近活跃</b>有更新时间）。
             </li>
             <li>
-              在<Link className="text-primary underline-offset-4 hover:underline" to="/grants">P2P 授权</Link>里给「提供端 ← 访客」放行端口；默认隔离下不授权就连不通。
+              在<Link className="text-primary underline-offset-4 hover:underline" to="/admin/grants">P2P 授权</Link>里给「提供端 ← 访客」放行端口；默认隔离下不授权就连不通。
             </li>
             <li>
               访客本机把代理指向 <Mono>127.0.0.1:Socks5</Mono>，目标写 <Mono>提供端ID.ft:端口</Mono> 即可连通。

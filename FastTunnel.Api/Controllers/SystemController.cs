@@ -65,7 +65,8 @@ namespace FastTunnel.Api.Controllers
                     x.WebConfig.LocalIp,
                     x.WebConfig.LocalPort,
                     x.WebConfig.Group,
-                    x.GroupRef?.MemberCount ?? 1)).ToArray());
+                    x.GroupRef?.MemberCount ?? 1,
+                    x.Client?.Subject)).ToArray());
 
             return ApiResponse;
         }
@@ -96,7 +97,9 @@ namespace FastTunnel.Api.Controllers
                     x.Key,
                     x.Value.SSHConfig.LocalIp,
                     x.Value.SSHConfig.LocalPort,
-                    x.Value.SSHConfig.RemotePort)).ToArray());
+                    x.Value.SSHConfig.RemotePort,
+                    x.Value.SSHConfig.Protocol.ToString(),
+                    x.Value.TenantId)).ToArray());
 
             return ApiResponse;
         }

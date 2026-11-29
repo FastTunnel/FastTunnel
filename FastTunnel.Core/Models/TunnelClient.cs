@@ -128,6 +128,15 @@ public class TunnelClient
         }
     }
 
+    internal int MappingCount
+    {
+        get
+        {
+            lock (mappingsLock)
+                return webInfos.Count + forwardInfos.Count;
+        }
+    }
+
     /// <summary>
     /// 本会话当前占用的去重转发端口数，供 MaxPortsPerClient 判定。
     /// 同一端口重新登记（顶替旧监听）时传入 <paramref name="excludingPort"/>，

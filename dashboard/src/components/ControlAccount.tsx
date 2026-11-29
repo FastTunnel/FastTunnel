@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState } from 'react'
-import type { FormEvent } from 'react'
-import { CloudOff, Info, LogIn, RefreshCw } from 'lucide-react'
+import { createContext, useCallback, useContext, useEffect, useState } from 'react'
+import type { FormEvent, ReactNode } from 'react'
+import { Link } from 'react-router-dom'
+import { Cloud, CloudOff, Info, LogIn, RefreshCw } from 'lucide-react'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -8,13 +9,14 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { ControlError, controlAuth, setControlUnauthorizedHandler } from '@/api/gateway'
+import { ControlError, controlAuth, gatewayPreview, setControlUnauthorizedHandler } from '@/api/gateway'
 import type { Me, Workspace } from '@/api/gateway'
+import { useBrowserTitle } from './ui'
 
 /**
  * 云控制面（`/v1`）的浏览器会话。
  *
- * 它与自托管服务端的 JWT 登录（`/api` + `/login`）是两套身份平面：这里只认控制面的会话 Cookie，
+ * 它与自托管服务端的 JWT 登录（`/api` + `/admin/login`）是两套身份平面：这里只认控制面的会话 Cookie，
  * 401 时留在本页给出登录卡，而不是跳到自托管登录页，否则用户会在两个后端之间来回打转。
  */
 
@@ -129,13 +131,14 @@ export function SignIn({ onSubmit }: { onSubmit: (email: string, password: strin
   }
 
   return <Card className="max-w-md">
-    <CardHeader><CardTitle>登录云控制面</CardTitle><CardDescription>域名与 TCP 地址由控制面按工作空间管理，需要一个控制面会话。</CardDescription></CardHeader>
+    <CardHeader><CardTitle>登录云控制面</CardTitle><CardDescription>域名与 TCP 地址由云端控制面按工作空间管理。这里用的是云端账号（注册邮箱），与本机管理台的管理员账号不是同一套。</CardDescription></CardHeader>
     <CardContent><form className="grid gap-3" onSubmit={submit}>
-      <div className="grid gap-2"><Label htmlFor="control-email">邮箱</Label><Input id="control-email" type="email" autoComplete="username" value={email} onChange={(event) => setEmail(event.target.value)} required /></div>
+      <div className="grid gap-2"><Label htmlFor="control-email">邮箱</Label><Input id="control-email" type="email" autoComplete="email" placeholder="注册时填写的邮箱" value={email} onChange={(event) => setEmail(event.target.value)} required /></div>
       <div className="grid gap-2"><Label htmlFor="control-password">密码</Label><Input id="control-password" type="password" autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} required /></div>
       <div className="grid gap-2"><Label htmlFor="control-code">两步验证码（未启用可留空）</Label><Input id="control-code" inputMode="numeric" autoComplete="one-time-password" className="w-40" value={code} onChange={(event) => setCode(event.target.value)} /></div>
       {error && <p className="text-sm text-destructive" role="alert">{error}</p>}
       <Button type="submit" disabled={busy}>{busy ? '正在登录…' : <><LogIn />登录</>}</Button>
+      <p className="text-sm text-muted-foreground">还没有账号？<Link to="/register" className="underline underline-offset-4">注册</Link></p>
     </form></CardContent>
   </Card>
 }
@@ -170,4 +173,37 @@ export function AccountGate({ account }: { account: GatewayAccount }) {
       <Button variant="outline" size="sm" onClick={account.reload}><RefreshCw />重试</Button>
     </AlertDescription>
   </Alert>
+}
+
+const AccountContext = createContext<GatewayAccount | null>(null)
+
+/** 会话由路由层的 SessionGate 持有且只持一份，页面从这里取，避免同一个 /v1/auth/me 被打两次。 */
+export function useAccount(): GatewayAccount {
+  const account = useContext(AccountContext)
+  if (!account) throw new Error('useAccount 必须在 SessionGate 内使用')
+  return account
+}
+
+/**
+ * 云门户的入场门：会话没建立（未登录／离线／确认中）时只有一张裸登录卡，
+ * 不画侧栏与顶栏——登录页不该出现只有登录后才有意义的外壳。
+ */
+export function SessionGate({ children }: { children: ReactNode }) {
+  useBrowserTitle('FastTunnel 云服务门户')
+  const account = useGatewayAccount(!gatewayPreview)
+
+  if (account.phase === 'ready') {
+    return <AccountContext.Provider value={account}>{children}</AccountContext.Provider>
+  }
+
+  return <main className="mx-auto flex min-h-svh w-full max-w-md flex-col justify-center gap-4 p-4">
+    <div className="space-y-2">
+      <h1 className="flex items-center gap-2 text-xl font-semibold tracking-tight">
+        <span className="flex size-8 items-center justify-center rounded-lg bg-primary text-primary-foreground"><Cloud className="size-4" /></span>
+        FastTunnel Cloud
+      </h1>
+      <p className="text-sm text-muted-foreground">登录云账号，管理你的公网域名与 TCP 地址。</p>
+    </div>
+    <AccountGate account={account} />
+  </main>
 }

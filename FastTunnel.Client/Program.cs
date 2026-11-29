@@ -26,7 +26,7 @@ class Program
             return RunManualPair(args);
         if (args is ["--help"] or ["-h"])
         {
-            PrintPairHelp();
+            TunnelCommand.PrintGeneralHelp();
             return 0;
         }
 
@@ -40,13 +40,22 @@ class Program
         Log.Information("Starting up!");
         if (args.Length == 0 && Environment.UserInteractive && !Console.IsInputRedirected)
         {
-            Log.Information("有服务端时用 p2p-enroll 兑换入网码；没有服务端时可用 p2p-pair 打开手动配对向导。");
+            Log.Information("已 login 过则直接回车运行即可打开登录时保存的隧道；也可用 http/tcp/udp 一条命令临时开隧道，或 p2p-enroll / p2p-pair 走点对点。");
         }
 
         try
         {
             if (args is ["p2p-enroll", ..])
                 return PeerEnrollCommand.RunAsync(args).GetAwaiter().GetResult();
+
+            if (args is ["login", ..])
+                return TunnelCommand.Login(args);
+            if (args is ["http", ..])
+                return TunnelCommand.Http(args);
+            if (args is ["tcp", ..])
+                return TunnelCommand.PortForward(args, udp: false);
+            if (args is ["udp", ..])
+                return TunnelCommand.PortForward(args, udp: true);
 
             CreateHostBuilder(args).Build().Run();
 
@@ -204,6 +213,19 @@ class Program
                     config.Sources.RemoveAt(added);
                     config.Sources.Insert(0, source);
                     Log.Information("已载入入网凭据：{File}", credentialFile);
+                }
+
+                // login 命令保存的 fasttunnel.json 同样是本机状态，优先级最低，
+                // 让裸跑（不带参数）能复用最近一次 login 的节点与令牌。
+                var stored = TunnelCommand.TryReadForStartup();
+                if (stored != null)
+                {
+                    var added = config.Sources.Count;
+                    config.AddInMemoryCollection(stored);
+                    var source = config.Sources[added];
+                    config.Sources.RemoveAt(added);
+                    config.Sources.Insert(0, source);
+                    Log.Information("已载入登录凭据：{File}", TunnelCommand.CredentialFilePath);
                 }
             })
             .UseSerilog((context, configuration) =>

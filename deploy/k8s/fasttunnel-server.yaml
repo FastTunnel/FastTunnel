@@ -197,6 +197,9 @@ spec:
           envFrom:
             - secretRef:
                 name: fasttunnel-secret
+            - secretRef:
+                name: fasttunnel-tunnel-access
+                optional: true
           env:
             # 不要指望 ASPNETCORE_URLS 另开一个 web 端口：服务端只用
             # FastTunnel:BinPort 建唯一监听（FastTunnel.Server/AotServiceRegistration.cs），

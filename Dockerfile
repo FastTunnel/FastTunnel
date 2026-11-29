@@ -45,3 +45,26 @@ COPY --from=publish /app/publish .
 COPY ./start.sh .
 ENTRYPOINT ["/bin/bash","./start.sh"]
 #ENTRYPOINT ["dotnet", "FastTunnel.Server.dll"]
+
+# ---------------- 云控制面 FastTunnel.Control ----------------
+# 与服务端同一个 Dockerfile、不同 --target：控制面只依赖 Contracts，不碰 dashboard 前端阶段，
+# 也不需要在镜像里带 config 模板——域名、签名密钥、库路径全部由部署清单的环境变量给。
+FROM mcr.microsoft.com/dotnet/sdk:11.0 AS control-build
+WORKDIR /src
+COPY ["Directory.Build.props", "./"]
+COPY ["FastTunnel.Control/FastTunnel.Control.csproj", "FastTunnel.Control/"]
+COPY ["FastTunnel.Contracts/FastTunnel.Contracts.csproj", "FastTunnel.Contracts/"]
+RUN dotnet restore "FastTunnel.Control/FastTunnel.Control.csproj"
+COPY . .
+WORKDIR "/src/FastTunnel.Control"
+RUN dotnet publish "FastTunnel.Control.csproj" -c Release -p:GeneratePackageOnBuild=false -o /app/publish
+
+FROM base AS control
+WORKDIR /app
+EXPOSE 1394
+# 监听地址的放开要靠部署清单传 --urls：本仓 appsettings 里的 "Urls" 是开发用的 127.0.0.1，
+# 在 net11 宿主里它压得过下面这个环境变量，只有命令行参数能盖住它。环境变量留着给
+# 直接 docker run 且不带参数的场景兜底（镜像内配置被删时生效）。
+ENV ASPNETCORE_URLS=http://0.0.0.0:1394
+COPY --from=control-build /app/publish .
+ENTRYPOINT ["dotnet", "FastTunnel.Control.dll"]

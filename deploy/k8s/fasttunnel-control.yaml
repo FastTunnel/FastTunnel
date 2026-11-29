@@ -1,0 +1,220 @@
+# FastTunnel 云控制面（FastTunnel.Control）的 Kubernetes 部署清单。
+#
+# 它管的是「账号 / 工作空间 / 域名与 TCP 地址的编排」，与管理台数据面（fasttunnel-server）
+# 是两套身份平面：管理台自托管登录走服务端的 /api（JWT 在 localStorage），云端页面走
+# 控制面的 /v1（HttpOnly 会话 Cookie + CSRF）。两边互不跳转，控制面没部署时前端会明确
+# 提示「控制面未返回账号信息」，不会把 TypeError 甩给用户。
+#
+# 门户域名用裸域 ft.datawalk.cn（见 ft-portal-apex.yaml），不用任何子域：ft.datawalk.cn 同时是
+# WebDomain 与 EdgeDomain，`test.` `app.` 这些都是租户可以通过 SubDomain 申请的标签，门户挂在
+# 子域上就会被客户端的映射整站顶掉（2026-11-29 发生过一次）。apex 是平台自有域名的根，
+# LoginHandler 明确拒绝客户端申请平台自有域名，放在这里才和租户命名空间隔离。
+# 选这个域名不用动 DNS：它早就是客户端 ServerAddr，A 记录已在节点公网 IP 上，80/443 已放行，
+# 只需要补一张 http01 证书。ingress-nginx 按最长前缀分流（/v1 → 控制面，其余含根路径 → 数据面）。
+# CORS 只放行 ConsoleDomain/OpsDomain 两个源。
+#
+# 部署前先在节点上建凭据（口令与签名密钥不入库）：
+#   kubectl -n fasttunnel create secret generic fasttunnel-control-secret \
+#     --from-literal=Identity__IssuerSigningKey="$(openssl rand -hex 32)"
+# 这把钥匙签的是租户访问令牌，换掉等于全站会话失效；SQLite 库、DataProtection 密钥环、
+# 发信落盘目录共用下面那块 PVC，Pod 重建后已签发的会话与验证链接仍然可用。
+#
+# 邮箱验证：没配 Mail:Smtp:Host 时走 FileEmailSender，验证邮件写成文件落在
+# /app/runtime/mail。首个账号只能在这里取验证链接（注册接口不回显链接），流程是
+# 注册 → 从 PVC 里读链接 → 打开/POST /v1/auth/verify-email → 工作空间自动创建 → 登录。
+# 邮件里的链接由 AccountService.ConsoleLink 拼成 `https://<ConsoleDomain>/verify-email?token=…`，
+# 不带路径前缀：门户 SPA 就挂在 ConsoleDomain 的根路径下，/admin 才是节点管理台。
+# 接了 SMTP 就把 Mail:From 填上，这段留档即可。
+#
+# 节点前置条件：fs.inotify.max_user_instances 默认 128，k3s 自身就把额度吃满，控制面启动时
+# .NET 的配置热重载监听器会直接抛 IOException 退出。节点上执行
+#   sysctl -w fs.inotify.max_user_instances=512   # 并写进 /etc/sysctl.d/ 让重启后仍生效
+#
+# 必须声明「我在一台会终结 TLS 的反代后面」：浏览器到 ingress-nginx 是 HTTPS，ingress 到本
+# Pod 是明文 HTTP，控制面据此判定 IsHttps=false，而 antiforgery 的 Cookie.SecurePolicy=Always
+# 在非 SSL 请求上直接抛异常——表现是登录接口 200、随后的 GET /v1/auth/csrf 500，页面停在
+# 「请求未能完成」。ASPNETCORE_FORWARDEDHEADERS_ENABLED 让宿主按 X-Forwarded-* 还原协议与
+# 真实客户端 IP（顺带修正按 IP 限流会把所有人算成 ingress 一台的问题）。
+#
+# 历史遗留：下面这条 ft-control Ingress 把 /v1 也挂在 test.ft.datawalk.cn 上。test 落在租户可
+# 申请的子域标签空间里（客户端把 SubDomain 配成 test 就能顶掉整站），所以门户已迁到裸域；
+# 这条只作为旧入口的兼容保留，穿透演示请改用别的子域标签，确认没人再访问后可以删掉。
+#
+# 升级：推新镜像后 kubectl -n fasttunnel rollout restart deploy/fasttunnel-control。
+# 启动期是 fail-fast 的——连不上库或迁移落后于程序就直接退出，看不到半残状态。
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: fasttunnel-control-data
+  namespace: fasttunnel
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 1Gi
+  storageClassName: local-path
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: fasttunnel-control
+  namespace: fasttunnel
+  labels:
+    app: fasttunnel-control
+spec:
+  replicas: 1
+  # 单文件 SQLite + ReadWriteOnce 卷，滚动更新会让新副本卡在卷上
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: fasttunnel-control
+  template:
+    metadata:
+      labels:
+        app: fasttunnel-control
+    spec:
+      imagePullSecrets:
+        - name: acr-pull
+      terminationGracePeriodSeconds: 20
+      containers:
+        - name: control
+          image: crpi-gr7j2r1czfy1t1uu.cn-hangzhou.personal.cr.aliyuncs.com/springhgui/fasttunnel-control:latest
+          imagePullPolicy: Always
+          # 监听地址必须走命令行参数：appsettings.json 里的 "Urls" 在 net11 宿主里优先级高于
+          # ASPNETCORE_URLS 环境变量（镜像里那份是开发用的 127.0.0.1，容器内 Loopback 等于没开），
+          # 只有 --urls 这个配置源压得住它。写 0.0.0.0 是让 Service 与 kubelet 探针都能连上。
+          command: ["dotnet", "FastTunnel.Control.dll"]
+          args: ["--urls=http://0.0.0.0:1394"]
+          env:
+            # 见文件头：不打开这一项，登录后的 GET /v1/auth/csrf 会 500
+            - name: ASPNETCORE_FORWARDEDHEADERS_ENABLED
+              value: "true"
+            - name: ASPNETCORE_URLS
+              value: "http://0.0.0.0:1394"
+            - name: ASPNETCORE_ENVIRONMENT
+              value: "Production"
+            - name: DOTNET_EnableDiagnostics
+              value: "0"
+            # 相对路径会被解析成「进程工作目录的 runtime/」，dotnet run 与容器两种启动方式
+            # 各开一个库文件，表现为迁移已应用但数据不见了，所以这里给绝对路径
+            - name: Database__Provider
+              value: "Sqlite"
+            - name: Database__SqliteDataSource
+              value: "/app/runtime/fasttunnel-control.db"
+            - name: Mail__Directory
+              value: "/app/runtime/mail"
+            # 域名口径与控制面校验对齐：EdgeDomain 是公网入口，AgentDomain 是客户端回连。
+            # Console/Ops 是浏览器侧门户域名，现在与 EdgeDomain 同名（裸域 ft.datawalk.cn）：
+            # C 端注册页、验证邮件里的链接、管理台、/v1 接口全在同一个主机名下，用户只需记住
+            # 一个地址；租户 Web 穿透走 ${SubDomain}.${WebDomain} 的子域标签命名空间，抢不到
+            # apex（LoginHandler 拒绝平台自有域名），所以门户放这里不会被客户端顶掉。
+            # 入口分流见 ft-portal-apex.yaml；CORS 只放行 ConsoleDomain/OpsDomain 两个源。
+            - name: Gateway__EdgeDomain
+              value: "ft.datawalk.cn"
+            - name: Gateway__AgentDomain
+              value: "agent.ft.datawalk.cn"
+            - name: Gateway__ConsoleDomain
+              value: "ft.datawalk.cn"
+            - name: Gateway__OpsDomain
+              value: "ft.datawalk.cn"
+            - name: Gateway__DevelopmentDomainSuffix
+              value: ".ft.datawalk.cn"
+            - name: Gateway__PlatformDomainSuffixes__0
+              value: ".ft.datawalk.cn"
+            # 数据面在线观测：域名页的「使用状态／资源状态」由 DataPlaneObserver 定期接线上真实情况，
+            # 不再停在数据库默认值。集群内经 fasttunnel Service:1270 调 /api/System/GetAllWebList
+            # 判断租户域名是否在线，对 https://{域名}/ 做 TLS 握手判断边缘证书是否真生效。
+            # 留空 Observation__DataPlaneBaseUrl 即整块停用（standalone 私有模式不需要）。
+            - name: Observation__DataPlaneBaseUrl
+              value: "http://fasttunnel:1270"
+            - name: Observation__IntervalSeconds
+              value: "30"
+            # 账号与口令复用数据面那把 Secret，口令不落进本清单：控制面拿它向 /api/Account/GetToken 换 JWT。
+            - name: Observation__DataPlaneAccount
+              valueFrom:
+                secretKeyRef:
+                  name: fasttunnel-secret
+                  key: FastTunnel__Api__Accounts__0__Name
+            - name: Observation__DataPlanePassword
+              valueFrom:
+                secretKeyRef:
+                  name: fasttunnel-secret
+                  key: FastTunnel__Api__Accounts__0__Password
+          envFrom:
+            - secretRef:
+                name: fasttunnel-control-secret
+            - secretRef:
+                name: fasttunnel-tunnel-access
+                optional: true
+          ports:
+            - name: control
+              containerPort: 1394
+              protocol: TCP
+          volumeMounts:
+            - name: data
+              mountPath: /app/runtime
+          resources:
+            requests:
+              cpu: 100m
+              memory: 192Mi
+            limits:
+              cpu: "1"
+              memory: 768Mi
+          readinessProbe:
+            httpGet:
+              path: /ready
+              port: control
+            periodSeconds: 10
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: control
+            initialDelaySeconds: 30
+            periodSeconds: 20
+            failureThreshold: 5
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: fasttunnel-control-data
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: fasttunnel-control
+  namespace: fasttunnel
+spec:
+  selector:
+    app: fasttunnel-control
+  ports:
+    - name: control
+      port: 1394
+      targetPort: control
+      protocol: TCP
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ft-control
+  namespace: fasttunnel
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts:
+        - test.ft.datawalk.cn
+      secretName: fasttunnel-web-tls
+  rules:
+    - host: test.ft.datawalk.cn
+      http:
+        paths:
+          # 只抢 /v1：/ui、/api、/healthz 仍归数据面，两条 Ingress 由控制器合并进同一 server 块
+          - path: /v1
+            pathType: Prefix
+            backend:
+              service:
+                name: fasttunnel-control
+                port:
+                  name: control

@@ -56,6 +56,14 @@ public class LoginHandler : ILoginHandler
                 {
                     try
                     {
+                        var cloud = client.Credential?.CloudGrant;
+                        if (cloud is not null && (item.Protocol != ProtocolEnum.TCP || !cloud.Ports.Contains(item.RemotePort)
+                            || client.MappingCount >= cloud.MaxEndpoints || server.ForwardList.ContainsKey(item.RemotePort)))
+                        {
+                            await SendLogAsync(client.webSocket, $"  TCP    | 端口 {item.RemotePort} 未授权、已占用或达到端点配额", cancellationToken);
+                            continue;
+                        }
+
                         // 端口准入：白名单 + 每客户端端口数上限，拒绝只跳过该条并回日志
                         if (!PortPolicy.IsPortAllowed(options.AllowPorts, item.RemotePort, out var portReason))
                         {
@@ -78,6 +86,8 @@ public class LoginHandler : ILoginHandler
 
                         if (server.ForwardList.TryGetValue(item.RemotePort, out var old))
                         {
+                            if (cloud is not null)
+                                continue;
                             logger.LogDebug($"Remove Listener {old.Listener.ListenIp}:{old.Listener.ListenPort}");
                             old.Listener.Stop();
                             server.RemoveForward(old);
@@ -98,9 +108,17 @@ public class LoginHandler : ILoginHandler
                         // 监听会在 TunnelClient.Logout() 里统一停止并摘除路由记录
                         ls.Start();
 
-                        var forwardInfo = new ForwardInfo<ForwardHandlerArg> { Listener = ls, Socket = client.webSocket, SSHConfig = item };
+                        var forwardInfo = new ForwardInfo<ForwardHandlerArg>
+                        {
+                            Listener = ls, Socket = client.webSocket, SSHConfig = item, TenantId = cloud?.TenantId,
+                        };
 
-                        server.ForwardList.TryAdd(item.RemotePort, forwardInfo);
+                        if (!server.ForwardList.TryAdd(item.RemotePort, forwardInfo))
+                        {
+                            ls.Stop();
+                            await SendLogAsync(client.webSocket, $"  {item.Protocol,-6} | 端口 {item.RemotePort} 已占用", cancellationToken);
+                            continue;
+                        }
                         logger.LogDebug($"{item.Protocol} proxy success: {item.RemotePort} => {item.LocalIp}:{item.LocalPort}");
 
                         client.AddForward(forwardInfo);
@@ -170,7 +188,17 @@ public class LoginHandler : ILoginHandler
                 continue;
             }
 
-            if (!HostNameValidator.TryNormalizeSubDomain(item.SubDomain, out var subDomain))
+            var label = item.SubDomain;
+            var cloudGrant = client.Credential?.CloudGrant;
+            var customOnly = cloudGrant is not null && string.IsNullOrWhiteSpace(label) && item.WWW?.Length > 0;
+            if (!customOnly && string.IsNullOrWhiteSpace(label) && cloudGrant?.DefaultHost is { } defaultHost
+                && defaultHost.EndsWith('.' + rootDomain, StringComparison.OrdinalIgnoreCase))
+            {
+                label = defaultHost[..^(rootDomain.Length + 1)];
+            }
+
+            var subDomain = string.Empty;
+            if (!customOnly && !HostNameValidator.TryNormalizeSubDomain(label, out subDomain))
             {
                 logger.LogWarning("拒绝非法子域名 {SubDomain}（客户端 {RemoteIp}）", item.SubDomain, client.RemoteIpAddress);
                 await SendLogAsync(client.webSocket,
@@ -180,15 +208,18 @@ public class LoginHandler : ILoginHandler
             }
 
             // 一户一 token：主体可限定只能使用自己的 SubDomain，避免一个用户批量抢注子域
-            if (client.Credential?.IsSubDomainAllowed(subDomain) == false)
+            if (!customOnly && client.Credential?.IsSubDomainAllowed(label) == false)
             {
-                logger.LogWarning("主体 {Subject} 申请了未授权的 SubDomain {SubDomain}", client.Subject, subDomain);
-                await SendLogAsync(client.webSocket, $"  HTTP   | 子域名未授权，已跳过：{subDomain}", CancellationToken.None);
+                logger.LogWarning("主体 {Subject} 申请了未授权的 SubDomain {SubDomain}", client.Subject, label);
+                await SendLogAsync(client.webSocket, $"  HTTP   | 子域名未授权，已跳过：{label}", CancellationToken.None);
                 continue;
             }
 
-            var hostName = $"{subDomain}.{rootDomain}";
-            registered |= await TryLogMappingAsync(server, client, item, hostName, CancellationToken.None);
+            if (!customOnly)
+            {
+                var hostname = $"{subDomain}.{rootDomain}";
+                registered |= await TryLogMappingAsync(server, client, item, hostname, CancellationToken.None);
+            }
 
             if (item.WWW == null)
             {
@@ -223,8 +254,9 @@ public class LoginHandler : ILoginHandler
         }
 
         logger.LogDebug("New Http '{Host}'", host);
+        var publicUrl = client.Credential?.CloudGrant is not null ? $"https://{host}" : $"http://{host}:{client.ConnectionPort}";
         await SendLogAsync(client.webSocket,
-            $"  HTTP   | http://{host}:{client.ConnectionPort} => {item.LocalIp}:{item.LocalPort}", cancellationToken);
+            $"  HTTP   | {publicUrl} => {item.LocalIp}:{item.LocalPort}", cancellationToken);
         return true;
     }
 
@@ -272,6 +304,13 @@ public class LoginHandler : ILoginHandler
         if (client.Credential?.IsHostAllowed(host) == false)
         {
             reason = $"域名不在主体 {client.Subject} 的授权范围内";
+            return false;
+        }
+
+        if (client.Credential?.CloudGrant is { } cloud
+            && (client.MappingCount >= cloud.MaxEndpoints || !string.IsNullOrWhiteSpace(item.Group)))
+        {
+            reason = "公网端点达到配额或当前凭据不允许分组";
             return false;
         }
 

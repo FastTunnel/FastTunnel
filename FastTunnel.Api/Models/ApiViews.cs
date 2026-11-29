@@ -95,11 +95,11 @@ namespace FastTunnel.Api.Models
 
     public sealed record ResponseTaskListView(int Count, IReadOnlyList<KeyRowView> Rows);
 
-    public sealed record WebMappingRowView(string Host, string LocalIp, int LocalPort, string? Group, int GroupMembers);
+    public sealed record WebMappingRowView(string Host, string LocalIp, int LocalPort, string? Group, int GroupMembers, string? Subject = null);
 
     public sealed record WebMappingListView(int Count, IReadOnlyList<WebMappingRowView> Rows);
 
-    public sealed record ForwardMappingRowView(int Key, string LocalIp, int LocalPort, int RemotePort);
+    public sealed record ForwardMappingRowView(int Key, string LocalIp, int LocalPort, int RemotePort, string Protocol, string? TenantId = null);
 
     public sealed record ForwardMappingListView(int Count, IReadOnlyList<ForwardMappingRowView> Rows);
 }

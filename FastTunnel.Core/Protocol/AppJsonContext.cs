@@ -23,7 +23,10 @@ namespace FastTunnel.Core.Protocol;
 /// </summary>
 [JsonSerializable(typeof(LogInMassage))]
 [JsonSerializable(typeof(WebConfig))]
+[JsonSerializable(typeof(WebConfig[]))]
 [JsonSerializable(typeof(ForwardConfig))]
+[JsonSerializable(typeof(ForwardConfig[]))]
+[JsonSerializable(typeof(TunnelRoster))]
 [JsonSerializable(typeof(AuditEntry))]
 [JsonSerializable(typeof(BanRecord))]
 [JsonSerializable(typeof(PeerRegistryFile))]

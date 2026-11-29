@@ -25,4 +25,10 @@ public class ProtocolConst
     /// 路径固定，方便反代按前缀转发。
     /// </summary>
     public const string MUX_PATH = "/mux";
+
+    /// <summary>
+    /// 隧道名册端点：<c>GET /tunnel/v1/roster</c>。客户端按 <see cref="FASTTUNNEL_TOKEN"/> 领取
+    /// 该主体应当建立的 Webs/Forwards，把「配置放在服务端」落到数据面，复用登录同一端口与鉴权。
+    /// </summary>
+    public const string TUNNEL_ROSTER_PATH = "/tunnel/v1/roster";
 }

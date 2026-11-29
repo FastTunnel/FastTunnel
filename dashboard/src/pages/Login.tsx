@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { RadioTower } from 'lucide-react'
 import { setAuthToken } from '../api/client'
 import { api } from '../api/api'
-import { describeError, Toaster, toast } from '../components/ui'
+import { describeError, Toaster, toast, useBrowserTitle } from '../components/ui'
 import { Alert, AlertDescription } from '../components/ui/alert'
 import { Button } from '../components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../components/ui/card'
@@ -11,6 +11,7 @@ import { Input } from '../components/ui/input'
 import { Label } from '../components/ui/label'
 
 export function Login() {
+  useBrowserTitle('FastTunnel 节点管理台')
   const navigate = useNavigate()
   const [name, setName] = useState('')
   const [password, setPassword] = useState('')
@@ -26,7 +27,7 @@ export function Login() {
       if (!token) throw new Error('服务端没有返回令牌')
       setAuthToken(token)
       toast('登录成功')
-      navigate('/', { replace: true })
+      navigate('/admin', { replace: true })
     } catch (err) {
       setError(describeError(err))
     } finally {
@@ -42,11 +43,11 @@ export function Login() {
             <span className="flex size-8 items-center justify-center rounded-lg bg-primary text-primary-foreground">
               <RadioTower className="size-4" />
             </span>
-            FastTunnel 服务端管理台
+            FastTunnel 节点管理台
           </CardTitle>
           <CardDescription>
-            使用服务端 <code className="rounded bg-muted px-1 py-0.5 font-mono text-xs">FastTunnel:Api:Accounts</code> 里配置的账号登录。
-            设备授权、入网码与流量统计都在云端维护，客户端无需改动配置。
+            这里是节点自托管管理台，请使用服务端 <code className="rounded bg-muted px-1 py-0.5 font-mono text-xs">FastTunnel:Api:Accounts</code> 里配置的管理员账号登录；
+            云控制面用的是注册邮箱，入口在门户首页（去掉地址栏里的 /admin），两套账号不通用。
           </CardDescription>
         </CardHeader>
         <CardContent>

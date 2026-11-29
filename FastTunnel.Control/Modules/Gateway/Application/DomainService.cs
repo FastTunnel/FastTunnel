@@ -109,7 +109,7 @@ public sealed class DomainService(
                     certificate.LastError,
                 },
             Edges = edges.Select(e => new { e.Id, e.Name, e.Protocol, e.State, e.DesiredState, e.DeviceId, e.NodeId }),
-            Cli = $"fasttunnel http 8080 --url https://{domain.Hostname}",
+            Cli = $"FastTunnel.Client http 8080 --domain {(domain.Kind == DomainKind.BringYourOwn ? domain.Hostname : domain.Hostname.Split('.')[0])}",
         };
     }
 
@@ -417,9 +417,18 @@ public sealed class DomainService(
         return domain;
     }
 
-    private async Task QueueCertAsync(DomainReservation domain, string generation, CancellationToken token) =>
+    private async Task QueueCertAsync(DomainReservation domain, string generation, CancellationToken token)
+    {
+        // 开启数据面在线观测后，「资源状态」由 DataPlaneObserver 通过对公网 HTTPS 证书的实探测推进；
+        // 此时不再排通配/ACME 签发作业，否则签发器（节点无私钥、ACME 未接入）会永久失败并刷屏，
+        // 与观测器争抢同一个 State 列。
+        if (!string.IsNullOrWhiteSpace(options.Observation.DataPlaneBaseUrl))
+        {
+            return;
+        }
         _ = await OperationQueue.EnqueueAsync(db, clock, "issue_cert", domain.TenantId, "domain", domain.Id,
             $"issue_cert:{domain.Id}:{generation}", new { domainId = domain.Id }, token);
+    }
 
     /// <summary>
     /// CNAME 目标每次申请唯一且不可复用：它就是这次申请的归属凭据，

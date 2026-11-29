@@ -74,7 +74,7 @@ public sealed class CredentialAuthenticator(
     {
         var digest = CredentialDigests.Of(secret);
         var key = await db.AuthKeys.FirstOrDefaultAsync(k => k.SecretDigest == digest);
-        if (key is null || !key.IsUsable(clock.UtcNow))
+        if (key is null || !key.IsUsable(clock.UtcNow) || key.Scopes.Contains(Api.TunnelAccessController.Scope))
         {
             return null;
         }

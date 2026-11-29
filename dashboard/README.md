@@ -4,7 +4,7 @@
 
 管理台使用 shadcn 官方 [sidebar-01](https://ui.shadcn.com/blocks/sidebar) 的布局结构，配合默认 Neutral 深色主题和 React Router。网关页面使用 shadcn 的表格、表单、弹窗和卡片组件。
 
-在 `dashboard` 目录运行以下 PowerShell 命令，再打开 `/ui/gateway/domains` 或 `/ui/gateway/tcp-addresses`。
+在 `dashboard` 目录运行以下 PowerShell 命令，再打开 `/`（域名）或 `/tcp-addresses`。
 
 ```powershell
 npm ci

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { ArrowLeft, ArrowRight, ArrowUpRight, Info, Pencil, Play, Plus, RefreshCw, Search, Square } from 'lucide-react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { ControlError, gatewayApi, gatewayPreview, idempotencyKey, listOperations } from '@/api/gateway'
+import { clientExecutable, ControlError, gatewayApi, gatewayPreview, idempotencyKey, listOperations, webTunnelCommand } from '@/api/gateway'
 import type { AddressDetail, AddressRow, DomainDetail, DomainRow, GatewayBackend, GatewayKind, OperationRow, Quota, RegionInfo } from '@/api/gateway'
 import { CopyButton, CopyValue } from '@/components/CopyValue'
 import { Pager } from '@/components/Pager'
@@ -16,7 +16,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
-import { AccountBar, AccountGate, useGatewayAccount } from '@/components/ControlAccount'
+import { AccountBar, useAccount } from '@/components/ControlAccount'
 import { platformSuffix, previewApi } from './GatewayPreview'
 
 /**
@@ -99,7 +99,7 @@ export default function Gateway({ kind }: { kind: GatewayKind }) {
   const { id } = useParams()
   const navigate = useNavigate()
   const [params, setParams] = useSearchParams()
-  const account = useGatewayAccount(!gatewayPreview)
+  const account = useAccount()
   const domains = kind === 'domains'
   const api: GatewayBackend = gatewayPreview ? previewApi : gatewayApi
   const tenantId = gatewayPreview ? 'preview' : account.tenant?.id ?? ''
@@ -118,14 +118,16 @@ export default function Gateway({ kind }: { kind: GatewayKind }) {
   const [busy, setBusy] = useState('')
   const [action, setAction] = useState<Action>()
   const search = useRef<HTMLInputElement>(null)
-  const root = `/gateway/${kind}`
+  const root = `/${kind}`
   const title = domains ? '域名' : 'TCP 地址'
   const groupLabel = domains ? '类型' : '区域'
 
-  const load = useCallback((signal: AbortSignal) => {
+  const load = useCallback((signal: AbortSignal, background = false) => {
     if (!gatewayPreview && !tenantId) return
-    setLoading(true)
-    setNotice(null)
+    if (!background) {
+      setLoading(true)
+      setNotice(null)
+    }
     const pending: Promise<unknown>[] = [
       domains ? api.listDomains(tenantId, signal) : api.listAddresses(tenantId, signal),
       id ? (domains ? api.domainDetail(tenantId, id, signal) : api.addressDetail(tenantId, id, signal)) : Promise.resolve(null),
@@ -142,10 +144,10 @@ export default function Gateway({ kind }: { kind: GatewayKind }) {
       const target = one && 'domain' in (one as DomainDetail) ? (one as DomainDetail).domain.id : one && 'address' in (one as AddressDetail) ? (one as AddressDetail).address.id : ''
       return target && !gatewayPreview ? listOperations(tenantId, undefined, signal).then((value) => !signal.aborted && setOperations(value.items.filter((row) => row.targetId === target))) : setOperations([])
     }).catch((reason: Error) => {
-      if (signal.aborted) return
+      if (signal.aborted || background) return
       setNotice({ message: reason instanceof ControlError ? reason.message : `读取${title}失败`, hint: reason instanceof ControlError ? reason.hint : '' })
     }).finally(() => {
-      if (!signal.aborted) setLoading(false)
+      if (!signal.aborted && !background) setLoading(false)
     })
   }, [api, domains, id, kind, tenantId, title])
 
@@ -155,14 +157,23 @@ export default function Gateway({ kind }: { kind: GatewayKind }) {
     return () => abort.abort()
   }, [load, refresh])
 
-  // 轮询只跟着控制面真正在跑的作业走：自带域名可能几小时后才生效 DNS，那不该让页面一直转。
+  // 已分配的地址也会在客户端接入后上线。后台刷新保留当前详情和本地端口输入。
   const inflight = items.some((item) => item.state === 'pendingIssuance' || item.usage === 'starting')
     || operations.some((row) => row.state === 'running' || (row.state === 'pending' && !row.nextAttemptAt))
   useEffect(() => {
-    if (!inflight || !tenantId) return
-    const timer = setInterval(() => setRefresh((value) => value + 1), 5000)
-    return () => clearInterval(timer)
-  }, [inflight, tenantId])
+    if (gatewayPreview || !tenantId || loading || notice || action || busy) return
+    let request: AbortController | undefined
+    const timer = setInterval(() => {
+      if (document.hidden) return
+      request?.abort()
+      request = new AbortController()
+      load(request.signal, true)
+    }, inflight ? 5000 : 15000)
+    return () => {
+      request?.abort()
+      clearInterval(timer)
+    }
+  }, [action, busy, inflight, load, loading, notice, tenantId])
 
   useEffect(() => {
     function focusSearch(event: KeyboardEvent) {
@@ -269,16 +280,6 @@ export default function Gateway({ kind }: { kind: GatewayKind }) {
   const states = domains ? ['pendingVerification', 'pendingIssuance', 'available', 'needsAction', 'releasing'] : ['reserved', 'needsAction', 'releasing']
   const groups = domains ? Object.entries(kindLabels) : regions.map((region) => [region.region, `${region.region}（剩余 ${region.portsFree} 个端口）`] as [string, string])
 
-  if (!gatewayPreview && account.phase !== 'ready') {
-    return <section className="flex min-w-0 flex-col gap-5">
-      <div className="space-y-1">
-        <h1 className="text-2xl font-semibold tracking-tight md:text-3xl">{title}</h1>
-        <p className="text-sm text-muted-foreground">{domains ? '为本地 Web 服务分配可长期使用的公网域名，并管理 DNS 和 HTTPS。' : '预留固定的公网主机名和端口，供 TCP 隧道重复使用。'}</p>
-      </div>
-      <AccountGate account={account} />
-    </section>
-  }
-
   return <section className="flex min-w-0 flex-col gap-5">
     <div className="flex flex-wrap items-start justify-between gap-4">
       <div className="min-w-0 space-y-1">
@@ -365,8 +366,9 @@ function Detail({ domains, item, domain, address, operations, busy, inflight, ca
 }) {
   const [port, setPort] = useState(domains ? '8080' : '5432')
   const validPort = /^\d{1,5}$/.test(port) && Number(port) > 0 && Number(port) <= 65535
-  const scheme = domains ? 'https' : 'tcp'
-  const command = `fasttunnel ${domains ? 'http' : 'tcp'} ${port} --url ${scheme}://${item.address}`
+  const command = domains
+    ? webTunnelCommand(port, item.address, item.groupKey === 'bringYourOwn')
+    : `${clientExecutable()} tcp ${address?.address.port ?? item.address.split(':').at(-1)}:${port}`
   const live = item.usage === 'online' || item.usage === 'starting'
   const released = item.state === 'releasing' || item.state === 'released'
   const edges = domain?.edges ?? address?.edges ?? []
@@ -376,7 +378,7 @@ function Detail({ domains, item, domain, address, operations, busy, inflight, ca
 
   return <div className="flex min-w-0 flex-col gap-4">
     <div className="flex flex-wrap items-center gap-2">
-      <Button asChild variant="ghost"><Link to={`/gateway/${domains ? 'domains' : 'tcp-addresses'}`}><ArrowLeft />返回</Link></Button>
+      <Button asChild variant="ghost"><Link to={`/${domains ? 'domains' : 'tcp-addresses'}`}><ArrowLeft />返回</Link></Button>
       <Button variant="outline" size="sm" onClick={onReload}><RefreshCw />刷新</Button>
       {inflight && <span className="text-sm text-muted-foreground" role="status">后台正在处理，页面每 5 秒自动刷新…</span>}
     </div>
@@ -389,7 +391,8 @@ function Detail({ domains, item, domain, address, operations, busy, inflight, ca
         <CardContent className="grid gap-3">
           <CopyValue label="复制地址" value={item.address} />
           <div className="grid gap-2"><Label htmlFor="gateway-port">本地端口</Label><Input id="gateway-port" className="w-28" inputMode="numeric" value={port} onChange={(event) => setPort(event.target.value)} /></div>
-          {validPort ? <CopyValue label="复制启动命令" value={command} disabled={!item.servable} /> : <p className="text-sm text-destructive">请输入 1–65535 之间的端口。</p>}
+          {validPort ? <CopyValue label="复制启动命令" value={command} disabled={!item.servable && !(domains && item.groupKey !== 'bringYourOwn' && item.state === 'pendingIssuance')} /> : <p className="text-sm text-destructive">请输入 1–65535 之间的端口。</p>}
+          <Link to="/client" className="text-sm underline underline-offset-4">先登录客户端</Link>
           {!item.servable && !released && <p className="text-sm text-muted-foreground">该地址现在还不能对外提供服务，请先处理下方列出的原因。</p>}
           <p className="text-sm text-muted-foreground">「可用」指地址已分配，「在线」指有设备正在转发；停止代理后地址仍然保留。</p>
           {item.needsAction && <p className="text-sm text-destructive">{item.needsAction}</p>}
@@ -444,7 +447,7 @@ function Detail({ domains, item, domain, address, operations, busy, inflight, ca
             </div>
             <div className="flex items-center gap-1">
               {edge.desiredState === 'running' ? <Button variant="outline" size="sm" disabled={busy === edge.id} onClick={() => onToggleEdge(edge.id, true)}><Square />停止</Button> : <Button variant="outline" size="sm" disabled={busy === edge.id} onClick={() => onToggleEdge(edge.id, false)}><Play />启动</Button>}
-              <Button asChild variant="ghost" size="sm"><Link to="/tunnels">隧道映射 <ArrowRight /></Link></Button>
+              <Button asChild variant="ghost" size="sm"><Link to="/admin/tunnels">隧道映射 <ArrowRight /></Link></Button>
             </div>
           </div>) : <p className="text-sm text-muted-foreground">当前没有端点绑定该地址。运行上方命令即可绑定。</p>}
           <p className="text-sm text-muted-foreground">端点使用设备已授权的凭据，命令中不含明文密钥。</p>

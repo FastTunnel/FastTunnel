@@ -7,6 +7,8 @@
 #pragma warning disable CS1591
 
 using System;
+using System.Collections.Generic;
+using FastTunnel.Core.Models;
 
 namespace FastTunnel.Core.Config;
 
@@ -24,6 +26,15 @@ public sealed class ClientCredentialOptions
 
     /// <summary>可选：限定该主体只能使用这个 SubDomain（单个标签，不含根域名）。</summary>
     public string? SubDomain { get; set; }
+
+    /// <summary>
+    /// 可选：服务端为该主体下发的子域名映射名册。客户端登录后自动并本地建立这些隧道，
+    /// 无需再逐台手写 <c>appsettings.json</c>。为空表示该主体没有服务端名册，回退本地配置。
+    /// </summary>
+    public List<WebConfig> Webs { get; set; } = new();
+
+    /// <summary>可选：服务端为该主体下发的端口映射名册，语义同 <see cref="Webs"/>。</summary>
+    public List<ForwardConfig> Forwards { get; set; } = new();
 
     /// <summary>
     /// 可选：允许登记的主机名白名单，支持精确域名与 <c>.suffix</c>（含子域）。

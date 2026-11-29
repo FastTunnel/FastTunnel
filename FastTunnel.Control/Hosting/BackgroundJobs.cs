@@ -279,6 +279,7 @@ public static class BackgroundJobRegistration
         services.AddHostedService<OperationRunner>();
         services.AddHostedService<LeaseReaper>();
         services.AddHostedService<RevocationPurger>();
+        services.AddHostedService<FastTunnel.Control.Modules.Gateway.Infrastructure.DataPlaneObserver>();
         return services;
     }
 }

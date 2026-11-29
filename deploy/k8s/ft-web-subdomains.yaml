@@ -1,0 +1,96 @@
+# Web 穿透（`${SubDomain}.${WebDomain}`）在 80/443 上的公网入口。
+#
+# 前提：`datawalk.cn` 已泛解析，任意 `*.ft.datawalk.cn` 都指向本节点，客户端只要登记 SubDomain
+# 就能直接用浏览器访问，不必写 `:1270`。
+#
+# 为什么必须带那段 configuration-snippet：FastTunnel 是在 1270 的**连接层**读第一个请求的 Host
+# 来决定劫持（FastTunnel.Core/Forwarder/FastTunelProtocol.cs 解析请求头 → ForwarderMiddleware
+# 把整条连接的字节流交给隧道），一条连接一旦劫持就永久属于那个租户，直到源站关闭。而
+# ingress-nginx 的上游连接池（`upstream upstream_balancer` 里的 `keepalive 320`）会在响应结束后
+# 把同一条连接放回池子继续用——下一个请求（可能是别的租户，也可能是门户）就被写进这条已劫持的
+# 连接，直接送进上一个租户的源站。2026-11-29 在 datawalk 节点实测：把已登记子域与未登记子域交替
+# 各打 10 次，20 次响应里 9 次出现 `404~` 与源站响应粘在同一个响应体里。
+#
+# 所以这里强制上游按「一个请求一条连接」：`Connection: close` 会随原始字节转发给源站，源站回完就关，
+# 隧道结束、节点关闭连接，ingress 无法复用。`$http_upgrade` 非空时保留 `upgrade`，WebSocket 不受影响。
+# 注意这是绕过连接级劫持的必要条件，不是可选优化；任何会复用上游连接的 L7 代理前置都必须这么配，
+# 根治方案是边缘按请求 Host 路由（见 docs/saas-p2p-development-plan.md 的 edge 章节）。
+#
+# 与门户互不影响：ingress-nginx 精确主机名优先于通配，`ft.datawalk.cn` 本身仍走 ft-portal；
+# 未登记的租户子域交给节点，由 MapFallback 回 `404~`，保留「服务端活着但没有这条映射」的可诊断语义。
+#
+# HTTPS（下面 Certificate 段）：签发器 `letsencrypt-prod` 只有 http01 solver，签不了 `*.ft.datawalk.cn`
+# 泛域名证书（那要 DNS-01 + DNS 凭据，见 docs 的 edge 章节与任务 #34）。http01 能按**单个主机名**签
+# 免费证书并自动续期，前提是该主机名的 80 可达且 ACME 挑战路径不被劫持。这里给演示账号 `ftdemo` 在门户
+# 上分配的开发域名 `dev--ftdemo`（控制面按 `dev--{slug}` 生成）签一张：
+#   - cert-manager 会另建一条精确主机名 + `/.well-known/acme-challenge/` 的 solver ingress，精确匹配
+#     优先于本通配，挑战落到 solver Pod，隧道不劫持它（`test`/`apex` 已用同一路子签成过）。
+#   - 加了 `tls` 后 ingress-nginx 默认把 80 308 到 443，会把刚验好的裸 80 入口变成跳转；所以显式
+#     `ssl-redirect: "false"` 让 80 与 443 同时直出（ACME 挑战路径本就有 ssl-redirect 白名单，不受影响）。
+#   - 关键坑：tls 的证书是按 SNI 精确匹配下发的，只写通配 rule（`*.ft`）时 ingress-nginx 生成的是**正则**
+#     server 块，绑不上这张精确名证书，握手会回落到内置假证书。所以必须为每个签了证书的租户子域再加一条
+#     **精确 host 的 rule**（下面 `dev--ftdemo.ft.datawalk.cn` 那条），nginx 才会为它建独立 server 块并挂上
+#     `ssl_certificate`。通配 rule 继续留着：承接未签发证书的其它子域的明文 80。
+# 每来一个新租户子域都要补一条 Certificate + 一个 `tls.hosts` 条目 + 一条精确 rule；真正「租户自助 HTTPS」
+# 得等 #34 上 DNS-01（一条泛域名证书 `*.ft.datawalk.cn` 覆盖全部），届时逐名证书整段换成单张泛域名即可。
+#
+# 注意：这条 ingress 与证书是「让门户显示的域名真的能承载流量」的手工落地。控制面目前只在数据库里记账
+# 这个 hostname，并不会下发到数据面或 k8s（#33/#34 未实现），所以门户的「使用状态」不会自动变成已绑定；
+# 承载靠的是客户端把 `Webs[].SubDomain` 配成同一个标签（这里是 `dev--ftdemo`）。
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ft-web-subdomains
+  namespace: fasttunnel
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-http-version: "1.1"
+    nginx.ingress.kubernetes.io/ssl-redirect: "false"
+    nginx.ingress.kubernetes.io/configuration-snippet: |
+      set $ft_upstream_conn $connection_upgrade;
+      if ($http_upgrade = "") {
+        set $ft_upstream_conn "close";
+      }
+      proxy_set_header Connection $ft_upstream_conn;
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts:
+        - dev--ftdemo.ft.datawalk.cn
+      secretName: ft-web-devftdemo-tls
+  rules:
+    # 精确 rule：让 nginx 为已签发证书的租户子域生成独立 server 块并挂真证书（见上方「关键坑」）。
+    - host: dev--ftdemo.ft.datawalk.cn
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: fasttunnel
+                port:
+                  number: 1270
+    # 通配 rule：承接其余租户子域的明文 80 与未登记域名的 `404~` 语义。
+    - host: '*.ft.datawalk.cn'
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: fasttunnel
+                port:
+                  number: 1270
+---
+# 演示账号 `ftdemo` 的开发域名免费证书；cert-manager 负责签发与到期前自动续期。
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: ft-web-devftdemo
+  namespace: fasttunnel
+spec:
+  secretName: ft-web-devftdemo-tls
+  issuerRef:
+    name: letsencrypt-prod
+    kind: ClusterIssuer
+  dnsNames:
+    - dev--ftdemo.ft.datawalk.cn

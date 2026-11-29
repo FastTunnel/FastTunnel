@@ -70,7 +70,7 @@ public sealed class TcpAddressService(
             Address = View(address),
             Edges = edges.Select(e => new { e.Id, e.Name, e.Protocol, e.State, e.DesiredState, e.DeviceId, e.NodeId }),
             Connect = address.Endpoint,
-            Cli = $"fasttunnel tcp 5432 --url tcp://{address.Endpoint}",
+            Cli = $"FastTunnel.Client tcp {address.Port}:5432",
         };
     }
 

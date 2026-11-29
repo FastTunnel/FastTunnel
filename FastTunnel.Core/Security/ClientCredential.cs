@@ -10,6 +10,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using FastTunnel.Core.Config;
+using FastTunnel.Core.Models;
 
 namespace FastTunnel.Core.Security;
 
@@ -20,10 +21,13 @@ namespace FastTunnel.Core.Security;
 public sealed class ClientCredential
 {
     private readonly string[] allowedHosts;
+    private readonly WebConfig[] webs;
+    private readonly ForwardConfig[] forwards;
 
     private ClientCredential(
         string id, string token, bool isLegacy, string? subDomain,
-        string[] allowedHosts, long? bandwidthLimit)
+        string[] allowedHosts, long? bandwidthLimit,
+        WebConfig[]? webs = null, ForwardConfig[]? forwards = null)
     {
         Id = id;
         Token = token;
@@ -31,6 +35,8 @@ public sealed class ClientCredential
         SubDomain = string.IsNullOrWhiteSpace(subDomain) ? null : subDomain.Trim().ToLowerInvariant();
         this.allowedHosts = allowedHosts;
         BandwidthLimit = bandwidthLimit;
+        this.webs = webs ?? Array.Empty<WebConfig>();
+        this.forwards = forwards ?? Array.Empty<ForwardConfig>();
     }
 
     public string Id { get; }
@@ -44,9 +50,20 @@ public sealed class ClientCredential
 
     public long? BandwidthLimit { get; }
 
+    /// <summary>服务端为该主体下发的隧道名册；空表示无下发内容，客户端回退本地配置。</summary>
+    public IReadOnlyList<WebConfig> Webs => webs;
+
+    /// <summary>服务端为该主体下发的端口名册，语义同 <see cref="Webs"/>。</summary>
+    public IReadOnlyList<ForwardConfig> Forwards => forwards;
+
     public IReadOnlyList<string> AllowedHosts => allowedHosts;
 
-    public bool HasHostRestrictions => allowedHosts.Length > 0;
+    public bool HasHostRestrictions => CloudGrant is not null || allowedHosts.Length > 0;
+
+    internal CloudTunnelGrant? CloudGrant { get; private init; }
+
+    internal static ClientCredential FromCloud(string token, CloudTunnelGrant grant)
+        => new(grant.TenantId, token, isLegacy: false, null, grant.Hosts, grant.BandwidthLimit) { CloudGrant = grant };
 
     public bool IsSubDomainAllowed(string? label)
         => SubDomain == null
@@ -55,6 +72,11 @@ public sealed class ClientCredential
     /// <summary>主机名白名单：精确匹配，或 <c>.suffix</c> 形式含子域。</summary>
     public bool IsHostAllowed(string? host)
     {
+        if (CloudGrant is not null)
+        {
+            return host is not null && allowedHosts.Contains(host, StringComparer.OrdinalIgnoreCase);
+        }
+
         if (allowedHosts.Length == 0)
         {
             return true;
@@ -105,7 +127,9 @@ public sealed class ClientCredential
 
         return new ClientCredential(
             options.Id.Trim(), options.Token, isLegacy: false, options.SubDomain,
-            hosts, options.BandwidthLimit);
+            hosts, options.BandwidthLimit,
+            options.Webs?.Where(x => x != null).ToArray(),
+            options.Forwards?.Where(x => x != null).ToArray());
     }
 
     /// <summary>

@@ -202,6 +202,12 @@ public sealed class AuthController(
         });
     }
 
+    /// <summary>当前账号画像：邮箱、状态、是否启用两步验证——安全页据此显示真实状态，不含任何凭据。</summary>
+    [HttpGet("profile")]
+    [Authorize(Policy = AuthSchemes.Any)]
+    public async Task<IActionResult> Profile(CancellationToken token) =>
+        Ok(await accounts.ProfileAsync(new Caller(User).RequireSubject(), token));
+
     /// <summary>
     /// 现签一枚 CSRF 令牌。antiforgery 会把令牌绑定到当前请求主体，所以只能在已认证的浏览器请求里签发 ——
     /// 登录响应给不出可用令牌（那时主体还是匿名的），前端拿到访问令牌后调一次，收到 csrf_failed 时重取。

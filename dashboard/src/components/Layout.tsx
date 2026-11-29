@@ -1,61 +1,59 @@
 import { NavLink, useLocation, useNavigate } from 'react-router-dom'
-import { Activity, Cable, Globe2, KeyRound, LayoutDashboard, ListChecks, Monitor, Network, RadioTower, Settings, Waypoints } from 'lucide-react'
+import { Activity, KeyRound, LayoutDashboard, ListChecks, Monitor, Network, RadioTower, Settings, Waypoints } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
 import { authToken, setAuthToken } from '../api/client'
 import { healthz } from '../api/client'
 import type { Health } from '../api/types'
-import { Toaster, PromptHost, toast } from './ui'
+import { Toaster, PromptHost, toast, useBrowserTitle } from './ui'
 import { Badge } from './ui/badge'
 import { Breadcrumb, BreadcrumbItem, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from './ui/breadcrumb'
 import { Button } from './ui/button'
 import { Separator } from './ui/separator'
 import { Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupContent, SidebarGroupLabel, SidebarHeader, SidebarInset, SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarProvider, SidebarRail, SidebarTrigger, useSidebar } from './ui/sidebar'
 
+// 节点管理台专用外壳；C 端云门户的外壳在 components/PortalLayout.tsx，两套身份平面不再混排。
 const groups = [
-  { label: '公网网关', items: [
-    { to: '/gateway/domains', label: '域名', icon: Globe2 },
-    { to: '/gateway/tcp-addresses', label: 'TCP 地址', icon: Cable },
-  ] },
   { label: '节点管理', items: [
-    { to: '/', label: '概览', icon: LayoutDashboard },
-    { to: '/peers', label: '设备台账', icon: Monitor },
-    { to: '/grants', label: 'P2P 授权', icon: Network },
-    { to: '/tickets', label: '入网码', icon: KeyRound },
-    { to: '/tunnels', label: '隧道映射', icon: Waypoints },
-    { to: '/access', label: '接入配置', icon: Settings },
-    { to: '/traffic', label: '流量', icon: Activity },
-    { to: '/audit', label: '审计日志', icon: ListChecks },
+    { to: '/admin', label: '概览', icon: LayoutDashboard },
+    { to: '/admin/peers', label: '设备台账', icon: Monitor },
+    { to: '/admin/grants', label: 'P2P 授权', icon: Network },
+    { to: '/admin/tickets', label: '入网码', icon: KeyRound },
+    { to: '/admin/tunnels', label: '隧道映射', icon: Waypoints },
+    { to: '/admin/access', label: '接入配置', icon: Settings },
+    { to: '/admin/traffic', label: '流量', icon: Activity },
+    { to: '/admin/audit', label: '审计日志', icon: ListChecks },
   ] },
 ]
 
+// 节点页没有更深一层的子路由，精确匹配即可；前缀匹配会让 /admin/peers 也把「概览」点亮
 function activePath(path: string, target: string) {
-  return path === target || target !== '/' && path.startsWith(`${target}/`)
+  return path === target
 }
 
-function AppSidebar({ path, preview, health, cloud }: { path: string; preview: boolean; health: Health | null; cloud: boolean }) {
+function AppSidebar({ path, health }: { path: string; health: Health | null }) {
   const { setOpenMobile } = useSidebar()
   return (
     <Sidebar>
       <SidebarHeader>
         <SidebarMenu><SidebarMenuItem>
           <SidebarMenuButton size="lg" asChild>
-            <NavLink to={preview ? '/gateway/domains' : '/'} onClick={() => setOpenMobile(false)}>
+            <NavLink to="/admin" onClick={() => setOpenMobile(false)}>
               <span className="flex aspect-square size-8 items-center justify-center rounded-lg bg-sidebar-primary text-sidebar-primary-foreground"><RadioTower className="size-4" /></span>
-              <span className="grid flex-1 text-left text-sm leading-tight"><span className="truncate font-semibold">FastTunnel</span><span className="truncate text-xs">服务端管理台</span></span>
+              <span className="grid flex-1 text-left text-sm leading-tight"><span className="truncate font-semibold">FastTunnel</span><span className="truncate text-xs">节点管理台</span></span>
             </NavLink>
           </SidebarMenuButton>
         </SidebarMenuItem></SidebarMenu>
       </SidebarHeader>
       <SidebarContent>
-        {groups.slice(0, preview && !authToken() ? 1 : groups.length).map((group) => (
+        {groups.map((group) => (
           <SidebarGroup key={group.label}>
             <SidebarGroupLabel>{group.label}</SidebarGroupLabel>
             <SidebarGroupContent><SidebarMenu>
               {group.items.map(({ to, label, icon: Icon }) => (
                 <SidebarMenuItem key={to}>
                   <SidebarMenuButton asChild isActive={activePath(path, to)}>
-                    <NavLink to={to} end={to === '/'} onClick={() => setOpenMobile(false)}><Icon /><span>{label}</span></NavLink>
+                    <NavLink to={to} onClick={() => setOpenMobile(false)}><Icon /><span>{label}</span></NavLink>
                   </SidebarMenuButton>
                 </SidebarMenuItem>
               ))}
@@ -64,7 +62,7 @@ function AppSidebar({ path, preview, health, cloud }: { path: string; preview: b
         ))}
       </SidebarContent>
       <SidebarFooter><div className="flex items-center gap-2 px-2 py-1">
-        <Badge variant="outline">{preview ? '本地预览' : health ? '服务在线' : cloud ? '云控制面' : '连接中断'}</Badge>
+        <Badge variant="outline">{health ? '服务在线' : '连接中断'}</Badge>
         {health?.version && <span className="text-xs text-muted-foreground">v{health.version}</span>}
       </div></SidebarFooter>
       <SidebarRail />
@@ -72,17 +70,15 @@ function AppSidebar({ path, preview, health, cloud }: { path: string; preview: b
   )
 }
 
-export function Layout({ children, preview = false }: { children: ReactNode; preview?: boolean }) {
+export function Layout({ children }: { children: ReactNode }) {
+  useBrowserTitle('FastTunnel 节点管理台')
   const navigate = useNavigate()
   const path = useLocation().pathname
-  const gateway = path.startsWith('/gateway/')
   const [health, setHealth] = useState<Health | null>(null)
   const group = groups.find(({ items }) => items.some(({ to }) => activePath(path, to)))
   const current = group?.items.find(({ to }) => activePath(path, to))
 
   useEffect(() => {
-    // 网关两页由云控制面承接，自托管的 /healthz 不在这里探活，否则每 15 秒白吃一个 502。
-    if (preview || gateway) return
     let alive = true
     const tick = () =>
       healthz()
@@ -94,17 +90,17 @@ export function Layout({ children, preview = false }: { children: ReactNode; pre
       alive = false
       clearInterval(timer)
     }
-  }, [preview, gateway])
+  }, [])
 
   function logout() {
     setAuthToken('')
     toast('已退出登录')
-    navigate('/login')
+    navigate('/admin/login')
   }
 
   return (
     <SidebarProvider defaultOpen={!document.cookie.split('; ').includes('sidebar_state=false')}>
-      <AppSidebar path={path} preview={preview} health={health} cloud={gateway} />
+      <AppSidebar path={path} health={health} />
       <SidebarInset className="min-w-0">
         <header className="flex h-16 shrink-0 items-center gap-2 border-b border-border px-4">
           <SidebarTrigger className="-ml-1" aria-label="切换侧栏" />

@@ -7,6 +7,9 @@
 using System;
 using System.Net;
 using System.Net.WebSockets;
+using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using FastTunnel.Core.Extensions;
@@ -65,6 +68,12 @@ public class FastTunnelClientHandler
             if (context.Request.Path == PeerProtocol.PolicyPath)
             {
                 await WritePeerPolicyAsync(context);
+                return;
+            }
+
+            if (context.Request.Path == ProtocolConst.TUNNEL_ROSTER_PATH)
+            {
+                await WriteTunnelRosterAsync(context);
                 return;
             }
 
@@ -145,7 +154,8 @@ public class FastTunnelClientHandler
             return;
         }
 
-        if (!checkToken(context, out _, out _))
+        var (allowed, _, credential) = await ResolveTunnelCredentialAsync(context);
+        if (!allowed)
         {
             logger.LogWarning("WebSocket 多路复用连接 Token 校验失败 {RemoteIp}", context.Connection.RemoteIpAddress);
             context.Response.StatusCode = StatusCodes.Status401Unauthorized;
@@ -165,7 +175,9 @@ public class FastTunnelClientHandler
         var client = await fastTunnelServer.WaitMuxClientAsync(
             muxId, TimeSpan.FromSeconds(5), context.RequestAborted);
 
-        if (client == null)
+        if (client == null || (client.Credential?.CloudGrant is not null || credential?.CloudGrant is not null)
+            && (credential?.CloudGrant is null || client.Credential?.CloudGrant is null
+                || !CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(credential.Token), Encoding.UTF8.GetBytes(client.Credential.Token))))
         {
             logger.LogWarning("未知的 MUX 会话 {MuxId}（WebSocket），拒绝建立多路复用连接", muxId);
             await webSocket.CloseAsync(WebSocketCloseStatus.PolicyViolation, "unknown session", CancellationToken.None);
@@ -199,7 +211,8 @@ public class FastTunnelClientHandler
             return;
         }
 
-        if (!checkToken(context, out var token, out var credential))
+        var (allowed, token, credential) = await ResolveTunnelCredentialAsync(context);
+        if (!allowed)
         {
             await Close(webSocket, "Token验证失败");
             return;
@@ -221,7 +234,7 @@ public class FastTunnelClientHandler
         var loggedIn = false;
         try
         {
-            var enforce = fastTunnelServer.ServerOption.CurrentValue.EnforceSingleSession;
+            var enforce = credential?.CloudGrant is not null || fastTunnelServer.ServerOption.CurrentValue.EnforceSingleSession;
             var displaced = fastTunnelServer.OnClientLogin(client, enforce);
             loggedIn = true;
 
@@ -237,10 +250,14 @@ public class FastTunnelClientHandler
             var monitoring = client.MonitorAsync(clientCts.Token);
 
             // 接收循环或心跳看门狗任一结束，都认为该客户端离线。
-            await Task.WhenAny(receiving, monitoring);
-
+            var authorization = credential?.CloudGrant is not null
+                ? MonitorCloudGrantAsync(context.RequestServices.GetRequiredService<ICloudTunnelAccess>(), credential, clientCts.Token)
+                : null;
+            await (authorization is null ? Task.WhenAny(receiving, monitoring) : Task.WhenAny(receiving, monitoring, authorization));
             clientCts.Cancel();
             await AwaitQuietlyAsync(receiving, monitoring);
+            if (authorization is not null)
+                await AwaitQuietlyAsync(authorization, Task.CompletedTask);
         }
         catch (Exception ex)
         {
@@ -251,6 +268,45 @@ public class FastTunnelClientHandler
             if (loggedIn)
             {
                 fastTunnelServer.OnClientLogout(client);
+            }
+        }
+    }
+
+    private async Task<(bool Allowed, string? Token, ClientCredential? Credential)> ResolveTunnelCredentialAsync(HttpContext context)
+    {
+        var token = context.Request.Headers[ProtocolConst.FASTTUNNEL_TOKEN].ToString();
+        var access = context.RequestServices.GetService<ICloudTunnelAccess>();
+        if (!token.StartsWith(ICloudTunnelAccess.TokenPrefix, StringComparison.Ordinal))
+        {
+            var allowed = checkToken(context, out var matched, out var local);
+            return (allowed && (access?.RequiresAuthentication != true || matched is not null), matched, local);
+        }
+
+        if (access is null || (!context.Request.IsHttps && context.Features.Get<TunnelTlsFeature>() is null)
+            || bans?.IsTokenBanned(token) == true)
+        {
+            return (false, null, null);
+        }
+
+        var grant = await access.ResolveAsync(token, context.RequestAborted);
+        return grant is null || bans?.IsAccountBanned(grant.TenantId) == true
+            ? (false, null, null)
+            : (true, token, ClientCredential.FromCloud(token, grant));
+    }
+
+    private static async Task MonitorCloudGrantAsync(ICloudTunnelAccess access, ClientCredential credential, CancellationToken token)
+    {
+        var original = credential.CloudGrant!;
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(15));
+        while (await timer.WaitForNextTickAsync(token))
+        {
+            var current = await access.ResolveAsync(credential.Token, token);
+            if (current is null || current.TenantId != original.TenantId || current.MaxEndpoints != original.MaxEndpoints
+                || current.BandwidthLimit != original.BandwidthLimit || current.DefaultHost != original.DefaultHost
+                || !current.Hosts.SequenceEqual(original.Hosts)
+                || !current.Ports.SequenceEqual(original.Ports))
+            {
+                return;
             }
         }
     }
@@ -334,6 +390,47 @@ public class FastTunnelClientHandler
             $"private, max-age={(policy.Serve.Length + policy.Reach.Length == 0 ? 60 : 15)}";
         await System.Text.Json.JsonSerializer.SerializeAsync(
             context.Response.Body, policy, AppJsonContext.Default.PeerPolicy, context.RequestAborted);
+    }
+
+    /// <summary>
+    /// 下发本主体的隧道名册（Webs/Forwards）。客户端登录前按 token 领取，自动补齐自己该开的隧道，
+    /// 于是「服务端配一次，客户端零手写」。没为该凭据配置名册时回空数组，客户端回退本地配置——
+    /// 所以没启用本特性的节点上，行为一字不变。名册只描述这一个主体的隧道，与 P2P 策略同样只走 TLS。
+    /// </summary>
+    private async Task WriteTunnelRosterAsync(HttpContext context)
+    {
+        // 名册来自「一户一 token」的主体目录；没启用目录（例如直接构造的测试替身）时这里就是 404
+        if (directory == null)
+        {
+            context.Response.StatusCode = StatusCodes.Status404NotFound;
+            return;
+        }
+
+        // 与 P2P 策略同一门槛：名册里是某主体的隧道拓扑，明文通道不回收
+        if (!context.Request.IsHttps && context.Features.Get<TunnelTlsFeature>() == null)
+        {
+            context.Response.StatusCode = StatusCodes.Status400BadRequest;
+            return;
+        }
+
+        // 只认得出主体的凭据下发名册：旧版共享 token 没有稳定主体，无法界定该发哪条配置
+        if (!checkToken(context, out _, out var credential) || credential is not { IsLegacy: false })
+        {
+            context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+            return;
+        }
+
+        var roster = new TunnelRoster
+        {
+            Webs = [.. credential.Webs],
+            Forwards = [.. credential.Forwards],
+        };
+
+        context.Response.ContentType = "application/json; charset=utf-8";
+        // 名册是低频状态：给一个短缓存窗口，管理员改动尽快生效，又不至于让闲置客户端一直追问
+        context.Response.Headers.CacheControl = "private, max-age=30";
+        await System.Text.Json.JsonSerializer.SerializeAsync(
+            context.Response.Body, roster, AppJsonContext.Default.TunnelRoster, context.RequestAborted);
     }
 
     /// <summary>
@@ -436,7 +533,8 @@ public class FastTunnelClientHandler
     {
         matched = null;
         credential = null;
-        if (PeerInvites.IsInvite(context.Request.Headers[ProtocolConst.FASTTUNNEL_TOKEN].ToString()))
+        var supplied = context.Request.Headers[ProtocolConst.FASTTUNNEL_TOKEN].ToString();
+        if (PeerInvites.IsInvite(supplied) || supplied.StartsWith(ICloudTunnelAccess.TokenPrefix, StringComparison.Ordinal))
             return false;
 
         if (directory != null)

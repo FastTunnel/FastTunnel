@@ -1,0 +1,45 @@
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: ft-agent
+  namespace: fasttunnel
+spec:
+  secretName: ft-agent-tls
+  issuerRef:
+    name: letsencrypt-prod
+    kind: ClusterIssuer
+  dnsNames:
+    - agent.ft.datawalk.cn
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ft-agent
+  namespace: fasttunnel
+  annotations:
+    nginx.ingress.kubernetes.io/backend-protocol: HTTPS
+    nginx.ingress.kubernetes.io/proxy-read-timeout: '3600'
+    nginx.ingress.kubernetes.io/proxy-send-timeout: '3600'
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts:
+        - agent.ft.datawalk.cn
+      secretName: ft-agent-tls
+  rules:
+    - host: agent.ft.datawalk.cn
+      http:
+        paths:
+          - path: /
+            pathType: Exact
+            backend: &agent
+              service:
+                name: fasttunnel
+                port:
+                  number: 1270
+          - path: /mux
+            pathType: Prefix
+            backend: *agent
+          - path: /tunnel/v1/roster
+            pathType: Exact
+            backend: *agent

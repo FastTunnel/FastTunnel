@@ -27,7 +27,7 @@ namespace FastTunnel.Control.Modules.Gateway.Infrastructure;
 /// 校验依据以域名行上的当前目标为准，而不是作业负载里那份快照——用户重新申请过一次之后，
 /// 旧作业若仍按旧目标判定，就会把没证明过的域名放行。
 /// </summary>
-public sealed class DnsCheckHandler(IDnsVerifier dns, IClock clock, ILogger<DnsCheckHandler> logger) : IOperationHandler
+public sealed class DnsCheckHandler(IDnsVerifier dns, ControlOptions options, IClock clock, ILogger<DnsCheckHandler> logger) : IOperationHandler
 {
     public string Kind => "dns_check";
 
@@ -69,8 +69,13 @@ public sealed class DnsCheckHandler(IDnsVerifier dns, IClock clock, ILogger<DnsC
         {
             domain.MarkDnsVerified(now);
         }
-        _ = await OperationQueue.EnqueueAsync(db, clock, "issue_cert", domain.TenantId, "domain", domain.Id,
-            $"issue_cert:{domain.Id}:{TargetGeneration(target)}", new { domainId = domain.Id }, token);
+        // 与 DomainService.QueueCertAsync 同口径：开启在线观测时资源状态交给 DataPlaneObserver 实探测，
+        // 不再排通配/ACME 签发作业，避免两个写者争抢 State 且签发作业永久空跑。
+        if (string.IsNullOrWhiteSpace(options.Observation.DataPlaneBaseUrl))
+        {
+            _ = await OperationQueue.EnqueueAsync(db, clock, "issue_cert", domain.TenantId, "domain", domain.Id,
+                $"issue_cert:{domain.Id}:{TargetGeneration(target)}", new { domainId = domain.Id }, token);
+        }
         return null;
     }
 

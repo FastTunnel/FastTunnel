@@ -280,7 +280,7 @@ internal class ForwarderMiddleware
         var client = await fastTunnelServer.WaitMuxClientAsync(
             feat.MessageId, TimeSpan.FromSeconds(5), context.ConnectionClosed);
 
-        if (client == null)
+        if (client == null || client.Credential?.CloudGrant is not null)
         {
             logger.LogWarning("未知的 MUX 会话 {MuxId}，拒绝建立多路复用连接", feat.MessageId);
             await CloseQuietlyAsync(context);

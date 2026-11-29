@@ -8,6 +8,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using FastTunnel.Core.Config;
+using FastTunnel.Core.Models;
 using FastTunnel.Core.Protocol;
 using FastTunnel.Core.Security;
 using FastTunnel.Core.Tests.Support;
@@ -158,6 +159,60 @@ public class ClientTokenDirectoryTests
         Assert.Equal("alice", credential!.Id);
         Assert.Equal("super-secret", credential.Token); // 仅运行时内存持有
         Assert.False(dir.TryFind("super-secreT", out _));
+    }
+
+    [Fact]
+    public void 具名凭据携带服务端下发的隧道名册()
+    {
+        var dir = Directory(Config(new ClientCredentialOptions
+        {
+            Id = "alice",
+            Token = "tok-alice",
+            Webs = { new WebConfig { SubDomain = "nas", LocalIp = "127.0.0.1", LocalPort = 8080 } },
+            Forwards = { new ForwardConfig { LocalIp = "127.0.0.1", LocalPort = 22, RemotePort = 2222, Protocol = ProtocolEnum.TCP } },
+        }));
+
+        Assert.True(dir.TryFind("tok-alice", out var credential));
+        var web = Assert.Single(credential!.Webs);
+        Assert.Equal("nas", web.SubDomain);
+        Assert.Equal(8080, web.LocalPort);
+        var fwd = Assert.Single(credential.Forwards);
+        Assert.Equal(2222, fwd.RemotePort);
+        Assert.Equal(ProtocolEnum.TCP, fwd.Protocol);
+    }
+
+    [Fact]
+    public void 未配名册的主体回退为空集合()
+    {
+        var dir = Directory(Config(new ClientCredentialOptions { Id = "bob", Token = "tok-bob" }));
+
+        Assert.True(dir.TryFind("tok-bob", out var credential));
+        Assert.Empty(credential!.Webs);
+        Assert.Empty(credential.Forwards);
+    }
+
+    [Fact]
+    public void 隧道名册可经源生成上下文往返序列化()
+    {
+        var roster = new TunnelRoster
+        {
+            Webs = new[]
+            {
+                new WebConfig { SubDomain = "nas", LocalIp = "127.0.0.1", LocalPort = 8080, WWW = new[] { "http" } },
+            },
+            Forwards = new[]
+            {
+                new ForwardConfig { LocalIp = "127.0.0.1", LocalPort = 22, RemotePort = 2222, Protocol = ProtocolEnum.UDP },
+            },
+        };
+
+        var json = System.Text.Json.JsonSerializer.Serialize(roster, AppJsonContext.Default.TunnelRoster);
+        var back = System.Text.Json.JsonSerializer.Deserialize(json, AppJsonContext.Default.TunnelRoster)!;
+
+        Assert.Equal("nas", Assert.Single(back.Webs).SubDomain);
+        var fwd = Assert.Single(back.Forwards);
+        Assert.Equal(2222, fwd.RemotePort);
+        Assert.Equal(ProtocolEnum.UDP, fwd.Protocol);
     }
 
     private sealed class MutableOptionsMonitor<T> : IOptionsMonitor<T>

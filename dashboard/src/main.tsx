@@ -6,7 +6,7 @@ import './styles/gateway.css'
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <BrowserRouter basename="/ui">
+    <BrowserRouter>
       <App />
     </BrowserRouter>
   </StrictMode>,

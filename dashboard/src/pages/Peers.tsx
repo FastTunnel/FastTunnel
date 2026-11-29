@@ -106,7 +106,7 @@ export function Peers() {
         action={
           <div className="flex flex-wrap items-center gap-2">
             <Button asChild variant="outline">
-              <Link to="/tickets">签发入网码</Link>
+              <Link to="/admin/tickets">签发入网码</Link>
             </Button>
             <Button variant="outline" onClick={() => peers.refresh()}>
               刷新
@@ -129,7 +129,7 @@ export function Peers() {
         <StatusBar loading={peers.loading} error={peers.error} refreshedAt={peers.refreshedAt} busy={busy} />
         {rows.length === 0 ? (
           <Empty>
-            还没有设备入网。到<Link to="/tickets"> 入网码</Link>页签发一个一次性码，在客户端执行
+            还没有设备入网。到<Link to="/admin/tickets"> 入网码</Link>页签发一个一次性码，在客户端执行
             <code className="rounded bg-muted px-1 py-0.5 font-mono text-xs">FastTunnel.Client p2p-enroll wss://节点地址:端口 &lt;码&gt;</code>即可。
           </Empty>
         ) : (
@@ -165,7 +165,7 @@ export function Peers() {
                   return grant.serve.length === 0 ? (
                     <Badge tone="warn">默认隔离</Badge>
                   ) : (
-                    <Link to={`/grants?provider=${peer.id}`} className="no-underline">
+                    <Link to={`/admin/grants?provider=${peer.id}`} className="no-underline">
                       <Badge tone="info">{grant.serve.length} 条</Badge>
                     </Link>
                   )

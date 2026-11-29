@@ -150,6 +150,12 @@ EF Core 对 SQLite 和 PostgreSQL 使用独立迁移集，SQLite 并发令牌由
 
 ## 9. 开发里程碑与发布条件
 
+当前先完成公网隧道。优先验收注册和邮箱验证、门户自助签发接入令牌、CLI 发布开发域名、在线状态、停止后复用原地址。随后验收预留平台域名、固定 TCP 地址和自带域名的证书流程。云私网组网和举报工作流排在这些核心流程之后。对外开放仍按各阶段的发布条件验收。
+
+单节点接入时，控制面通过 `TunnelAccess__AgentUrl` 给客户端返回 HTTPS 节点地址。控制面与节点从机密配置读取同一个至少 32 字符的 `TunnelAccess__NodeSecret`。节点通过 `TunnelAccess__ControlUrl` 访问控制面，使用 HTTPS 或受保护的内部网络。仅向节点开放 `/internal/tunnel-access/resolve`。门户在线状态沿用控制面的 `Observation__DataPlaneBaseUrl` 和节点管理凭据。
+
+Kubernetes 部署可在 `fasttunnel` 命名空间使用可选 Secret `fasttunnel-tunnel-access` 提供这三个值。启用自助发布前，为客户端接入地址及发布域名配置可信 TLS。启用固定 TCP 时，还需在控制面配置单节点端口池，在节点启用 `FastTunnel:EnableForward`，并让 `FastTunnel:AllowPorts` 和防火墙只放行端口池范围。
+
 | 阶段 | 工作包与依赖 | 完成条件 |
 | --- | --- | --- |
 | M0 基线与设计定稿 | 验证当前 `.NET 11` 和 NativeAOT 构建链，记录自托管回归基线。定稿租户键、Token 类型、云模式和 `/v1`。同时启动 WireGuard PoC | 构建结果可复现，协议与数据库约束有评审记录，PoC 有端到端和发布包结论 |

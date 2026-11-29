@@ -28,6 +28,9 @@ public sealed class ControlOptions
     public QuotaOptions Quotas { get; set; } = new();
     public OpsOptions Ops { get; set; } = new();
 
+    /// <summary>数据面在线观测：把域名页的两个状态接到线上真实情况，缺配置即停用，不影响其它功能。</summary>
+    public ObservationOptions Observation { get; set; } = new();
+
     /// <summary>
     /// 返回所有缺失或不合规项，一次性报全，避免部署者改一项试一次。
     /// </summary>
@@ -433,4 +436,31 @@ public sealed class OpsOptions
 {
     /// <summary>启动时确保这些邮箱对应的已验证账号拥有平台管理员角色。</summary>
     public System.Collections.Generic.List<string> AdminEmails { get; set; } = [];
+}
+
+/// <summary>
+/// 数据面在线观测配置。域名页的「使用状态／资源状态」原本只是数据库默认值，没有任何东西回写；
+/// 打开后控制面定期做两件真实探测，让页面反映线上实况并能自愈：
+///   - 使用状态：调用数据面 <c>/api/System/GetAllWebList</c>，域名 Host 命中在线映射即「在线」，否则「离线」；
+///   - 资源状态：对 <c>https://{域名}/</c> 做 TLS 握手，取到覆盖该域名、非 ingress 假证书且未过期的证书即「可用」。
+///
+/// <see cref="DataPlaneBaseUrl"/> 为空表示整块停用（默认），standalone 私有模式与 CI 不依赖数据面。
+/// 口令只从部署侧 Secret/环境变量注入，绝不写进清单、日志或命令行。
+/// </summary>
+public sealed class ObservationOptions
+{
+    /// <summary>数据面节点 API 根地址，集群内形如 <c>http://fasttunnel:1270</c>；留空停用观测。</summary>
+    public string? DataPlaneBaseUrl { get; set; }
+
+    /// <summary>数据面管理台账号（对应 <c>FastTunnel:Api:Accounts[].Name</c>）。</summary>
+    public string? DataPlaneAccount { get; set; }
+
+    /// <summary>数据面管理台口令，仅从 Secret 环境变量读入，不进日志与清单。</summary>
+    public string? DataPlanePassword { get; set; }
+
+    /// <summary>轮询间隔秒。太短会给数据面与公网 TLS 握手增加无谓压力。</summary>
+    public int IntervalSeconds { get; set; } = 30;
+
+    /// <summary>单轮探测的并发上限。逐域名串行会让几十条域名拖满一个间隔。</summary>
+    public int MaxConcurrency { get; set; } = 8;
 }

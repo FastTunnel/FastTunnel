@@ -139,6 +139,36 @@ export interface Me {
   workspaces: Workspace[]
 }
 
+/** 账号画像：安全页显示的真实状态，控制面 /v1/auth/profile 的返回，不含任何凭据。 */
+export interface Profile {
+  email: string
+  displayName: string | null
+  status: 'active' | 'pendingVerification' | 'locked' | 'suspended' | 'deleted'
+  emailConfirmed: boolean
+  twoFactorEnabled: boolean
+  activationExpiresAt: string | null
+  deletionRequestedAt: string | null
+}
+
+/** 一条登录会话：安全页用它显示设备、来源与最近活动，并允许下线除当前以外的会话。 */
+export interface SessionRow {
+  id: string
+  createdAt: string
+  lastUsedAt: string
+  expiresAt: string
+  active: boolean
+  revokedReason: string | null
+  ip: string | null
+  userAgent: string | null
+  current: boolean
+}
+
+/** 启用两步验证的第一步：控制面只回密钥与 otpauth URI，确认动态码后才真正生效。 */
+export interface TotpSetup {
+  secret: string
+  uri: string
+}
+
 /** 控制面的错误带机器码，页面要按码给下一步，而不是只把文案打出来。 */
 export class ControlError extends Error {
   readonly code: string
@@ -168,6 +198,7 @@ export class ControlError extends Error {
       case 'idempotency_key_reuse': return '该幂等键已用于另一次提交，请刷新列表确认结果。'
       case 'no_capacity': return '暂无可承接的节点，稍后重试或联系运营扩容节点。'
       case 'csrf_failed': return '会话凭据已刷新，请重新提交一次。'
+      case 'totp_enabled': return '该账号已启用验证器，如需重设请先关闭两步验证。'
       default: return ''
     }
   }
@@ -250,6 +281,15 @@ export function resetCsrf(): void {
   csrfToken = ''
 }
 
+/** 控制面 verify-email 成功后会顺带建立会话（响应带 session），并自动创建工作空间。 */
+export interface VerifyEmailResult {
+  message?: string
+  tenantId: string
+  tenantSlug: string
+  firstTime: boolean
+  session: { accountId: string; sessionId: string; expiresAt: string } | null
+}
+
 export const controlAuth = {
   me: (signal?: AbortSignal) => send<Me>('auth/me', { signal }),
   login: (email: string, password: string, code?: string) =>
@@ -257,14 +297,38 @@ export const controlAuth = {
       .then(async (value) => { resetCsrf(); await refreshCsrf(); return value }),
   register: (email: string, password: string, displayName: string) =>
     send<{ message?: string }>('auth/register', { method: 'POST', anonymous: true, body: { email, password, displayName } }),
-  verifyEmail: (token: string) => send<void>('auth/verify-email', { method: 'POST', anonymous: true, body: { token } }),
+  verifyEmail: (token: string) => send<VerifyEmailResult>('auth/verify-email', { method: 'POST', anonymous: true, body: { token } }),
+  resendVerification: (email: string) =>
+    send<{ message?: string }>('auth/resend-verification', { method: 'POST', anonymous: true, body: { email } }),
   logout: () => send<void>('auth/logout', { method: 'POST' }).finally(resetCsrf),
+  profile: (signal?: AbortSignal) => send<Profile>('auth/profile', { signal }),
+  changePassword: (currentPassword: string, password: string) =>
+    send<void>('auth/password/change', { method: 'POST', body: { currentPassword, password } }),
+  sessions: (signal?: AbortSignal) => send<{ items: SessionRow[] }>('auth/sessions', { signal }),
+  revokeSession: (sessionId: string) => send<void>(`auth/sessions/${encodeURIComponent(sessionId)}`, { method: 'DELETE' }),
+  totpBegin: () => send<TotpSetup>('auth/totp/begin', { method: 'POST' }),
+  totpConfirm: (code: string) => send<{ message?: string }>('auth/totp/confirm', { method: 'POST', body: { code } }),
+  totpDisable: (password: string) => send<{ message?: string }>('auth/totp/disable', { method: 'POST', body: { password } }),
+  requestDeletion: () => send<{ message?: string }>('auth/account/delete', { method: 'POST' }),
 }
 
 export interface CreateDomainInput {
   hostname: string
   kind?: 'platform' | 'custom'
   description?: string
+}
+
+export const tunnelAccess = {
+  issue: (tenantId: string) => send<{ token: string; agentUrl: string }>(`tenants/${encodeURIComponent(tenantId)}/tunnel-access`, { method: 'POST' }),
+  revoke: (tenantId: string) => send<void>(`tenants/${encodeURIComponent(tenantId)}/tunnel-access`, { method: 'DELETE' }),
+}
+
+export function webTunnelCommand(localPort: string, hostname: string, custom = false): string {
+  return `${clientExecutable()} http ${localPort} --domain ${custom ? hostname : hostname.split('.')[0]}`
+}
+
+export function clientExecutable(): string {
+  return /Windows/i.test(navigator.userAgent) ? './FastTunnel.Client.exe' : './FastTunnel.Client'
 }
 
 /** 停/启端点只需回显状态，页面按此收敛「在线/已停用」。 */
