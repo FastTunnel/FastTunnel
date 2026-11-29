@@ -28,9 +28,20 @@ public sealed class TunnelAccessController(
     internal const string Scope = "tunnel:connect";
 
     [Authorize(Policy = AuthSchemes.Any)]
+    [HttpGet("v1/tenants/{tenantId}/tunnel-access")]
+    public async Task<IActionResult> Status(string tenantId, CancellationToken token)
+    {
+        var tenant = await RequireOwnerAsync(tenantId);
+        var id = KeyId(tenant.Id);
+        var key = await db.AuthKeys.AsNoTracking().SingleOrDefaultAsync(k => k.Id == id, token);
+        Response.Headers.CacheControl = "no-store";
+        return Ok(new { available = TrySettings(out _, out _), active = key?.IsUsable(clock.UtcNow) == true });
+    }
+
+    [Authorize(Policy = AuthSchemes.Any)]
     [HttpPost("v1/tenants/{tenantId}/tunnel-access")]
     [EnableRateLimiting(RatePolicies.Write)]
-    public async Task<IActionResult> Issue(string tenantId, CancellationToken token)
+    public async Task<IActionResult> Issue(string tenantId, [FromQuery] bool? replace, CancellationToken token)
     {
         var tenant = await RequireOwnerAsync(tenantId);
         if (!TrySettings(out var agentUrl, out _))
@@ -38,10 +49,15 @@ public sealed class TunnelAccessController(
             throw new ControlException("tunnel_access_unavailable", "平台尚未配置客户端接入节点", 503);
         }
 
-        var secret = KeyFormats.AgentPrefix + "tunnel_" + Convert.ToHexString(RandomNumberGenerator.GetBytes(24)).ToLowerInvariant();
         var id = KeyId(tenant.Id);
         var key = await db.AuthKeys.FindAsync([id], token);
         var now = clock.UtcNow;
+        if (replace == false && key?.IsUsable(now) == true)
+        {
+            throw ControlException.Conflict("tunnel_access_exists", "已配置过客户端。使用原客户端，或在接入设置中更换配置。");
+        }
+
+        var secret = KeyFormats.AgentPrefix + "tunnel_" + Convert.ToHexString(RandomNumberGenerator.GetBytes(24)).ToLowerInvariant();
         if (key is null)
         {
             key = new AuthKey
@@ -55,6 +71,7 @@ public sealed class TunnelAccessController(
         else
         {
             key.SecretDigest = KeyFormats.Digest(secret);
+            key.SecretHint = secret[..16];
             key.RevokedAt = null;
             key.RevokedReason = null;
         }

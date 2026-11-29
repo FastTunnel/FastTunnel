@@ -26,6 +26,8 @@ const statusLabels: Record<string, { text: string; tone: string }> = {
   deleted: { text: '已注销', tone: 'neutral' },
 }
 
+const allowTwoFactorEnrollment = false
+
 function when(value: string | null): string {
   return value ? new Date(value).toLocaleString('zh-CN', { hour12: false }) : '—'
 }
@@ -146,7 +148,7 @@ export default function AccountSecurity() {
                 <span>{profile && <Badge tone={statusLabels[profile.status]?.tone ?? 'neutral'}>{statusLabels[profile.status]?.text ?? profile.status}</Badge>}</span>
               </div>
               <div className="grid gap-1"><span className="text-xs text-muted-foreground">两步验证</span>
-                <span>{profile?.twoFactorEnabled ? <Badge tone="ok">已启用</Badge> : <Badge tone="info">未启用</Badge>}</span>
+                <span>{profile?.twoFactorEnabled ? <Badge tone="ok">已启用</Badge> : <Badge tone="info">{allowTwoFactorEnrollment ? '未启用' : '暂未开放'}</Badge>}</span>
               </div>
             </div>
             {profile && !profile.emailConfirmed && (
@@ -177,6 +179,8 @@ export default function AccountSecurity() {
                   <Button type="submit" variant="destructive" disabled={busy || !disablePw}>关闭两步验证</Button>
                 </form>
               </div>
+            ) : !allowTwoFactorEnrollment ? (
+              <Hint>两步验证暂不开放新开通。</Hint>
             ) : setup ? (
               <div className="grid gap-3">
                 <Hint>用任意验证器 App（如 Google Authenticator、1Password）扫描添加：先把下面的密钥或链接导入 App，再回填 App 生成的 6 位动态码完成启用。</Hint>

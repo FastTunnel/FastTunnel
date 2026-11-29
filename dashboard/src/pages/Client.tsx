@@ -1,157 +1,281 @@
-import { Link } from 'react-router-dom'
 import { useEffect, useState } from 'react'
-import { Cpu, Download, ExternalLink, Laptop, Monitor, Terminal } from 'lucide-react'
-import type { LucideIcon } from 'lucide-react'
 import type { ReactNode } from 'react'
-import { Badge, Hint, useBrowserTitle } from '../components/ui'
+import { Link } from 'react-router-dom'
+import { ArrowDownToLine, ArrowUpRight, Check, ChevronDown, CircleHelp, Copy, Globe, Monitor, Terminal } from 'lucide-react'
+import { toast, useBrowserTitle } from '../components/ui'
 import { Alert, AlertDescription } from '../components/ui/alert'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../components/ui/card'
+import { Badge } from '../components/ui/badge'
 import { Button } from '../components/ui/button'
+import { Input } from '../components/ui/input'
+import { Label } from '../components/ui/label'
 import { useAccount } from '../components/ControlAccount'
 import { CopyValue } from '../components/CopyValue'
-import { clientExecutable, gatewayApi, gatewayPreview, tunnelAccess } from '../api/gateway'
+import { ControlError, gatewayApi, gatewayPreview, tunnelAccess } from '../api/gateway'
+import type { DomainRow } from '../api/gateway'
+import { previewApi } from './GatewayPreview'
 
-const RELEASES = 'https://github.com/FastTunnel/FastTunnel/releases'
-const asset = (name: string) => `${RELEASES}/latest/download/${name}`
+const releases = 'https://github.com/FastTunnel/FastTunnel/releases'
 
-type Platform = { name: string; icon: LucideIcon; file: string; size: string; note: string }
+const platforms = {
+  windows: { label: 'Windows x64', file: 'aot-win-x64.zip',
+    instruction: '解压后打开包含 FastTunnel.Client.exe 的文件夹，右键空白处，选择「在终端中打开」，使用 PowerShell。' },
+  mac: { label: 'macOS · Apple 芯片', file: 'aot-osx-arm64.tar.gz',
+    instruction: '解压后，在「终端」里输入 cd 和一个空格，把解压后的文件夹拖进终端，再按回车。' },
+  linux: { label: 'Linux x64', file: 'aot-linux-x64.tar.gz',
+    instruction: '解压后，在终端里用 cd 进入包含 FastTunnel.Client 的文件夹。' },
+  portable: { label: '跨平台 · 含 Intel Mac', file: 'dependent-any.tar.gz',
+    instruction: '安装 .NET 11 ASP.NET Core Runtime，解压客户端，然后在终端进入包含 FastTunnel.Client.dll 的文件夹。' },
+} as const
 
-const platforms: Platform[] = [
-  { name: 'Windows x64', icon: Monitor, file: 'FastTunnel-Client-aot-win-x64.zip', size: '约 30 MB', note: '免装 .NET，解压即用的单文件版' },
-  { name: 'macOS · Apple 芯片', icon: Laptop, file: 'FastTunnel-Client-aot-osx-arm64.tar.gz', size: '约 30 MB', note: 'M 系列芯片，免装 .NET 的单文件版' },
-  { name: 'Linux x64', icon: Terminal, file: 'FastTunnel-Client-aot-linux-x64.tar.gz', size: '约 28 MB', note: '免装 .NET，解压即用的单文件版' },
-  { name: '跨平台 · 任意架构', icon: Cpu, file: 'FastTunnel-Client-dependent-any.tar.gz', size: '约 1 MB', note: 'Intel Mac 等架构走这份；需目标机已装 .NET 11 运行时' },
-]
+type Platform = keyof typeof platforms
+type AccessStatus = { available: boolean; active: boolean }
+type SetupAccess = { token: string; agentUrl: string }
 
-function Step({ n, title, children }: { n: number; title: string; children: ReactNode }) {
-  return (
-    <div className="flex gap-3">
-      <span className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full bg-primary text-xs font-semibold text-primary-foreground">{n}</span>
-      <div className="grid gap-2">
-        <p className="text-sm font-medium">{title}</p>
-        <div className="grid gap-2 text-sm text-muted-foreground">{children}</div>
-      </div>
+function detectPlatform(): Platform {
+  const agent = navigator.userAgent
+  if (/Android|iPhone|iPad/i.test(agent)) return 'portable'
+  if (/Windows/i.test(agent)) return 'windows'
+  if (/Macintosh/i.test(agent)) return 'mac'
+  return /Linux/i.test(agent) ? 'linux' : 'portable'
+}
+
+function SetupStep({ number, title, children }: { number: number; title: string; children: ReactNode }) {
+  return <section className="grid grid-cols-[2rem_minmax(0,1fr)] gap-x-3 border-b px-4 py-5 last:border-b-0 sm:gap-x-4 sm:px-6 sm:py-6">
+    <span aria-hidden className="flex size-8 items-center justify-center rounded-full border bg-muted font-mono text-sm font-semibold">{number}</span>
+    <div className="grid min-w-0 gap-3">
+      <h2 className="min-h-8 content-center text-base font-semibold">{title}</h2>
+      {children}
     </div>
-  )
+  </section>
 }
 
 export function ClientCenter() {
-  useBrowserTitle('FastTunnel 云服务门户')
+  useBrowserTitle('快速上手 · FastTunnel')
   const { tenant } = useAccount()
+  const [selectedPlatform, setPlatform] = useState<Platform>(detectPlatform)
+  const platform = platforms[selectedPlatform]
 
-  return (
-    <div className="grid gap-8">
-      <section className="grid gap-4">
-        <div className="grid gap-1">
-          <h2 className="text-lg font-semibold tracking-tight">下载客户端</h2>
-          <Hint>客户端负责把你内网的服务接到公网。各包内容一致，按系统任选其一，均从 GitHub Releases 取最新版；Apple 芯片优先选 macOS 单文件版，其它架构走跨平台包。</Hint>
-        </div>
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          {platforms.map(({ name, icon: Icon, file, size, note }) => (
-            <Card key={file} className="min-w-0">
-              <CardHeader>
-                <CardTitle className="flex items-center gap-2">
-                  <span className="flex size-8 items-center justify-center rounded-lg bg-muted text-foreground"><Icon className="size-4" /></span>
-                  {name}
-                </CardTitle>
-                <CardDescription>{note}</CardDescription>
-              </CardHeader>
-              <CardContent className="grid gap-3">
-                <Button asChild>
-                  <a href={asset(file)} target="_blank" rel="noreferrer"><Download />下载</a>
-                </Button>
-                <div className="flex items-center justify-between gap-2">
-                  <code className="break-all font-mono text-xs text-muted-foreground">{file}</code>
-                  <Badge tone="info">{size}</Badge>
-                </div>
-              </CardContent>
-            </Card>
-          ))}
-        </div>
-        <p className="text-sm text-muted-foreground">
-          查看全部版本与校验和：
-          <a href={RELEASES} target="_blank" rel="noreferrer" className="ml-1 inline-flex items-center gap-1 underline underline-offset-4">
-            Release 页面 <ExternalLink className="size-3.5" />
-          </a>
-        </p>
-      </section>
-
-      <section className="grid gap-4">
-        <div className="grid gap-1">
-          <h2 className="text-lg font-semibold tracking-tight">接入并发布隧道</h2>
-        </div>
-        <Card className="min-w-0">
-          <CardContent className="grid gap-6">
-            {tenant && !gatewayPreview
-              ? <TunnelSetup key={tenant.id} tenantId={tenant.id} owner={tenant.role === 'owner'} tcpEnabled={tenant.tcpEnabled} />
-              : <Hint>登录并选择工作空间后即可接入客户端。</Hint>}
-          </CardContent>
-        </Card>
-      </section>
+  return <main className="mx-auto grid w-full max-w-5xl gap-6">
+    <header className="grid gap-2">
+      <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">把本地网站发布到公网</h1>
+      <p className="max-w-2xl text-sm text-muted-foreground">下载并配置一次。以后在终端运行一条命令，就能把电脑上正在运行的网站分享出去。</p>
+      {gatewayPreview && <p className="text-xs text-muted-foreground">本地预览 · 配置命令与公网地址都是演示数据</p>}
+    </header>
+    <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(15rem,19rem)]">
+      <div className="min-w-0 rounded-xl border bg-card">
+        <SetupStep number={1} title="下载客户端">
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative">
+              <Monitor aria-hidden className="pointer-events-none absolute top-2.5 left-3 size-4 text-muted-foreground" />
+              <select aria-label="客户端系统" className="h-9 max-w-full appearance-none rounded-md border bg-background pr-8 pl-9 text-sm focus-visible:outline-2 focus-visible:outline-ring" value={selectedPlatform} onChange={event => setPlatform(event.target.value as Platform)}>
+                {Object.entries(platforms).map(([key, option]) => <option key={key} value={key}>{option.label}</option>)}
+              </select>
+              <ChevronDown aria-hidden className="pointer-events-none absolute top-2.5 right-2.5 size-4 text-muted-foreground" />
+            </div>
+            <Button asChild><a href={`${releases}/latest/download/FastTunnel-Client-${platform.file}`}><ArrowDownToLine />下载客户端</a></Button>
+          </div>
+          <p className="text-sm text-muted-foreground">{platform.instruction}</p>
+          <a href={releases} className="w-fit text-xs text-muted-foreground underline underline-offset-4" target="_blank" rel="noreferrer">历史版本与校验和</a>
+        </SetupStep>
+        {tenant || gatewayPreview
+          ? <TunnelSetup key={tenant?.id ?? 'preview'} tenantId={tenant?.id ?? 'preview'} owner={tenant?.role === 'owner' || gatewayPreview} tcpEnabled={tenant?.tcpEnabled ?? false} platform={selectedPlatform} />
+          : <div className="p-5 text-sm text-muted-foreground">选择工作空间后即可配置客户端。</div>}
+      </div>
+      <aside className="rounded-xl border bg-card p-5">
+        <h2 className="mb-3 flex items-center gap-2 text-sm font-semibold"><CircleHelp className="size-4 text-muted-foreground" />找不到本地端口？</h2>
+        <p className="text-sm leading-relaxed text-muted-foreground">先在这台电脑上打开你的网站。如果地址是 <code className="text-foreground">http://localhost:3000</code>，就填 <strong className="text-foreground">3000</strong>。</p>
+      </aside>
     </div>
-  )
+  </main>
 }
 
-function TunnelSetup({ tenantId, owner, tcpEnabled }: { tenantId: string; owner: boolean; tcpEnabled: boolean }) {
-  const [login, setLogin] = useState('')
-  const [domain, setDomain] = useState<{ id: string; hostname: string } | null>(null)
+function usesPowerShell(platform: Platform): boolean {
+  return platform === 'windows' || (platform === 'portable' && detectPlatform() === 'windows')
+}
+
+function shellArgument(value: string, powerShell: boolean): string {
+  return `'${value.replaceAll("'", powerShell ? "''" : "'\\''")}'`
+}
+
+function tunnelShortcut(platform: Platform, agentUrl?: string): string {
+  const powerShell = usesPowerShell(platform)
+  const command = platform === 'portable' ? 'dotnet ./FastTunnel.Client.dll'
+    : platform === 'windows' ? './FastTunnel.Client.exe' : './FastTunnel.Client'
+
+  if (powerShell) {
+    const login = agentUrl
+      ? `if ($args.Count -eq 2 -and $args[0] -eq 'login') { ${command} login ${shellArgument(agentUrl, true)} $args[1]; return }; `
+      : ''
+    return `Remove-Item Alias:ftp -ErrorAction SilentlyContinue; function ftp { ${login}${command} @args }`
+  }
+
+  const login = agentUrl
+    ? `if [ "$#" -eq 2 ] && [ "$1" = login ]; then ${command} login ${shellArgument(agentUrl, false)} "$2"; return; fi; `
+    : ''
+  return `ftp() { ${login}${command} "$@"; }`
+}
+
+function TerminalCommand({ command, label, children }: { command: string; label: string; children: ReactNode }) {
+  const [manual, setManual] = useState(false)
+
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(command)
+      toast('已复制')
+    } catch {
+      setManual(true)
+    }
+  }
+
+  return <div className="grid gap-2">
+    {children}
+    <Button className="w-fit" size="sm" variant="outline" onClick={() => void copy()}><Copy />{label}</Button>
+    {manual && <p className="break-all rounded-md border bg-muted/25 p-2 font-mono text-xs" role="status">{command}</p>}
+  </div>
+}
+
+function TunnelSetup({ tenantId, owner, tcpEnabled, platform }: { tenantId: string; owner: boolean; tcpEnabled: boolean; platform: Platform }) {
+  const [access, setAccess] = useState<AccessStatus | null>(gatewayPreview ? { available: true, active: false } : null)
+  const [setup, setSetup] = useState<SetupAccess | null>(null)
+  const [accessError, setAccessError] = useState('')
+  const [refreshAccess, setRefreshAccess] = useState(0)
+  const [domain, setDomain] = useState<DomainRow | null>(null)
+  const [domainState, setDomainState] = useState<'loading' | 'loaded' | 'error'>('loading')
+  const [refreshDomain, setRefreshDomain] = useState(0)
   const [busy, setBusy] = useState(false)
-  const [notice, setNotice] = useState('')
-  const [domainError, setDomainError] = useState(false)
+  const [previewOnline, setPreviewOnline] = useState(false)
+  const [port, setPort] = useState('3000')
+  const validPort = /^\d{1,5}$/.test(port) && Number(port) >= 1 && Number(port) <= 65535
+
+  useEffect(() => {
+    if (!owner || gatewayPreview) return
+    const abort = new AbortController()
+    void tunnelAccess.status(tenantId, abort.signal).then(value => {
+      if (!abort.signal.aborted) setAccess(value)
+    }).catch((error: Error) => {
+      if (!abort.signal.aborted) setAccessError(error.message)
+    })
+    return () => abort.abort()
+  }, [tenantId, owner, refreshAccess])
 
   useEffect(() => {
     const abort = new AbortController()
-    void gatewayApi.listDomains(tenantId, abort.signal).then(({ items }) => {
-      if (!abort.signal.aborted) setDomain(items.find((item) => item.kind === 'development') ?? null)
-    }).catch(() => { if (!abort.signal.aborted) setDomainError(true) })
-    return () => abort.abort()
-  }, [tenantId])
+    let timer: ReturnType<typeof setTimeout>
+    const api = gatewayPreview ? previewApi : gatewayApi
+    async function check() {
+      try {
+        if (document.hidden) return
+        const { items } = await api.listDomains(tenantId, abort.signal)
+        if (abort.signal.aborted) return
+        setDomain(items.find(item => item.kind === 'development') ?? null)
+        setDomainState('loaded')
+      } catch {
+        if (!abort.signal.aborted) setDomainState('error')
+      } finally {
+        if (!abort.signal.aborted) timer = setTimeout(() => void check(), 5000)
+      }
+    }
+    void check()
+    return () => { abort.abort(); clearTimeout(timer) }
+  }, [tenantId, refreshDomain])
 
-  async function changeAccess(revoke: boolean) {
-    const message = revoke ? '撤销令牌会断开当前隧道。确定撤销？' : '如果工作空间已有令牌，生成新令牌会使旧令牌失效。继续？'
-    if (!window.confirm(message)) return
+  async function changeAccess(action: 'create' | 'replace' | 'revoke') {
+    if (gatewayPreview) {
+      setSetup({ agentUrl: 'https://agent.example.net', token: 'preview-token' })
+      setAccess({ available: true, active: true })
+      return
+    }
+    if (busy) return
+    if (action !== 'create' && !window.confirm(action === 'replace'
+      ? '更换后，原配置会失效，正在运行的隧道也会断开。确定更换？'
+      : '撤销后，正在运行的隧道会断开。确定撤销？')) return
     setBusy(true)
-    setNotice('')
+    setAccessError('')
     try {
-      if (revoke) {
+      if (action === 'revoke') {
         await tunnelAccess.revoke(tenantId)
-        setLogin('')
-        setNotice('已撤销接入令牌。')
+        setSetup(null)
+        setAccess({ available: access?.available === true, active: false })
       } else {
-        const access = await tunnelAccess.issue(tenantId)
-        setLogin(`${clientExecutable()} login ${access.agentUrl} ${access.token}`)
+        const config = await tunnelAccess.issue(tenantId, action === 'replace')
+        setSetup(config)
+        setAccess({ available: true, active: true })
       }
     } catch (error) {
-      setNotice(error instanceof Error ? error.message : '无法更新接入令牌。')
+      setAccessError(error instanceof Error ? error.message : '更新失败，请重试。')
+      if (error instanceof ControlError && error.code === 'tunnel_access_exists') {
+        setRefreshAccess(value => value + 1)
+      }
     } finally {
       setBusy(false)
     }
   }
 
+  const online = domainState === 'loaded' && (gatewayPreview ? previewOnline : domain?.usageState === 'online')
+  const publicUrl = domain?.servable === true ? domain.httpsUrl : null
+  const ready = online && publicUrl != null
+  const shortcut = tunnelShortcut(platform, setup?.agentUrl)
+
   return <>
-    <Step n={1} title="授权客户端">
-      {owner ? <>
-        <div className="flex flex-wrap gap-2">
-          <Button size="sm" disabled={busy} onClick={() => void changeAccess(false)}>生成接入令牌</Button>
-          <Button size="sm" variant="outline" disabled={busy} onClick={() => void changeAccess(true)}>撤销接入令牌</Button>
+    <SetupStep number={2} title="首次登录客户端">
+      {!owner ? <p className="text-sm text-muted-foreground">首次配置需要由工作空间所有者完成。</p>
+        : setup ? null
+        : access?.active ? <>
+          <p className="flex items-start gap-2 text-sm"><Check className="mt-0.5 size-4 shrink-0 text-emerald-500" />如果这台电脑已登录，打开原客户端文件夹的终端就能继续。</p>
+        </>
+        : access?.available ? <>
+          <p className="text-sm text-muted-foreground">首次登录只需复制一条带令牌的命令，客户端会自动保存。</p>
+          <Button className="w-fit" variant="outline" disabled={busy} onClick={() => void changeAccess('create')}>{busy ? '正在准备…' : '获取登录命令'}</Button>
+        </>
+        : <p className="text-sm text-muted-foreground">{access ? '接入服务暂不可用，请稍后重试。' : accessError ? '未能读取配置状态。' : '正在检查客户端配置…'}</p>}
+      {owner && access?.active && <TerminalCommand key={shortcut} command={shortcut} label="复制终端设置">
+        <p className="text-sm text-muted-foreground">先把终端设置粘贴到客户端文件夹的终端，为当前终端启用 <code>ftp</code>。</p>
+      </TerminalCommand>}
+      {setup && <TerminalCommand key={setup.token} command={`ftp login ${shellArgument(setup.token, usesPowerShell(platform))}`} label="复制登录命令">
+        <code className="text-sm">ftp login &lt;令牌&gt;</code>
+        <p className="text-sm text-muted-foreground">把登录命令粘贴到同一个终端。看到「已保存」就可以发布。</p>
+      </TerminalCommand>}
+      {accessError && <Alert variant="destructive"><AlertDescription>{accessError}</AlertDescription></Alert>}
+      {owner && ((!access && accessError) || access?.available === false) && <Button className="w-fit" variant="outline" size="sm" onClick={() => { setAccessError(''); setRefreshAccess(value => value + 1) }}>重新检查</Button>}
+      {owner && access?.active && !gatewayPreview && <details className="text-sm text-muted-foreground">
+        <summary className="w-fit cursor-pointer">接入设置</summary>
+        <div className="mt-2 grid gap-2">
+          <p>原配置丢失时可以更换。更换或撤销会断开当前隧道。</p>
+          <div className="flex flex-wrap gap-2">
+            <Button variant="outline" size="sm" disabled={busy || !access.available} onClick={() => void changeAccess('replace')}>更换配置</Button>
+            <Button variant="ghost" size="sm" disabled={busy} onClick={() => void changeAccess('revoke')}>撤销配置</Button>
+          </div>
         </div>
-        <p>一个工作空间使用一个发布令牌，同一时刻由一个客户端发布。重新生成令牌会断开现有客户端。</p>
-        {login && <>
-          <p>令牌仅显示这一次。请在客户端目录运行这条登录命令。</p>
-          <CopyValue label="复制客户端登录命令" value={login} />
+      </details>}
+      {owner && access?.active && <p className="text-xs text-muted-foreground">换终端时只需重新启用 <code>ftp</code>。</p>}
+    </SetupStep>
+    <SetupStep number={3} title="启动公网访问">
+      <div className="grid w-fit gap-2">
+        <Label htmlFor="local-port">本地网站端口</Label>
+        <Input id="local-port" className="w-28 font-mono" inputMode="numeric" maxLength={5} value={port} aria-invalid={!validPort} aria-describedby="port-description" onChange={event => setPort(event.target.value)} />
+      </div>
+      {validPort ? <>
+        <p id="port-description" className="text-sm text-muted-foreground">先在第二步启用 <code>ftp</code>，再把这条命令粘贴到同一个终端。发布期间请保持终端打开。</p>
+        <CopyValue label="复制发布命令" value={`ftp http ${Number(port)}`} disabled={owner && access?.active !== true} showLabel />
+      </> : <p id="port-description" className="text-sm text-destructive">请输入 1 到 65535 之间的端口。</p>}
+      <div className="grid min-w-0 gap-2.5 rounded-lg border bg-muted/25 p-3 sm:p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="flex items-center gap-2 text-sm font-medium"><Globe className="size-4 text-muted-foreground" />公网地址</h3>
+          <Badge variant={ready ? 'default' : 'secondary'} role="status">{ready ? '已上线' : online ? '等待 HTTPS' : domainState === 'error' ? '状态读取失败' : domainState === 'loading' ? '检查中' : domain ? '等待客户端' : '未分配'}</Badge>
+        </div>
+        {ready ? <div className="grid gap-2">
+          <CopyValue label="复制公网地址" value={publicUrl} showLabel />
+          {!gatewayPreview && <Button asChild className="w-fit" variant="outline" size="sm"><a href={publicUrl} target="_blank" rel="noreferrer">打开网站 <ArrowUpRight /></a></Button>}
+        </div> : <>
+          {domain && <p className="break-all font-mono text-xs text-muted-foreground">{domain.hostname}</p>}
+          <p className="text-xs text-muted-foreground">{online ? '客户端已连接，平台证书就绪后即可访问。' : domainState === 'error' ? '稍后会自动重试。' : domain ? '运行发布命令后，状态会自动更新。' : domainState === 'loaded' ? '工作空间还没有默认域名。' : '正在读取工作空间的默认域名。'}</p>
         </>}
-        {notice && <Alert><AlertDescription>{notice}</AlertDescription></Alert>}
-      </> : <p>请由工作空间所有者授权发布客户端。</p>}
-    </Step>
-    <Step n={2} title="发布本地 HTTP 服务">
-      {domain ? <>
-        <p>启动本地 8080 端口上的服务后，运行命令发布到工作空间的开发域名。</p>
-        <CopyValue label="复制 HTTPS 隧道启动命令" value={`${clientExecutable()} http 8080`} />
-        <Link to={`/domains/${domain.id}`} className="underline underline-offset-4">查看 {domain.hostname} 在线状态</Link>
-      </> : <Link to="/domains" className="underline underline-offset-4">{domainError ? '未能读取开发域名，前往域名页重试' : '前往域名页查看可用地址和启动命令'}</Link>}
-      {tcpEnabled && <Link to="/tcp-addresses" className="underline underline-offset-4">使用固定 TCP 地址</Link>}
-      <p>使用跨平台包时，命令以 <code>dotnet FastTunnel.Client.dll</code> 开头。</p>
-      <p>按 Ctrl+C 停止转发，预留地址仍归工作空间。</p>
-    </Step>
+        {domainState === 'error' && <Button variant="outline" size="sm" className="w-fit" onClick={() => setRefreshDomain(value => value + 1)}>刷新状态</Button>}
+        {domain && !domain.servable && <Link to={`/domains/${domain.id}`} className="w-fit text-xs underline underline-offset-4">查看域名状态</Link>}
+        {gatewayPreview && <Button variant="outline" size="sm" className="w-fit" disabled={!setup || !validPort} onClick={() => setPreviewOnline(value => !value)}>{previewOnline ? '模拟停止' : '模拟上线'}</Button>}
+      </div>
+      <p className="flex items-center gap-2 text-xs text-muted-foreground"><Terminal className="size-3.5 shrink-0" />在终端按 Ctrl+C 可停止转发。</p>
+      {tcpEnabled && <Link to="/tcp-addresses" className="w-fit text-xs underline underline-offset-4">需要转发 TCP？</Link>}
+    </SetupStep>
   </>
 }

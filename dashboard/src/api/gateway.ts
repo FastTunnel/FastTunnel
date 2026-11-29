@@ -319,7 +319,8 @@ export interface CreateDomainInput {
 }
 
 export const tunnelAccess = {
-  issue: (tenantId: string) => send<{ token: string; agentUrl: string }>(`tenants/${encodeURIComponent(tenantId)}/tunnel-access`, { method: 'POST' }),
+  status: (tenantId: string, signal?: AbortSignal) => send<{ available: boolean; active: boolean }>(`tenants/${encodeURIComponent(tenantId)}/tunnel-access`, { signal }),
+  issue: (tenantId: string, replace: boolean) => send<{ token: string; agentUrl: string }>(`tenants/${encodeURIComponent(tenantId)}/tunnel-access`, { method: 'POST', query: { replace: String(replace) } }),
   revoke: (tenantId: string) => send<void>(`tenants/${encodeURIComponent(tenantId)}/tunnel-access`, { method: 'DELETE' }),
 }
 

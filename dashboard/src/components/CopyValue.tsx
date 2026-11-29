@@ -15,10 +15,10 @@ export async function copyText(value: string) {
   }
 }
 
-export function CopyValue({ label, value, disabled = false }: { label: string; value: string; disabled?: boolean }) {
-  return <div className="flex min-w-0 items-center justify-between gap-2 rounded-md border bg-muted/30 px-3 py-1">
+export function CopyValue({ label, value, disabled = false, showLabel = false }: { label: string; value: string; disabled?: boolean; showLabel?: boolean }) {
+  return <div className={`flex min-w-0 items-center justify-between gap-2 rounded-md border bg-muted/30 px-3 py-1 ${showLabel ? 'flex-wrap sm:flex-nowrap' : ''}`}>
     <code className="break-anywhere font-mono text-xs">{value}</code>
-    <Button size="icon-sm" variant="ghost" disabled={disabled} aria-label={label} onClick={() => void copyText(value)}><Copy /></Button>
+    <Button size={showLabel ? 'sm' : 'icon-sm'} variant="ghost" disabled={disabled} aria-label={label} onClick={() => void copyText(value)}><Copy />{showLabel && label}</Button>
   </div>
 }
 
