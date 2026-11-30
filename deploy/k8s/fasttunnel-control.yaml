@@ -87,7 +87,7 @@ spec:
       terminationGracePeriodSeconds: 20
       containers:
         - name: control
-          image: crpi-gr7j2r1czfy1t1uu.cn-hangzhou.personal.cr.aliyuncs.com/springhgui/fasttunnel-control:20261130-1211-6946192084
+          image: crpi-gr7j2r1czfy1t1uu.cn-hangzhou.personal.cr.aliyuncs.com/springhgui/fasttunnel-control:20261130-2233-ce4a734
           imagePullPolicy: Always
           # 监听地址必须走命令行参数：appsettings.json 里的 "Urls" 在 net11 宿主里优先级高于
           # ASPNETCORE_URLS 环境变量（镜像里那份是开发用的 127.0.0.1，容器内 Loopback 等于没开），
