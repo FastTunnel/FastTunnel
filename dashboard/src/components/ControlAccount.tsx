@@ -188,7 +188,7 @@ export function useAccount(): GatewayAccount {
  * 不画侧栏与顶栏——登录页不该出现只有登录后才有意义的外壳。
  */
 export function SessionGate({ children }: { children: ReactNode }) {
-  useBrowserTitle('FastTunnel 云服务门户')
+  useBrowserTitle('FastTunnel')
   const account = useGatewayAccount(!gatewayPreview)
 
   if (account.phase === 'ready') {

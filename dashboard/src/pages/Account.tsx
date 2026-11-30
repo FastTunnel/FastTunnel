@@ -45,7 +45,7 @@ function briefAgent(ua: string | null): string {
 }
 
 export default function AccountSecurity() {
-  useBrowserTitle('FastTunnel 云服务门户')
+  useBrowserTitle('FastTunnel')
   const [profile, setProfile] = useState<Profile | null>(null)
   const [sessions, setSessions] = useState<SessionRow[]>([])
   const [total, setTotal] = useState(0)

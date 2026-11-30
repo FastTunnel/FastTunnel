@@ -73,7 +73,7 @@ function PortalSidebar({ path }: { path: string }) {
 
 export function Portal({ children }: { children: ReactNode }) {
   const path = useLocation().pathname
-  useBrowserTitle('FastTunnel 云服务门户')
+  useBrowserTitle('FastTunnel')
   const current = allItems.find(({ to }) => isActive(path, to))
 
   return (
@@ -84,7 +84,7 @@ export function Portal({ children }: { children: ReactNode }) {
           <SidebarTrigger className="-ml-1" aria-label="切换侧栏" />
           <Separator orientation="vertical" className="mr-2 data-[orientation=vertical]:h-4" />
           <Breadcrumb><BreadcrumbList>
-            <BreadcrumbItem><BreadcrumbPage>{current?.label ?? '云服务门户'}</BreadcrumbPage></BreadcrumbItem>
+            <BreadcrumbItem><BreadcrumbPage>{current?.label ?? 'FastTunnel'}</BreadcrumbPage></BreadcrumbItem>
           </BreadcrumbList></Breadcrumb>
         </header>
         <div className="mx-auto flex w-full max-w-7xl flex-1 flex-col gap-4 p-4 md:p-6">{children}</div>

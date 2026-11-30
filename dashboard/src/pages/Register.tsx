@@ -30,7 +30,7 @@ function errorText(reason: unknown): string {
 }
 
 export function Register() {
-  useBrowserTitle('FastTunnel 云服务门户')
+  useBrowserTitle('FastTunnel')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [confirm, setConfirm] = useState('')
@@ -138,7 +138,7 @@ type VerifyState =
 
 /** 路由与验证邮件里的链接路径保持一致（AccountService.ConsoleLink 生成 `/verify-email?token=…`）。 */
 export function VerifyEmail() {
-  useBrowserTitle('FastTunnel 云服务门户')
+  useBrowserTitle('FastTunnel')
   const [params] = useSearchParams()
   const navigate = useNavigate()
   const token = params.get('token') ?? ''

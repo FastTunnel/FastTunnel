@@ -43,7 +43,7 @@ function QuotaBar({ quota }: { quota: Quota | null }) {
 }
 
 export default function PortalOverview() {
-  useBrowserTitle('FastTunnel 云服务门户')
+  useBrowserTitle('FastTunnel')
   const account = useAccount()
   const api = gatewayPreview ? previewApi : gatewayApi
   const tenantId = gatewayPreview ? 'preview' : account.tenant?.id ?? ''
