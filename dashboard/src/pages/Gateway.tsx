@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
-import { ArrowLeft, ArrowRight, ArrowUpRight, Info, Pencil, Play, Plus, RefreshCw, Search, Square, Trash2 } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Info, Pencil, Play, Plus, RefreshCw, Search, Square, Trash2 } from 'lucide-react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { clientExecutable, ControlError, gatewayApi, gatewayPreview, idempotencyKey, listOperations, webTunnelCommand } from '@/api/gateway'
 import type { AddressDetail, AddressRow, DomainDetail, DomainRow, GatewayBackend, GatewayKind, OperationRow, Quota, RegionInfo } from '@/api/gateway'
@@ -336,7 +336,7 @@ export default function Gateway({ kind }: { kind: GatewayKind }) {
         <TableHeader><TableRow><TableHead>{title}</TableHead><TableHead>{groupLabel}</TableHead><TableHead>说明</TableHead><TableHead>资源状态</TableHead><TableHead>使用状态</TableHead><TableHead>创建日期</TableHead><TableHead><span className="sr-only">操作</span></TableHead></TableRow></TableHeader>
         <TableBody>
           {filtered.slice((page - 1) * pageSize, page * pageSize).map((item) => <TableRow key={item.id}>
-            <TableCell><div className="flex items-center gap-2"><Link className="inline-flex items-center gap-1 font-mono text-xs hover:underline" to={`${root}/${item.id}`}>{item.address}<ArrowUpRight size={13} /></Link>{domains && item.groupKey === 'development' && <Badge variant="secondary">默认</Badge>}</div></TableCell>
+            <TableCell><div className="flex items-center gap-2"><Link className="inline-flex items-center gap-1 font-mono text-xs hover:underline" to={`${root}/${item.id}`}>{item.address}<ArrowRight size={13} /></Link>{domains && item.groupKey === 'development' && <Badge variant="secondary">默认</Badge>}</div></TableCell>
             <TableCell className="text-muted-foreground">{item.group}</TableCell>
             <TableCell className="text-muted-foreground">{item.description || '—'}</TableCell>
             <TableCell><div className="flex items-center gap-2"><StateBadge state={item.state} />{item.needsAction && <span className="text-xs text-destructive">{item.needsAction}</span>}</div></TableCell>

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
 import { Link, Navigate, useSearchParams } from 'react-router-dom'
-import { ArrowDownToLine, ArrowUpRight, Cable, Check, Globe, Network, Route } from 'lucide-react'
+import { ArrowDownToLine, ArrowRight, ArrowUpRight, Check, Globe, Network, Route, Router } from 'lucide-react'
 import { gatewayApi, gatewayPreview, tunnelAccess } from '../api/gateway'
 import type { DomainRow } from '../api/gateway'
 import { useAccount } from '../components/ControlAccount'
@@ -38,7 +38,7 @@ type Protocol = 'tcp' | 'udp'
 
 const scenarios = [
   { id: 'web', title: '发布 Web', description: '把本机网站分享成一个公网 HTTPS 链接。', icon: Globe },
-  { id: 'forward', title: '公网端口转发', description: '从公网地址访问本机 TCP 或 UDP 服务。', icon: Cable },
+  { id: 'forward', title: '公网端口转发', description: '从公网地址访问本机 TCP 或 UDP 服务。', icon: Router },
   { id: 'p2p', title: 'P2P 端口直连', description: '同账号设备共享指定 TCP 端口并发起打洞。', icon: Network },
   { id: 'l3', title: 'L3 虚拟网卡组网', description: '同账号设备通过虚拟 IP 访问彼此。', icon: Route },
 ] as const
@@ -215,7 +215,7 @@ function ForwardSteps({ command, enabled }: { command: string; enabled: boolean 
     <Step number={4} title="预留公网端口">
       {enabled ? <>
         <Hint>到地址页按所需协议预留端口。记录页面分配的公网主机和端口。</Hint>
-        <Button variant="outline" className="w-fit" asChild><Link to="/tcp-addresses">前往 TCP / UDP 地址 <ArrowUpRight /></Link></Button>
+        <Button variant="outline" className="w-fit" asChild><Link to="/tcp-addresses">前往 TCP / UDP 地址 <ArrowRight /></Link></Button>
       </> : <Alert><AlertDescription>当前工作空间尚未开通公网端口转发。开通后即可预留 TCP 或 UDP 地址。</AlertDescription></Alert>}
     </Step>
     {enabled && <>

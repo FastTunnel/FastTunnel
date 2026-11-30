@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { AlertTriangle, ArrowUpRight, Cable, Gauge, Globe2, Network } from 'lucide-react'
+import { AlertTriangle, ArrowRight, Gauge, Globe2, Network, Router } from 'lucide-react'
 import { ControlError, gatewayApi, gatewayPreview, listOperations } from '@/api/gateway'
 import type { AddressRow, DomainRow, OperationRow, Quota, RegionInfo } from '@/api/gateway'
 import { AccountBar, useAccount } from '@/components/ControlAccount'
@@ -146,7 +146,7 @@ export default function PortalOverview() {
         <Stats items={stats} />
       )}
 
-      <Panel title="同账号设备互联" action={<span className="flex flex-wrap gap-1"><Button variant="ghost" size="sm" asChild><Link to="/client?scenario=p2p">P2P 端口直连 <ArrowUpRight /></Link></Button><Button variant="ghost" size="sm" asChild><Link to="/client?scenario=l3">L3 组网 <ArrowUpRight /></Link></Button></span>}>
+      <Panel title="同账号设备互联" action={<span className="flex flex-wrap gap-1"><Button variant="ghost" size="sm" asChild><Link to="/client?scenario=p2p">P2P 端口直连 <ArrowRight /></Link></Button><Button variant="ghost" size="sm" asChild><Link to="/client?scenario=l3">L3 组网 <ArrowRight /></Link></Button></span>}>
         <Hint><Network className="mr-1 inline-block size-3.5 align-text-bottom" />在两台设备上用 CLI 登录同一账号。可以共享指定的 TCP 端口，也可以加入个人私网后按虚拟 IP 访问。</Hint>
       </Panel>
 
@@ -175,11 +175,11 @@ export default function PortalOverview() {
                 <li key={`${row.kind}-${row.label}`}>
                   <Link to={row.to} className="flex items-center justify-between gap-3 rounded-md border px-3 py-2 text-sm transition-colors hover:border-primary/40">
                     <span className="flex min-w-0 items-center gap-2">
-                      {row.kind === '域名' ? <Globe2 className="size-4 shrink-0 text-muted-foreground" /> : <Cable className="size-4 shrink-0 text-muted-foreground" />}
+                      {row.kind === '域名' ? <Globe2 className="size-4 shrink-0 text-muted-foreground" /> : <Router className="size-4 shrink-0 text-muted-foreground" />}
                       <span className="truncate font-mono text-xs">{row.label}</span>
                       <Badge tone="warn">{row.reason}</Badge>
                     </span>
-                    <ArrowUpRight className="size-4 shrink-0 text-muted-foreground" />
+                    <ArrowRight className="size-4 shrink-0 text-muted-foreground" />
                   </Link>
                 </li>
               ))}
@@ -190,7 +190,7 @@ export default function PortalOverview() {
         </Panel>
       </div>
 
-      <Panel title="近期后台作业" action={<Button variant="ghost" size="sm" asChild><Link to="/domains">查看入口 <ArrowUpRight /></Link></Button>}>
+      <Panel title="近期后台作业" action={<Button variant="ghost" size="sm" asChild><Link to="/domains">查看入口 <ArrowRight /></Link></Button>}>
         {recentOps.length ? (
           <ul className="grid gap-2">
             {recentOps.map((op) => (

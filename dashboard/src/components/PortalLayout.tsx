@@ -1,5 +1,5 @@
 import { NavLink, useLocation } from 'react-router-dom'
-import { Cable, Cloud, Download, Globe2, LayoutDashboard, ShieldCheck } from 'lucide-react'
+import { Cloud, Download, Globe2, LayoutDashboard, Router, ShieldCheck } from 'lucide-react'
 import { BrandMark } from '@/components/BrandMark'
 import type { ReactNode } from 'react'
 import { gatewayPreview } from '../api/gateway'
@@ -21,7 +21,7 @@ import { Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupConte
 interface NavItem { to: string; label: string; icon: typeof Cloud }
 const groups: { label: string; items: NavItem[] }[] = [
   { label: '门户', items: [{ to: '/', label: '概览', icon: LayoutDashboard }] },
-  { label: '公网接入', items: [{ to: '/domains', label: '域名', icon: Globe2 }, { to: '/tcp-addresses', label: 'TCP 地址', icon: Cable }] },
+  { label: '公网接入', items: [{ to: '/domains', label: '域名', icon: Globe2 }, { to: '/tcp-addresses', label: 'TCP 地址', icon: Router }] },
   { label: '账户与帮助', items: [{ to: '/client', label: '快速上手', icon: Download }, { to: '/account', label: '账号与安全', icon: ShieldCheck }] },
 ]
 

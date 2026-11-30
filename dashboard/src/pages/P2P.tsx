@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom'
-import { ArrowUpRight, Cable, Info, Network, ShieldCheck, Terminal } from 'lucide-react'
+import { ArrowRight, Cable, Info, Network, ShieldCheck, Terminal } from 'lucide-react'
 import { gatewayPreview } from '../api/gateway'
 import { useAccount } from '../components/ControlAccount'
 import { Badge, Hint, Mono, Panel, useBrowserTitle } from '../components/ui'
@@ -58,7 +58,7 @@ export function P2PGuide() {
       </Panel>
     </div>
 
-    <Panel title="像局域网一样直达？用 L3 虚拟网卡" action={<Button variant="ghost" size="sm" asChild><Link to="/p2p/l3">查看 L3 指南 <ArrowUpRight /></Link></Button>}>
+    <Panel title="像局域网一样直达？用 L3 虚拟网卡" action={<Button variant="ghost" size="sm" asChild><Link to="/p2p/l3">查看 L3 指南 <ArrowRight /></Link></Button>}>
       <Hint>
         上面的用法只影响把代理指向 <Mono>127.0.0.1:1080</Mono> 的应用。若希望 <Mono>ping</Mono>、SSH、SMB 和任何不认代理的应用都按虚拟 IP 或 <Mono>.ft</Mono> 域名直达，可另外打开可选的 L3 组网：服务端下发网段与成员目录，两端各建一块虚拟网卡（Linux 需 <Mono>CAP_NET_ADMIN</Mono>，Windows 需管理员权限与 <Mono>wintun.dll</Mono>）。默认关闭，不影响现有 P2P 用法。
       </Hint>
@@ -120,7 +120,7 @@ export function P2PGuide() {
         <p>授权变更会自动下发到客户端：新增最长约 1 分钟生效，撤销最长约 15 秒生效，不需要重启客户端。撤销设备后，原有连接会按策略到期时间断开。</p>
       </div>
       <div className="flex flex-wrap items-center gap-2">
-        <Button variant="outline" size="sm" asChild><Link to="/client">下载客户端 <ArrowUpRight /></Link></Button>
+        <Button variant="outline" size="sm" asChild><Link to="/client">下载客户端 <ArrowRight /></Link></Button>
         <Button variant="ghost" size="sm" asChild><Link to="/">返回概览</Link></Button>
       </div>
     </Panel>

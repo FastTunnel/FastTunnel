@@ -1,5 +1,5 @@
 import { NavLink, useLocation, useNavigate } from 'react-router-dom'
-import { Activity, KeyRound, LayoutDashboard, ListChecks, Monitor, Network, Settings, Waypoints } from 'lucide-react'
+import { Activity, LayoutDashboard, ScrollText, Server, ShieldCheck, SlidersHorizontal, Ticket, Waypoints } from 'lucide-react'
 import { BrandMark } from '@/components/BrandMark'
 import { useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
@@ -17,13 +17,13 @@ import { Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupConte
 const groups = [
   { label: '节点管理', items: [
     { to: '/admin', label: '概览', icon: LayoutDashboard },
-    { to: '/admin/peers', label: '设备台账', icon: Monitor },
-    { to: '/admin/grants', label: 'P2P 授权', icon: Network },
-    { to: '/admin/tickets', label: '入网码', icon: KeyRound },
+    { to: '/admin/peers', label: '设备台账', icon: Server },
+    { to: '/admin/grants', label: 'P2P 授权', icon: ShieldCheck },
+    { to: '/admin/tickets', label: '入网码', icon: Ticket },
     { to: '/admin/tunnels', label: '隧道映射', icon: Waypoints },
-    { to: '/admin/access', label: '接入配置', icon: Settings },
+    { to: '/admin/access', label: '接入配置', icon: SlidersHorizontal },
     { to: '/admin/traffic', label: '流量', icon: Activity },
-    { to: '/admin/audit', label: '审计日志', icon: ListChecks },
+    { to: '/admin/audit', label: '审计日志', icon: ScrollText },
   ] },
 ]
 

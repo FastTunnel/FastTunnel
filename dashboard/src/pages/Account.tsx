@@ -1,6 +1,6 @@
 import type { FormEvent } from 'react'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { KeyRound, LogOut, MonitorSmartphone, Trash2 } from 'lucide-react'
+import { CircleUser, KeyRound, LogOut, MonitorSmartphone, Trash2 } from 'lucide-react'
 import { ControlError, controlAuth } from '@/api/gateway'
 import type { Profile, SessionRow } from '@/api/gateway'
 import { Badge, Empty, Hint, Panel, describeError, prompt, toast, useAction, useBrowserTitle } from '@/components/ui'
@@ -136,7 +136,7 @@ export default function AccountSecurity() {
         <div className="grid gap-3">{Array.from({ length: 3 }).map((_, index) => <Skeleton key={index} className="h-40 w-full" />)}</div>
       ) : (
         <>
-          <Panel title="账号信息" action={<KeyRound className="size-4 text-muted-foreground" />}>
+          <Panel title="账号信息" action={<CircleUser className="size-4 text-muted-foreground" />}>
             <div className="grid gap-2 sm:grid-cols-2">
               <div className="grid gap-1"><span className="text-xs text-muted-foreground">邮箱</span><span className="break-all text-sm">{profile?.email ?? '—'}</span></div>
               <div className="grid gap-1"><span className="text-xs text-muted-foreground">昵称</span><span className="text-sm">{profile?.displayName || '未设置'}</span></div>

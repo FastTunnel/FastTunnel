@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom'
-import { ArrowUpRight, Info, Network, Route, ShieldCheck, Terminal } from 'lucide-react'
+import { ArrowLeft, Info, Network, Route, ShieldCheck, Terminal } from 'lucide-react'
 import { Badge, Hint, Mono, Panel, useBrowserTitle } from '@/components/ui'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
@@ -109,7 +109,7 @@ export function L3Network() {
         <p><Network className="mr-1 inline-block size-3.5 align-text-bottom" />服务端可以重新发放地址，客户端拿到新目录后自动重建网卡；要稳定标识请用 <Mono>.ft</Mono> 域名而不是 IP。建流时校验声明的虚拟 IP，之后每个包的源地址也必须与该通道成员一致。</p>
       </div>
       <div className="flex flex-wrap items-center gap-2">
-        <Button variant="outline" size="sm" asChild><Link to="/p2p">返回 P2P 指南 <ArrowUpRight /></Link></Button>
+        <Button variant="outline" size="sm" asChild><Link to="/p2p"><ArrowLeft />返回 P2P 指南</Link></Button>
         <Button variant="ghost" size="sm" asChild><Link to="/client">下载客户端</Link></Button>
       </div>
     </Panel>
