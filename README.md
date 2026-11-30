@@ -33,6 +33,12 @@
 
 v2 docs (archived): [Getting started](https://github.com/SpringHgui/opentask-doc/blob/master/docs/fasttunel/getting-started.md)
 
+## Client shortcut
+
+Client packages include the `ftc` launcher. From the extracted directory, run `.\ftc --help` in
+PowerShell or `./ftc --help` on Linux and macOS. Add the directory to `PATH` to run `ftc` from
+anywhere. The existing `FastTunnel.Client` executable remains available.
+
 ## Performance vs frp 0.72.0
 
 Same host, loopback, 1 KB static page, 256 keep-alive connections, TLS and logging off:

@@ -29,6 +29,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <None Update="ftc;ftc.cmd" CopyToPublishDirectory="PreserveNewest" />
     <None Update="appsettings.json">
       <CopyToOutputDirectory>Always</CopyToOutputDirectory>
     </None>
