@@ -47,7 +47,7 @@ internal static class PeerInviteCommand
         Console.WriteLine($"邀请截止时间（UTC） {invite.Expires:yyyy-MM-dd HH:mm:ss}");
         Console.WriteLine($"提供端配置 {Path.Combine(providerPath, "appsettings.json")}");
         Console.WriteLine($"访客端配置 {Path.Combine(visitorPath, "appsettings.json")}");
-        Console.WriteLine("把两份配置分别交给对应一端，放在客户端工作目录后启动 FastTunnel.Client。");
+        Console.WriteLine("把两份配置分别交给对应一端，放在客户端工作目录后启动 ftc。");
         Console.WriteLine($"访客连接地址 127.0.0.1:{visitorPort}");
         Console.WriteLine("访客日志中的「P2P TCP 连接使用」会显示实际路径。");
         return 0;

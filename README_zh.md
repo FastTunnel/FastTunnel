@@ -38,13 +38,14 @@ v2 旧版文档（存档）：[快速开始](https://github.com/SpringHgui/opent
 
 ## 客户端命令（ngrok 风格）
 
-客户端发布包带有简称 `ftc`，原有的 `FastTunnel.Client` 仍可使用。在解压目录中，
-PowerShell 用 `.\ftc --help`，Linux 和 macOS 用 `./ftc --help`。把客户端目录加入
+客户端统一使用命令 `ftc`。在解压目录中，PowerShell 用 `.\ftc --help`，
+Linux 和 macOS 用 `./ftc --help`。把客户端目录加入
 `PATH` 后，就可以在任意目录使用 `ftc`。
 
-Windows x64 默认使用精简包 `ftc-win-x64.zip`，解压后 `ftc.exe`、`ftc.ini` 和 `wintun.dll`
-在同一目录。虚拟网卡组网请用管理员 PowerShell 运行 `.\ftc.exe mesh`。
-发布页也提供单文件 `ftc.exe`，适合开隧道和 P2P 端口直连。
+- Windows x64 用 `ftc-win-x64.zip`，解压后 `ftc.exe`、`ftc.ini` 和 `wintun.dll`
+  在同一目录。虚拟网卡组网请用管理员 PowerShell 运行 `.\ftc.exe mesh`。
+- Linux x64 和 macOS Apple 芯片分别用 `ftc-linux-x64.tar.gz` 和 `ftc-osx-arm64.tar.gz`。
+- 便携版（含 Intel Mac）用 `ftc-portable.tar.gz`，需先安装 .NET 11 ASP.NET Core Runtime。
 
 第一次先 `login` 保存接入凭据；之后每次只给本机端口即可。
 

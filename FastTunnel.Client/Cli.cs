@@ -19,7 +19,7 @@ internal static class Cli
         Console.WriteLine("FastTunnel - 把本机服务开到公网，ngrok 风格的命令入口");
         Console.WriteLine();
         Console.WriteLine("USAGE:");
-        Console.WriteLine("  FastTunnel.Client [command] [flags]");
+        Console.WriteLine("  ftc [command] [flags]");
         Console.WriteLine();
         Console.WriteLine("COMMANDS:");
         Console.WriteLine("  login       在浏览器登录账号，或保存节点接入令牌");
@@ -38,20 +38,20 @@ internal static class Cli
         Console.WriteLine("  help        查看帮助");
         Console.WriteLine();
         Console.WriteLine("EXAMPLES:");
-        Console.WriteLine("  FastTunnel.Client http 8080                       发布本机 8080 的网站");
-        Console.WriteLine("  FastTunnel.Client http 8080 --domain myapp        指定子域名标签");
-        Console.WriteLine("  FastTunnel.Client tcp 2222:22                    公网 2222 转到本机 SSH");
-        Console.WriteLine("  FastTunnel.Client udp 5353:53                    公网 5353 转到本机 DNS");
-        Console.WriteLine("  FastTunnel.Client p2p-enroll                      交互式粘贴入网码，接入 P2P 私网");
-        Console.WriteLine("  FastTunnel.Client p2p-pair share 3389             无服务端共享远程桌面");
-        Console.WriteLine("  FastTunnel.Client p2p share 3389                  向同账号设备共享 TCP 3389");
-        Console.WriteLine("  FastTunnel.Client start                           常驻运行配置里的隧道");
+        Console.WriteLine("  ftc http 8080                       发布本机 8080 的网站");
+        Console.WriteLine("  ftc http 8080 --domain myapp        指定子域名标签");
+        Console.WriteLine("  ftc tcp 2222:22                    公网 2222 转到本机 SSH");
+        Console.WriteLine("  ftc udp 5353:53                    公网 5353 转到本机 DNS");
+        Console.WriteLine("  ftc p2p-enroll                      交互式粘贴入网码，接入 P2P 私网");
+        Console.WriteLine("  ftc p2p-pair share 3389             无服务端共享远程桌面");
+        Console.WriteLine("  ftc p2p share 3389                  向同账号设备共享 TCP 3389");
+        Console.WriteLine("  ftc start                           常驻运行配置里的隧道");
         Console.WriteLine();
         Console.WriteLine("FLAGS:");
         Console.WriteLine("  -h, --help      查看帮助");
         Console.WriteLine("  -v, --version   打印版本");
         Console.WriteLine();
-        Console.WriteLine("运行 \"FastTunnel.Client help <command>\" 查看某个命令的详细用法。");
+        Console.WriteLine("运行 \"ftc help <command>\" 查看某个命令的详细用法。");
         Console.WriteLine("不带参数运行等同于 start；本机端口只能由命令给出，服务端只负责域名与固定端口。");
         Console.WriteLine("交互终端里开隧道会显示状态面板（映射/延迟/连接数/日志）；输出被重定向时只写日志。");
     }
@@ -62,7 +62,7 @@ internal static class Cli
         "login" => Print(TunnelCommand.PrintLoginHelp),
         "logout" => Print(() =>
         {
-            Console.WriteLine("  FastTunnel.Client logout");
+            Console.WriteLine("  ftc logout");
             Console.WriteLine("退出浏览器登录的账号，撤销本机账号会话。");
         }),
         "http" => Print(TunnelCommand.PrintHttpHelp),
@@ -75,25 +75,25 @@ internal static class Cli
             Console.WriteLine("先在各台设备运行 login 登录同一账号，然后运行 mesh。");
             Console.WriteLine("支持 Windows 和 Linux，需要创建虚拟网卡的权限。按 Ctrl+C 退出。");
             Console.WriteLine("Windows：在管理员 PowerShell 里运行 .\\ftc mesh。");
-            Console.WriteLine("Linux：sudo env XDG_DATA_HOME=\"${XDG_DATA_HOME:-$HOME/.local/share}\" ./FastTunnel.Client mesh");
+            Console.WriteLine("Linux：sudo env XDG_DATA_HOME=\"${XDG_DATA_HOME:-$HOME/.local/share}\" ./ftc mesh");
         }),
         "start" => Print(() =>
         {
             Console.WriteLine("按 ftc.ini 和本机凭据启动常驻客户端，兼容旧版 appsettings.ini 和 appsettings.json。");
-            Console.WriteLine("  FastTunnel.Client start");
+            Console.WriteLine("  ftc start");
             Console.WriteLine("当前版本没有命名端点配置，start 不接受名称；临时隧道用 http / tcp / udp。");
         }),
         "config" => Print(() =>
         {
             Console.WriteLine("查看本机接入凭据与配置文件状态，不输出令牌明文。");
-            Console.WriteLine("  FastTunnel.Client config");
+            Console.WriteLine("  ftc config");
             Console.WriteLine("首次接入用 login 登录账号，或运行 p2p-enroll 使用入网码。");
         }),
         "completion" => Print(() =>
         {
             Console.WriteLine("生成 shell 补全脚本，输出后由 shell 加载。");
-            Console.WriteLine("  FastTunnel.Client completion bash");
-            Console.WriteLine("  FastTunnel.Client completion zsh");
+            Console.WriteLine("  ftc completion bash");
+            Console.WriteLine("  ftc completion zsh");
         }),
         "version" => Print(() => Console.WriteLine("打印客户端版本。")),
         "help" => Print(PrintGeneralHelp),
@@ -114,7 +114,7 @@ internal static class Cli
     {
         if (args.Length != 2)
         {
-            Console.Error.WriteLine("用法：FastTunnel.Client completion bash|zsh");
+            Console.Error.WriteLine("用法：ftc completion bash|zsh");
             return args.Length < 2 ? 2 : 0;
         }
 

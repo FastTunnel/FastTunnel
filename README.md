@@ -35,13 +35,14 @@ v2 docs (archived): [Getting started](https://github.com/SpringHgui/opentask-doc
 
 ## Client shortcut
 
-Client packages include the `ftc` launcher. From the extracted directory, run `.\ftc --help` in
-PowerShell or `./ftc --help` on Linux and macOS. Add the directory to `PATH` to run `ftc` from
-anywhere. The existing `FastTunnel.Client` executable remains available.
+From the extracted client directory, run `.\ftc --help` in PowerShell or `./ftc --help`
+on Linux and macOS. Add the directory to `PATH` to run `ftc` from anywhere.
 
-On Windows x64, use `ftc-win-x64.zip`. It puts `ftc.exe`, `ftc.ini`, and `wintun.dll` in the
-same directory. Run `.\ftc.exe mesh` from an administrator PowerShell for virtual network
-adapter mode. A standalone `ftc.exe` is also available for tunnels and P2P port connections.
+- Windows x64 uses `ftc-win-x64.zip`, with `ftc.exe`, `ftc.ini`, and `wintun.dll` in one
+  directory. Run `.\ftc.exe mesh` from an administrator PowerShell for virtual network mode.
+- Linux x64 and Apple Silicon use `ftc-linux-x64.tar.gz` and `ftc-osx-arm64.tar.gz`.
+- The framework-dependent build, including Intel Mac support, uses `ftc-portable.tar.gz`.
+  Install the .NET 11 ASP.NET Core Runtime first.
 
 For persistent tunnels, edit the included [`ftc.ini`](FastTunnel.Client/ftc.ini) and run
 `ftc start` from its directory. Existing `appsettings.ini` and `appsettings.json` files still

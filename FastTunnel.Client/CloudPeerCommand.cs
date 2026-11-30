@@ -27,10 +27,10 @@ internal static class CloudPeerCommand
     internal static void PrintHelp()
     {
         Console.WriteLine("同账号 P2P 端口共享与 UDP 打洞。支持桌面端和 CLI 互连。");
-        Console.WriteLine("先运行 FastTunnel.Client login，通过浏览器登录同一账号。");
-        Console.WriteLine("  FastTunnel.Client p2p share <本机 TCP 端口>");
-        Console.WriteLine("  FastTunnel.Client p2p list");
-        Console.WriteLine("  FastTunnel.Client p2p connect <设备ID:TCP端口>");
+        Console.WriteLine("先运行 ftc login，通过浏览器登录同一账号。");
+        Console.WriteLine("  ftc p2p share <本机 TCP 端口>");
+        Console.WriteLine("  ftc p2p list");
+        Console.WriteLine("  ftc p2p connect <设备ID:TCP端口>");
         Console.WriteLine("share 和 connect 在前台运行，按 Ctrl+C 停止。");
     }
 
@@ -108,7 +108,7 @@ internal static class CloudPeerCommand
             throw new IOException("L3 虚拟网卡目前支持 Windows 和 Linux。");
         // Windows 上缺权限是 mesh 最常见的失败原因：开跑前先挡下来，别让人等了半天才看到一句笼统提示。
         if (OperatingSystem.IsWindows() && !IsElevated())
-            throw new IOException("创建虚拟网卡需要管理员权限：请在管理员 PowerShell 里运行 .\\FastTunnel.Client.exe mesh。");
+            throw new IOException("创建虚拟网卡需要管理员权限：请在管理员 PowerShell 里运行 .\\ftc mesh。");
         var saved = ReadCredential() ?? throw new IOException("请先运行 login，在各台设备上登录同一账号。");
         using var certificate = CloudDeviceFiles.OpenCertificate(DirectoryPath);
         var config = new DefaultClientConfig
@@ -266,15 +266,15 @@ internal static class CloudPeerCommand
             CloudDeviceFiles.WritePrivate(CredentialPath, Encoding.UTF8.GetBytes(stored.ToJsonString()));
             Console.WriteLine("已登录。这台电脑现在可以使用以下能力：");
             Console.WriteLine("  隧道（把本机服务开到公网）");
-            Console.WriteLine("    FastTunnel.Client http 8080        发布本机 8080 的网站");
-            Console.WriteLine("    FastTunnel.Client tcp 2222:22      公网端口转发到本机端口");
-            Console.WriteLine("    FastTunnel.Client udp 5353:53      UDP 端口转发");
+            Console.WriteLine("    ftc http 8080        发布本机 8080 的网站");
+            Console.WriteLine("    ftc tcp 2222:22      公网端口转发到本机端口");
+            Console.WriteLine("    ftc udp 5353:53      UDP 端口转发");
             Console.WriteLine("  设备互连（同账号设备之间）");
-            Console.WriteLine("    FastTunnel.Client p2p share 3389   共享本机 TCP 端口");
-            Console.WriteLine("    FastTunnel.Client p2p list         查看同账号设备共享的端口");
-            Console.WriteLine("    FastTunnel.Client p2p connect <设备ID:端口>  UDP 直连对端端口");
-            Console.WriteLine("    FastTunnel.Client mesh             加入同账号 L3 私网（需管理员权限）");
-            Console.WriteLine("运行 FastTunnel.Client help 查看全部命令。");
+            Console.WriteLine("    ftc p2p share 3389   共享本机 TCP 端口");
+            Console.WriteLine("    ftc p2p list         查看同账号设备共享的端口");
+            Console.WriteLine("    ftc p2p connect <设备ID:端口>  UDP 直连对端端口");
+            Console.WriteLine("    ftc mesh             加入同账号 L3 私网（需管理员权限）");
+            Console.WriteLine("运行 ftc help 查看全部命令。");
             if (previous is not null && previous.Secret != secret)
             {
                 try { await RevokeAsync(previous, token); }

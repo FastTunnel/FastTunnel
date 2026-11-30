@@ -82,7 +82,7 @@ export function P2PGuide() {
             <h2 className="text-sm font-semibold">在设备上运行一条命令、粘贴一串码</h2>
             <div className="flex w-fit max-w-full items-center gap-2 rounded-md border bg-muted/25 px-3 py-2">
               <Terminal className="size-4 shrink-0 text-muted-foreground" />
-              <Mono>FastTunnel.Client p2p-enroll</Mono>
+              <Mono>ftc p2p-enroll</Mono>
             </div>
             <Hint>
               设备操作者只需要做这两步：运行上面的命令，把第 1 步得到的入网码粘贴后回车。

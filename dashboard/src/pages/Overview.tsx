@@ -79,7 +79,7 @@ export function Overview() {
           <ol className="grid gap-2 text-sm">
             <li>
               在<Link className="text-primary underline-offset-4 hover:underline" to="/admin/tickets">入网码</Link>页签发一次性码，客户端执行
-              <Mono>FastTunnel.Client p2p-enroll wss://节点地址:端口 &lt;码&gt;</Mono> 后即可长期在线。
+              <Mono>ftc p2p-enroll wss://节点地址:端口 &lt;码&gt;</Mono> 后即可长期在线。
             </li>
             <li>
               到<Link className="text-primary underline-offset-4 hover:underline" to="/admin/peers">设备台账</Link>确认设备已上线（<b>最近活跃</b>有更新时间）。
