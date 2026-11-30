@@ -1,6 +1,9 @@
 <div align="center">
   
-<img src="images/logo.png" width="150" align=center />
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../images/logo-dark.svg">
+  <img src="../images/logo.svg" width="150" alt="FastTunnel">
+</picture>
 
 ## FastTunnel
 [![License](https://img.shields.io/badge/license-Apache%202-green.svg)](https://www.apache.org/licenses/LICENSE-2.0)

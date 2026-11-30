@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
-import { RadioTower } from 'lucide-react'
+import { BrandMark } from '@/components/BrandMark'
 import { ControlError, controlAuth } from '../api/gateway'
 import type { VerifyEmailResult } from '../api/gateway'
 import { Alert, AlertDescription } from '../components/ui/alert'
@@ -67,9 +67,7 @@ export function Register() {
       <Card className="w-full max-w-sm">
         <CardHeader>
           <CardTitle className="flex items-center gap-2">
-            <span className="flex size-8 items-center justify-center rounded-lg bg-primary text-primary-foreground">
-              <RadioTower className="size-4" />
-            </span>
+            <BrandMark />
             注册 FastTunnel Cloud
           </CardTitle>
           <CardDescription>

@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { RadioTower } from 'lucide-react'
+import { BrandMark } from '@/components/BrandMark'
 import { setAuthToken } from '../api/client'
 import { api } from '../api/api'
 import { describeError, Toaster, toast, useBrowserTitle } from '../components/ui'
@@ -40,9 +40,7 @@ export function Login() {
       <Card className="w-full max-w-sm">
         <CardHeader>
           <CardTitle className="flex items-center gap-2">
-            <span className="flex size-8 items-center justify-center rounded-lg bg-primary text-primary-foreground">
-              <RadioTower className="size-4" />
-            </span>
+            <BrandMark />
             FastTunnel 节点管理台
           </CardTitle>
           <CardDescription>

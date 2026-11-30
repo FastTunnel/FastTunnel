@@ -1,7 +1,8 @@
 import { createContext, useCallback, useContext, useEffect, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import { Link } from 'react-router-dom'
-import { Cloud, CloudOff, Info, LogIn, RefreshCw } from 'lucide-react'
+import { CloudOff, Info, LogIn, RefreshCw } from 'lucide-react'
+import { BrandMark } from '@/components/BrandMark'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -197,7 +198,7 @@ export function SessionGate({ children }: { children: ReactNode }) {
   return <main className="mx-auto flex min-h-svh w-full max-w-md flex-col justify-center gap-4 p-4">
     <div className="space-y-2">
       <h1 className="flex items-center gap-2 text-xl font-semibold tracking-tight">
-        <span className="flex size-8 items-center justify-center rounded-lg bg-primary text-primary-foreground"><Cloud className="size-4" /></span>
+        <BrandMark />
         FastTunnel Cloud
       </h1>
       <p className="text-sm text-muted-foreground">登录云账号，管理你的公网域名与 TCP 地址。</p>

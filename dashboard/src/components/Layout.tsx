@@ -1,5 +1,6 @@
 import { NavLink, useLocation, useNavigate } from 'react-router-dom'
-import { Activity, KeyRound, LayoutDashboard, ListChecks, Monitor, Network, RadioTower, Settings, Waypoints } from 'lucide-react'
+import { Activity, KeyRound, LayoutDashboard, ListChecks, Monitor, Network, Settings, Waypoints } from 'lucide-react'
+import { BrandMark } from '@/components/BrandMark'
 import { useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
 import { authToken, setAuthToken } from '../api/client'
@@ -39,7 +40,7 @@ function AppSidebar({ path, health }: { path: string; health: Health | null }) {
         <SidebarMenu><SidebarMenuItem>
           <SidebarMenuButton size="lg" asChild>
             <NavLink to="/admin" onClick={() => setOpenMobile(false)}>
-              <span className="flex aspect-square size-8 items-center justify-center rounded-lg bg-sidebar-primary text-sidebar-primary-foreground"><RadioTower className="size-4" /></span>
+              <BrandMark />
               <span className="grid flex-1 text-left text-sm leading-tight"><span className="truncate font-semibold">FastTunnel</span><span className="truncate text-xs">节点管理台</span></span>
             </NavLink>
           </SidebarMenuButton>

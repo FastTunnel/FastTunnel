@@ -1,5 +1,6 @@
 import { NavLink, useLocation } from 'react-router-dom'
 import { Cable, Cloud, Download, Globe2, LayoutDashboard, ShieldCheck } from 'lucide-react'
+import { BrandMark } from '@/components/BrandMark'
 import type { ReactNode } from 'react'
 import { gatewayPreview } from '../api/gateway'
 import { Toaster, PromptHost, useBrowserTitle } from './ui'
@@ -40,7 +41,7 @@ function PortalSidebar({ path }: { path: string }) {
         <SidebarMenu><SidebarMenuItem>
           <SidebarMenuButton size="lg" asChild>
             <NavLink to="/" onClick={() => setOpenMobile(false)}>
-              <span className="flex aspect-square size-8 items-center justify-center rounded-lg bg-sidebar-primary text-sidebar-primary-foreground"><Cloud className="size-4" /></span>
+              <BrandMark />
               <span className="grid flex-1 text-left text-sm leading-tight"><span className="truncate font-semibold">FastTunnel</span><span className="truncate text-xs">云服务门户</span></span>
             </NavLink>
           </SidebarMenuButton>
