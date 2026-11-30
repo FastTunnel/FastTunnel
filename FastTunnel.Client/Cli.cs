@@ -31,7 +31,7 @@ internal static class Cli
         Console.WriteLine("  p2p-pair    无服务端的 P2P 手动配对向导");
         Console.WriteLine("  p2p         同账号端口共享、查询和打洞连接");
         Console.WriteLine("  mesh        加入同账号 L3 私网，显示成员虚拟 IP");
-        Console.WriteLine("  start       按 appsettings.json 启动常驻客户端");
+        Console.WriteLine("  start       按 appsettings.ini 启动常驻客户端");
         Console.WriteLine("  config      查看本机接入凭据与配置文件状态");
         Console.WriteLine("  completion  生成 bash / zsh 补全脚本");
         Console.WriteLine("  version     打印版本");
@@ -79,7 +79,7 @@ internal static class Cli
         }),
         "start" => Print(() =>
         {
-            Console.WriteLine("按 appsettings.json（以及本机凭据）启动常驻客户端。");
+            Console.WriteLine("按 appsettings.ini 和本机凭据启动常驻客户端，兼容 appsettings.json。");
             Console.WriteLine("  FastTunnel.Client start");
             Console.WriteLine("当前版本没有命名端点配置，start 不接受名称；临时隧道用 http / tcp / udp。");
         }),

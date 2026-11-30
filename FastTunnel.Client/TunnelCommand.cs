@@ -21,7 +21,7 @@ namespace FastTunnel.Client;
 /// <summary>
 /// ngrok 式的傻瓜命令：一次性 <c>login</c> 把节点地址与接入令牌存进客户端目录的
 /// <c>fasttunnel.json</c>（权限 0600），之后 <c>http</c> / <c>tcp</c> / <c>udp</c> 一条命令开一条隧道，
-/// 前台运行、Ctrl+C 结束，全程不用手改 <c>appsettings.json</c>。
+/// 前台运行、Ctrl+C 结束，全程不用手改 <c>appsettings.ini</c>。
 ///
 /// 这是纯客户端增量：它只是把命令行参数摊成一份内存配置再启动同一套 <c>FastTunnelClient</c>，
 /// 数据面的登录握手、鉴权、动态子域名登记与公网映射回显都原样复用，既有的「无参数运行 / appsettings」
@@ -467,7 +467,9 @@ internal static class TunnelCommand
         Console.WriteLine(signedIn ? "账号登录：已配置" : "账号登录：未配置");
         var found = PrintCredential(CredentialFileName, "login")
             | PrintCredential(PeerEnrollCommand.CredentialFileName, "p2p-enroll");
-        Console.WriteLine($"配置文件：appsettings.json（{Path.GetFullPath("appsettings.json")}）");
+        Console.WriteLine($"默认配置文件：{Path.GetFullPath("appsettings.ini")}");
+        if (File.Exists("appsettings.json"))
+            Console.WriteLine($"已找到旧版配置文件：{Path.GetFullPath("appsettings.json")}");
         Console.WriteLine(found || signedIn
             ? "账号登录可用 logout 退出。节点令牌和手动入网凭据可从各自的本地文件移除。"
             : "先运行 login 登录账号，也可用 login <节点> <令牌> 或 p2p-enroll。");

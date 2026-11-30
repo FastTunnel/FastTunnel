@@ -43,6 +43,10 @@ Windows x64 releases also provide a standalone `ftc.exe` for login, tunnels and 
 connections. For Windows virtual-network adapter mode (`mesh`), use the full Windows client
 ZIP, which includes `wintun.dll`.
 
+For persistent tunnels, edit the included [`appsettings.ini`](FastTunnel.Client/appsettings.ini)
+and run `ftc start` from its directory. Existing `appsettings.json` files still work. When both
+are present, INI values override matching JSON keys.
+
 ## Performance vs frp 0.72.0
 
 Same host, loopback, 1 KB static page, 256 keep-alive connections, TLS and logging off:

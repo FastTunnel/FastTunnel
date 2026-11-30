@@ -115,7 +115,7 @@ class Program
         Log.Information("Starting up!");
         if (args.Length == 0 && Environment.UserInteractive && !Console.IsInputRedirected)
         {
-            Log.Information("要把本机服务开到公网，用 http/tcp/udp 一条命令给上端口（等同 ngrok http 8080）；不带参数运行则按 appsettings.json 常驻。");
+            Log.Information("要把本机服务开到公网，用 http/tcp/udp 一条命令给上端口（等同 ngrok http 8080）；不带参数运行则按 appsettings.ini 常驻。");
         }
 
         try
@@ -297,8 +297,7 @@ class Program
             .UseWindowsService()
             .ConfigureAppConfiguration((hostContext, config) =>
             {
-                // 多格式配置：appsettings.json 由默认 builder 加载，这里补齐
-                // .ini 变体（含环境变体），后加载覆盖先加载。
+                // 默认 builder 读取旧版 JSON，INI（含环境变体）覆盖同名键。
                 var loaded = config.AddFastTunnelConfigFiles(
                     configDirectory: ".", environmentName: hostContext.HostingEnvironment.EnvironmentName,
                     includeJson: false);
@@ -308,7 +307,7 @@ class Program
                 }
 
                 // 入网凭据是本机状态，插在配置源最前面（优先级最低）：
-                // 手工写的 appsettings 里若有 FastTunnel:Token，仍然以它为准。
+                // 手工配置若设置了 FastTunnel:Token，仍然以它为准。
                 var enrolled = PeerEnrollCommand.ReadCredential(out var credentialFile);
                 if (enrolled != null)
                 {

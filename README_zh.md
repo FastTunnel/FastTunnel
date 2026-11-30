@@ -47,13 +47,16 @@ Windows x64 可直接下载单文件 `ftc.exe`，用于登录、开隧道和 P2P
 
 第一次先 `login` 保存接入凭据；之后每次只给本机端口即可。
 
+常驻隧道默认使用 [`appsettings.ini`](FastTunnel.Client/appsettings.ini)。按需取消注释并填写配置，
+在该文件所在目录运行 `ftc start`。已有 `appsettings.json` 仍可读取，同时存在时 INI 覆盖同名键。
+
 ```powershell
 ftc login https://node.example.net:443 <接入令牌> [证书指纹]
 ftc http 8080                  # 本机 8080 -> 公网域名；不给 --domain 用工作空间开发域名
 ftc http 8080 --domain myapp   # 指定子域名标签（自带域名也可以）
 ftc tcp 2222:22                # 公网端口 2222 -> 本机 SSH；需先在工作空间预留 TCP 地址
 ftc udp 5353:53                # 同理走 UDP
-ftc start                      # 按 appsettings.json / 本机凭据常驻运行
+ftc start                      # 按 appsettings.ini 和本机凭据常驻运行
 ftc config                     # 查看本机凭据状态（不显示令牌）
 ftc completion bash            # 生成 shell 补全，另有 zsh
 ftc version
@@ -170,7 +173,7 @@ FastTunnel 与 frp `type=tcp` 在 10 000 RPS 以内都零错误达成；frp 的 
 
 ### 设备入网：服务端维护一次，客户端装到哪都能用
 
-不想每台设备都发一份 `appsettings.json`，就让管理员在节点上签一枚一次性入网码，
+不想给每台设备分发客户端配置，就让管理员在节点上签一枚一次性入网码，
 设备自己兑换属于自己的长期凭据。入网后的主体与 `Clients` 里手写的条目完全等价。
 
 节点侧开启 `FastTunnel:EnableP2P` 与 `FastTunnel:P2PInviteKey`（`p2p-invite-key` 可生成），
@@ -193,8 +196,8 @@ FastTunnel 与 frp `type=tcp` 在 10 000 RPS 以内都零错误达成；frp 的 
 `p2p-enroll https://node.example.net:443 <入网码> [证书指纹]`。
 
 成功后客户端工作目录出现 `fasttunnel-peer.json`（权限 `0600`），此后直接启动
-`FastTunnel.Client` 即可接入，换网络、换机器都不用再改配置。该文件的优先级低于
-`appsettings.json`：显式写了 `FastTunnel:Token` 时仍以它为准。入网码默认有效 15 分钟
+`FastTunnel.Client` 即可接入，换网络、换机器都不用再改配置。客户端配置文件中显式填写的
+`FastTunnel:Token` 优先于入网凭据。入网码默认有效 15 分钟
 （`FastTunnel:P2PEnrollment:EnrollMinutes`，最长 60），**只能用一次**，泄露了也已被兑换。
 
 服务端在 `FastTunnel:P2PEnrollment:StateFile`（默认 `config/peers.json`）记录设备台账，
