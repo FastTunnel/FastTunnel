@@ -42,8 +42,9 @@ v2 旧版文档（存档）：[快速开始](https://github.com/SpringHgui/opent
 PowerShell 用 `.\ftc --help`，Linux 和 macOS 用 `./ftc --help`。把客户端目录加入
 `PATH` 后，就可以在任意目录使用 `ftc`。
 
-Windows x64 可直接下载单文件 `ftc.exe`，用于登录、开隧道和 P2P 端口直连。
-使用 Windows 虚拟网卡组网（`mesh`）时，请下载包含 `wintun.dll` 的完整 Windows 客户端 ZIP。
+Windows x64 默认使用精简包 `ftc-win-x64.zip`，解压后 `ftc.exe`、`ftc.ini` 和 `wintun.dll`
+在同一目录。虚拟网卡组网请用管理员 PowerShell 运行 `.\ftc.exe mesh`。
+发布页也提供单文件 `ftc.exe`，适合开隧道和 P2P 端口直连。
 
 第一次先 `login` 保存接入凭据；之后每次只给本机端口即可。
 
@@ -544,7 +545,7 @@ smbclient //100.64.0.2/视频
 * 成员只能冒充自己的地址：建流时校验 SYN 声明的虚拟 IP 在目录里，之后每个包的源地址也必须与该通道成员一致。
 
 **权限**：Linux 需要能读写 `/dev/net/tun` 并有 `CAP_NET_ADMIN`（`sudo` 运行即可）；Windows 需要
-管理员权限，并把 `wintun.dll`（0.14 及以上）放到客户端同目录。缺权限或缺 DLL 时只留一条 warning，
+管理员权限。Windows 精简包已经将 `wintun.dll` 放在客户端同目录。缺权限或缺 DLL 时只留一条 warning，
 不会拖垮其他 P2P 功能。
 
 **`.ft` 域名解析**：本端占住自己虚拟地址的 `:53`——目的地址是本机自己的包由内核就地投递，
