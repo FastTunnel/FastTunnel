@@ -722,6 +722,10 @@ namespace FastTunnel.Control.Migrations.Postgres
                         .HasColumnType("character varying(64)")
                         .HasColumnName("cidr");
 
+                    b.Property<int?>("ClientLocalPort")
+                        .HasColumnType("integer")
+                        .HasColumnName("client_local_port");
+
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("created_at");

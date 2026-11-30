@@ -54,7 +54,7 @@
             <Button x:Name="StartButton" Grid.Column="1" Classes="action accent" VerticalAlignment="Bottom" Click="StartPublishing" Content="启动" MinWidth="86" HorizontalContentAlignment="Center" />
             <Button x:Name="StopButton" Grid.Column="1" Classes="action" VerticalAlignment="Bottom" IsVisible="False" Click="StopPublishing" Content="停止" MinWidth="86" HorizontalContentAlignment="Center" />
           </Grid>
-          <TextBlock Classes="hint" Text="例如本地访问地址为 http://localhost:3000，就填 3000。" />
+          <TextBlock x:Name="PortHint" Classes="hint" Text="在门户「快速上手」里保存本地端口后，客户端一打开就会自动发布。" />
         </StackPanel>
       </Border>
 
@@ -67,6 +67,7 @@
             </Border>
           </Grid>
           <TextBlock x:Name="StatusDetail" Classes="hint" Text="启动后，这里会显示可以分享的地址。" AutomationProperties.LiveSetting="Polite" />
+          <TextBlock x:Name="LocalSiteNote" Classes="hint" Foreground="#8A5A00" IsVisible="False" />
           <Grid x:Name="PublicAddress" IsVisible="False" ColumnDefinitions="*,Auto" ColumnSpacing="7">
             <TextBox x:Name="UrlBox" AutomationProperties.Name="公网地址" IsReadOnly="True" TextWrapping="Wrap" />
             <Button Grid.Column="1" Classes="action" Click="CopyUrl" Content="复制地址" VerticalAlignment="Center" />

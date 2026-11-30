@@ -42,7 +42,69 @@ public sealed class TunnelAccessController(
         var id = KeyId(tenant.Id);
         var key = await db.AuthKeys.AsNoTracking().SingleOrDefaultAsync(k => k.Id == id, token);
         Response.Headers.CacheControl = "no-store";
-        return Ok(new { available = TrySettings(out _, out _), active = key?.IsUsable(clock.UtcNow) == true });
+        return Ok(new { available = TrySettings(out _, out _), active = key?.IsUsable(clock.UtcNow) == true,
+            port = tenant.ClientLocalPort });
+    }
+
+    /// <summary>
+    /// 门户保存「这个工作空间的客户端该转发哪个本机端口」。端口记在服务端而不是电脑上，
+    /// 客户端才可能在打开的瞬间自己起隧道；留空等于回到手工填端口的老用法。
+    /// </summary>
+    [Authorize(Policy = AuthSchemes.Any)]
+    [HttpPut("v1/tenants/{tenantId}/tunnel-access/config")]
+    [EnableRateLimiting(RatePolicies.Write)]
+    public async Task<IActionResult> SaveConfig(string tenantId, [FromBody] ConfigDraft draft, CancellationToken token)
+    {
+        if (draft.Port is not { } port || port is < 1 or > 65535)
+        {
+            throw ControlException.Validation("本地端口要是 1 到 65535 之间的整数");
+        }
+        var tenant = await RequireOwnerAsync(tenantId);
+        if (tenant.ClientLocalPort == port)
+        {
+            return Ok(new { port });
+        }
+        tenant.ClientLocalPort = port;
+        audit.Record("tunnel_access.config", tenant.Id, "tenant", tenant.Id, new { port });
+        try
+        {
+            await db.SaveChangesAsync(token);
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            throw ControlException.Conflict("tunnel_access_changed", "配置已被其他操作修改，请重试");
+        }
+        return Ok(new { port });
+    }
+
+    /// <summary>
+    /// 桌面客户端取服务端保存的发布配置。这条通道只认接入令牌本身（按摘要查表），
+    /// 不让它进控制面的凭据体系：那类令牌的用途是连节点转发流量，不该拿到任何管理台身份。
+    /// </summary>
+    [AllowAnonymous]
+    [HttpPost("v1/tunnel-access/config")]
+    [EnableRateLimiting(RatePolicies.Public)]
+    public async Task<IActionResult> ClientConfig([FromBody] AccessCredential request, CancellationToken token)
+    {
+        Response.Headers.CacheControl = "no-store";
+        if (!TrySettings(out _, out _))
+        {
+            return NotFound(new { code = "tunnel_access_unavailable" });
+        }
+        var key = await db.AuthKeys.AsNoTracking().SingleOrDefaultAsync(
+            k => k.SecretDigest == CredentialDigests.Of(request.Token ?? string.Empty), token);
+        if (key?.TenantId is not { Length: > 0 } tenantId || key.Kind != AuthKeyKind.Agent
+            || !key.Scopes.Contains(Scope) || !key.IsUsable(clock.UtcNow))
+        {
+            return Unauthorized(new { code = "access_token_invalid", message = "接入令牌无效，请在客户端重新登录" });
+        }
+        var tenant = await db.Tenants.AsNoTracking().SingleOrDefaultAsync(t => t.Id == tenantId
+            && t.Status == TenantStatus.Active && t.Owner!.Status == AccountStatus.Active, token);
+        if (tenant is null)
+        {
+            return Unauthorized(new { code = "access_token_invalid", message = "接入令牌无效，请在客户端重新登录" });
+        }
+        return Ok(new { workspace = tenant.Name, port = tenant.ClientLocalPort });
     }
 
     [Authorize(Policy = AuthSchemes.Any)]
@@ -231,12 +293,17 @@ public sealed class TunnelAccessController(
         await db.SaveChangesAsync(token);
         // workspace 与令牌一起回：门户右上角显示的就是工作空间名，客户端不报身份的话，
         // 用户拿 A 账号的令牌配 B 账号的门户页面，只会把「离线」当成故障。
-        return Ok(new { token = secret, agentUrl, workspace = tenant.Name });
+        // 端口也一起回，登录确认完的那一次启动就不用再等一次配置请求。
+        return Ok(new { token = secret, agentUrl, workspace = tenant.Name, port = tenant.ClientLocalPort });
     }
 
     public sealed record ResolveRequest(string? Digest);
 
     public sealed record PairingRequest(string? Pairing);
+
+    public sealed record ConfigDraft(int? Port);
+
+    public sealed record AccessCredential(string? Token);
 
     private static readonly object Expired = new { code = "pairing_expired", message = "配对已失效，请在客户端重新登录" };
 

@@ -43,7 +43,7 @@ const platforms = {
 
 type Platform = keyof typeof platforms
 type Form = 'gui' | 'cli'
-type AccessStatus = { available: boolean; active: boolean }
+type AccessStatus = { available: boolean; active: boolean; port: number | null }
 type SetupAccess = { token: string; agentUrl: string }
 
 function detectPlatform(): Platform {
@@ -84,7 +84,7 @@ export function ClientCenter() {
     <header className="grid gap-2">
       <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">把本地网站发布到公网</h1>
       <p className="max-w-2xl text-sm text-muted-foreground">{variant === 'gui'
-        ? '下载并打开一次。以后要分享电脑上正在运行的网站，在客户端里点一下就行。'
+        ? '下载并配置一次。以后要分享电脑上正在运行的网站，只要把客户端打开，它就按门户里的端口自动发布。'
         : '下载并配置一次。以后在终端运行一条命令，就能把电脑上正在运行的网站分享出去。'}</p>
       {gatewayPreview && <p className="text-xs text-muted-foreground">本地预览 · 配置命令与公网地址都是演示数据</p>}
     </header>
@@ -204,7 +204,7 @@ function TerminalCommand({ command, label, children }: { command: string; label:
 }
 
 function TunnelSetup({ tenantId, owner, tcpEnabled, platform, gui }: { tenantId: string; owner: boolean; tcpEnabled: boolean; platform: Platform; gui: boolean }) {
-  const [access, setAccess] = useState<AccessStatus | null>(gatewayPreview ? { available: true, active: false } : null)
+  const [access, setAccess] = useState<AccessStatus | null>(gatewayPreview ? { available: true, active: false, port: null } : null)
   const [setup, setSetup] = useState<SetupAccess | null>(null)
   const [accessError, setAccessError] = useState('')
   const [refreshAccess, setRefreshAccess] = useState(0)
@@ -212,6 +212,7 @@ function TunnelSetup({ tenantId, owner, tcpEnabled, platform, gui }: { tenantId:
   const [domainState, setDomainState] = useState<'loading' | 'loaded' | 'error'>('loading')
   const [refreshDomain, setRefreshDomain] = useState(0)
   const [busy, setBusy] = useState(false)
+  const [savingPort, setSavingPort] = useState(false)
   const [previewOnline, setPreviewOnline] = useState(false)
   const [port, setPort] = useState('3000')
   const validPort = /^\d{1,5}$/.test(port) && Number(port) >= 1 && Number(port) <= 65535
@@ -226,6 +227,11 @@ function TunnelSetup({ tenantId, owner, tcpEnabled, platform, gui }: { tenantId:
     })
     return () => abort.abort()
   }, [tenantId, owner, refreshAccess])
+
+  useEffect(() => {
+    // 端口以服务端保存的为准：换浏览器、换电脑打开这个页面，看到的都是客户端真正会用的那个值。
+    if (access?.port != null) setPort(String(access.port))
+  }, [access?.port])
 
   useEffect(() => {
     const abort = new AbortController()
@@ -264,7 +270,7 @@ function TunnelSetup({ tenantId, owner, tcpEnabled, platform, gui }: { tenantId:
       if (action === 'revoke') {
         await tunnelAccess.revoke(tenantId)
         setSetup(null)
-        setAccess({ available: access?.available === true, active: false })
+        setAccess({ available: access?.available === true, active: false, port: access?.port ?? null })
       } else {
         const config = await tunnelAccess.issue(tenantId, action === 'replace')
         setSetup(config)
@@ -280,6 +286,25 @@ function TunnelSetup({ tenantId, owner, tcpEnabled, platform, gui }: { tenantId:
     }
   }
 
+  async function savePort() {
+    if (!validPort || savingPort) return
+    if (gatewayPreview) {
+      setAccess((prev) => ({ available: true, active: prev?.active === true, port: Number(port) }))
+      toast('演示：端口已保存')
+      return
+    }
+    setSavingPort(true)
+    try {
+      const saved = await tunnelAccess.savePort(tenantId, Number(port))
+      setAccess((prev) => ({ available: prev?.available === true, active: prev?.active === true, port: saved.port }))
+      toast('端口已保存到服务端，客户端打开就按它发布')
+    } catch (error) {
+      toast(`保存失败：${error instanceof Error ? error.message : '请稍后重试'}`, 'err')
+    } finally {
+      setSavingPort(false)
+    }
+  }
+
   const online = domainState === 'loaded' && (gatewayPreview ? previewOnline : domain?.usageState === 'online')
   const publicUrl = domain?.servable === true ? domain.httpsUrl : null
   const ready = online && publicUrl != null
@@ -291,7 +316,7 @@ function TunnelSetup({ tenantId, owner, tcpEnabled, platform, gui }: { tenantId:
         {!owner
           ? <p className="text-sm text-muted-foreground">首次登录需要由工作空间所有者确认。</p>
           : access?.active
-            ? <p className="flex items-start gap-2 text-sm"><Check className="mt-0.5 size-4 shrink-0 text-emerald-500" />这台电脑已接入，回到客户端填端口就能发布。</p>
+            ? <p className="flex items-start gap-2 text-sm"><Check className="mt-0.5 size-4 shrink-0 text-emerald-500" />这台电脑已接入，客户端打开就按下面的端口自动发布。</p>
             : <p className="text-sm text-muted-foreground">在客户端点「登录」，浏览器会自动打开这个页面。确认之后令牌直接存进客户端，全程不需要复制粘贴。</p>}
         {owner && <Button className="w-fit" variant="outline" size="sm" onClick={() => { setAccessError(''); setRefreshAccess(value => value + 1) }}>重新检查</Button>}
       </> : <>
@@ -332,7 +357,19 @@ function TunnelSetup({ tenantId, owner, tcpEnabled, platform, gui }: { tenantId:
     </SetupStep>
     <SetupStep number={3} title="启动公网访问">
       {gui ? <>
-        <p className="text-sm text-muted-foreground">回到客户端，填本地网站的端口，点「启动」。发布期间保持客户端打开，公网地址会自动出现在下面。</p>
+        <div className="grid w-fit gap-2">
+          <Label htmlFor="managed-port">本地网站端口</Label>
+          <div className="flex flex-wrap items-center gap-2">
+            <Input id="managed-port" className="w-28 font-mono" inputMode="numeric" maxLength={5} value={port}
+              aria-invalid={!validPort} aria-describedby="managed-port-description" onChange={event => setPort(event.target.value)} />
+            <Button size="sm" disabled={!validPort || savingPort || access?.port === Number(port)} onClick={() => void savePort()}>
+              {savingPort ? '正在保存…' : access?.port === Number(port) ? '已保存' : '保存到服务端'}
+            </Button>
+          </div>
+        </div>
+        <p id="managed-port-description" className="text-sm text-muted-foreground">
+          {validPort ? '端口存在服务端。桌面客户端在这台电脑上打开后自己按它发布，不用在客户端里填端口。' : '请输入 1 到 65535 之间的端口。'}
+        </p>
         {gatewayPreview && !setup && <Button className="w-fit" variant="outline" size="sm" onClick={() => void changeAccess('create')}>模拟确认登录</Button>}
       </> : <>
         <div className="grid w-fit gap-2">
@@ -354,7 +391,7 @@ function TunnelSetup({ tenantId, owner, tcpEnabled, platform, gui }: { tenantId:
           {!gatewayPreview && <Button asChild className="w-fit" variant="outline" size="sm"><a href={publicUrl} target="_blank" rel="noreferrer">打开网站 <ArrowUpRight /></a></Button>}
         </div> : <>
           {domain && <p className="break-all font-mono text-xs text-muted-foreground">{domain.hostname}</p>}
-          <p className="text-xs text-muted-foreground">{online ? '客户端已连接，平台证书就绪后即可访问。' : domainState === 'error' ? '稍后会自动重试。' : domain ? (gui ? '客户端点「启动」后，状态会自动更新。' : '运行发布命令后，状态会自动更新。') : domainState === 'loaded' ? '工作空间还没有默认域名。' : '正在读取工作空间的默认域名。'}</p>
+          <p className="text-xs text-muted-foreground">{online ? '客户端已连接，平台证书就绪后即可访问。' : domainState === 'error' ? '稍后会自动重试。' : domain ? (gui ? '在这台电脑上打开客户端，它会自动开始发布。' : '运行发布命令后，状态会自动更新。') : domainState === 'loaded' ? '工作空间还没有默认域名。' : '正在读取工作空间的默认域名。'}</p>
         </>}
         {domainState === 'error' && <Button variant="outline" size="sm" className="w-fit" onClick={() => setRefreshDomain(value => value + 1)}>刷新状态</Button>}
         {domain && !domain.servable && <Link to={`/domains/${domain.id}`} className="w-fit text-xs underline underline-offset-4">查看域名状态</Link>}

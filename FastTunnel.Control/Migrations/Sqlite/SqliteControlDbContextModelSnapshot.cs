@@ -716,6 +716,10 @@ namespace FastTunnel.Control.Migrations.Sqlite
                         .HasColumnType("TEXT")
                         .HasColumnName("cidr");
 
+                    b.Property<int?>("ClientLocalPort")
+                        .HasColumnType("INTEGER")
+                        .HasColumnName("client_local_port");
+
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("TEXT")
                         .HasColumnName("created_at");

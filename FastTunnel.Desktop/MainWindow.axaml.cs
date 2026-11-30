@@ -17,19 +17,22 @@ namespace FastTunnel.Desktop;
 
 public sealed partial class MainWindow : Window
 {
-    private const string ApiOrigin = "https://ft.datawalk.cn";
+    // 门户地址默认是官方 SaaS，自托管与本机验证用 FT_CONTROL_ORIGIN 指到别的门户。
+    private static readonly string ApiOrigin = Environment.GetEnvironmentVariable("FT_CONTROL_ORIGIN") is { Length: > 0 } origin
+        ? origin.TrimEnd('/')
+        : "https://ft.datawalk.cn";
     private static readonly HttpClient Api = new();
     private readonly SuiDaoServer agent = new() { ServerAddr = "agent.ft.datawalk.cn", ServerPort = 443 };
     private string? savedToken;
     private string? savedAccount;
     private TunnelSession? session;
-    private bool checking;
     private bool stopping;
     private bool closeOnStop;
     private string? failure;
     private string? pairingLink;
     private string? pairingMessage;
     private CancellationTokenSource? pairingLoop;
+    private bool configuredByServer;
 
     public MainWindow()
     {
@@ -51,7 +54,85 @@ public sealed partial class MainWindow : Window
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
         }
+        Opened += OnWindowOpened;
         UpdateControls();
+    }
+
+    /// <summary>
+    /// 窗口一出来就向门户要这个工作空间的发布配置，拿到端口直接开始转发：
+    /// 用户在这里要做的只有「登录」，端口是门户里的服务端配置，不是要在电脑上判断的事。
+    /// </summary>
+    private async void OnWindowOpened(object? sender, EventArgs e)
+    {
+        if (savedToken is not { Length: > 0 } token || session is not null)
+            return;
+
+        var profile = await ReadProfileAsync(token);
+        if (profile is null)
+        {
+            // 门户没答上来（离线、版本旧、令牌被撤销）时不自动开隧道，但界面要交代为什么停在手工模式。
+            SetStatus("未启动", "没能读到门户的端口配置。可以手填端口点「启动」，或在门户「快速上手」里保存端口。");
+            UpdateControls();
+            return;
+        }
+        ApplyProfile(profile, token);
+    }
+
+    private sealed record TunnelProfile(string? Workspace, int? Port);
+
+    /// <summary>
+    /// 门户字段由服务端版本决定，缺字段与 null 都按「没配置」处理：
+    /// JsonElement 对 null 调 TryGetInt32 会直接抛，不判 ValueKind 会让客户端一打开就崩。
+    /// </summary>
+    private static TunnelProfile ReadProfile(JsonElement root)
+    {
+        var workspace = root.TryGetProperty("workspace", out var name) && name.ValueKind == JsonValueKind.String
+            ? name.GetString()
+            : null;
+        int? port = root.TryGetProperty("port", out var value) && value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var number) && number is >= 1 and <= 65535
+            ? number
+            : null;
+        return new TunnelProfile(workspace, port);
+    }
+
+    private static async Task<TunnelProfile?> ReadProfileAsync(string token)
+    {
+        try
+        {
+            using var response = await Api.PostAsJsonAsync($"{ApiOrigin}/v1/tunnel-access/config", new { token });
+            if (!response.IsSuccessStatusCode)
+                return null;
+            using var payload = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+            return ReadProfile(payload.RootElement);
+        }
+        catch (Exception error) when (error is HttpRequestException or JsonException or NotSupportedException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>配对兑换与服务端配置共用这一条：身份与端口都写进界面，端口存在就直接开跑。</summary>
+    private void ApplyProfile(TunnelProfile profile, string token)
+    {
+        var name = profile.Workspace?.Trim();
+        if (!string.Equals(name, savedAccount, StringComparison.Ordinal))
+        {
+            // 换工作空间重新配对时旧身份必须一起走，留着它比不显示更容易把人带错门户。
+            savedAccount = string.IsNullOrEmpty(name) ? null : name;
+            try
+            {
+                CredentialStore.SaveAccount(savedAccount);
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+            }
+        }
+        configuredByServer = profile.Port is not null;
+        if (configuredByServer)
+            PortBox.Text = profile.Port!.Value.ToString(CultureInfo.InvariantCulture);
+        UpdateControls();
+        if (configuredByServer)
+            Start(token);
     }
 
     private void InputChanged(object? sender, TextChangedEventArgs e)
@@ -79,13 +160,17 @@ public sealed partial class MainWindow : Window
         PairingWait.IsVisible = pairingMessage is not null;
         PairingStatus.Text = pairingMessage;
         CopyLinkButton.IsVisible = pairing && pairingLink is not null;
-        PortBox.IsEnabled = !checking && !running;
+        PortBox.IsEnabled = !running;
+        PortHint.Text = configuredByServer
+            ? "端口取自门户里的服务端配置，改这里只影响这台电脑上的一次发布。"
+            : "在门户「快速上手」里保存本地端口后，客户端一打开就会自动发布。";
         StartButton.IsVisible = !running;
-        StartButton.IsEnabled = !checking && !pairing && savedToken is not null && TryGetPort(out _);
-        StartButton.Content = checking ? "检查中…" : "启动";
+        StartButton.IsEnabled = !pairing && savedToken is not null && TryGetPort(out _);
         StopButton.IsVisible = running;
         StopButton.IsEnabled = !stopping;
         StopButton.Content = stopping ? "停止中…" : "停止";
+        if (!running)
+            LocalSiteNote.IsVisible = false;
     }
 
     private static bool TryOpenBrowser(string url)
@@ -155,8 +240,8 @@ public sealed partial class MainWindow : Window
     private async Task PollPairingAsync(string pairing, CancellationTokenSource cancellation, TimeSpan lifetime)
     {
         var deadline = DateTime.UtcNow + lifetime;
+        var profile = (TunnelProfile?)null;
         var token = (string?)null;
-        var workspace = (string?)null;
         var outcome = "expired";
         try
         {
@@ -170,8 +255,8 @@ public sealed partial class MainWindow : Window
                     break;
                 using var payload = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellation.Token));
                 token = payload.RootElement.GetProperty("token").GetString();
-                // 旧门户不回这个字段，登录仍然成功，只是少一行身份提示。
-                workspace = payload.RootElement.TryGetProperty("workspace", out var name) ? name.GetString() : null;
+                // 旧门户不回这两个字段，登录仍然成功，只是少一行身份提示、端口要自己填。
+                profile = ReadProfile(payload.RootElement);
                 outcome = "approved";
                 break;
             }
@@ -189,40 +274,40 @@ public sealed partial class MainWindow : Window
         {
             pairingLoop = null;
             pairingLink = null;
-            FinishPairing(outcome, token, workspace);
+            FinishPairing(outcome, token, profile);
         }
         cancellation.Dispose();
     }
 
-    private void FinishPairing(string outcome, string? token, string? workspace)
+    private void FinishPairing(string outcome, string? token, TunnelProfile? profile)
     {
         if (outcome == "approved" && token is not null)
         {
             savedToken = token;
-            savedAccount = workspace?.Trim();
             pairingMessage = null;
             try
             {
                 CredentialStore.Save(token);
-                CredentialStore.SaveAccount(savedAccount);
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException)
             {
                 pairingMessage = "登录成功，但无法保存到这台电脑，下次还要重新登录。";
             }
+            UpdateControls();
+            ApplyProfile(profile ?? new TunnelProfile(null, null), token);
+            return;
         }
-        else if (outcome == "cancelled")
+        if (outcome == "cancelled")
         {
             pairingMessage = null;
+            UpdateControls();
+            return;
         }
-        else
+        pairingMessage = outcome switch
         {
-            pairingMessage = outcome switch
-            {
-                "network" => "无法连接门户，请检查网络后重新点登录。",
-                _ => "配对已超时，请重新点登录。",
-            };
-        }
+            "network" => "无法连接门户，请检查网络后重新点登录。",
+            _ => "配对已超时，请重新点登录。",
+        };
         UpdateControls();
     }
 
@@ -242,34 +327,20 @@ public sealed partial class MainWindow : Window
         UpdateControls();
     }
 
-    private async void StartPublishing(object? sender, RoutedEventArgs e)
+    private void StartPublishing(object? sender, RoutedEventArgs e)
     {
-        var token = savedToken;
-        if (session is not null || checking || token is null || !TryGetPort(out var port))
-            return;
+        if (savedToken is { Length: > 0 } token)
+            Start(token);
+    }
 
-        checking = true;
-        UpdateControls();
-        SetStatus("检查本地服务", $"正在检查 127.0.0.1:{port}。");
-        try
-        {
-            using var probe = new TcpClient();
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(2));
-            await probe.ConnectAsync(IPAddress.Loopback, port, timeout.Token);
-        }
-        catch (Exception error) when (error is SocketException or OperationCanceledException)
-        {
-            SetStatus("无法访问本地端口", $"请先启动网站，确认本机能打开 http://localhost:{port} 后再试。");
+    /// <summary>启动不再要求先探一次本地端口：门户配好端口就开跑，本地网站稍后起也能立刻被访问。</summary>
+    private void Start(string token)
+    {
+        if (session is not null || !TryGetPort(out var port))
             return;
-        }
-        finally
-        {
-            checking = false;
-            UpdateControls();
-        }
 
         failure = null;
-        using var current = new TunnelSession(token, port, agent);
+        var current = new TunnelSession(token, port, agent);
         session = current;
         current.Published += address => OnSession(current, () => ShowPublishedAddress(address));
         current.Disconnected += () => OnSession(current, () => SetStatus("正在重连", "与节点的连接已断开，正在重新连接。"));
@@ -283,7 +354,12 @@ public sealed partial class MainWindow : Window
         });
         SetStatus("正在连接", "正在向节点申请公网地址。");
         UpdateControls();
+        _ = WatchLocalSiteAsync(current, port);
+        _ = RunSessionAsync(current);
+    }
 
+    private async Task RunSessionAsync(TunnelSession current)
+    {
         try
         {
             await current.RunAsync();
@@ -294,12 +370,54 @@ public sealed partial class MainWindow : Window
         }
         finally
         {
-            session = null;
-            stopping = false;
-            SetStatus(failure is null ? "已停止" : "启动失败", failure ?? "公网转发已停止。");
-            UpdateControls();
-            if (closeOnStop)
-                Close();
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (ReferenceEquals(session, current))
+                    session = null;
+                stopping = false;
+                SetStatus(failure is null ? "已停止" : "启动失败", failure ?? "公网转发已停止。");
+                UpdateControls();
+                current.Dispose();
+                if (closeOnStop)
+                    Close();
+            });
+        }
+    }
+
+    /// <summary>
+    /// 每五秒看一眼本地端口有没有网站在监听，只改那一行提示。转发的登记不依赖它，
+    /// 所以网站起起来的瞬间公网地址就能用，不需要用户在客户端里再点一次。
+    /// </summary>
+    private async Task WatchLocalSiteAsync(TunnelSession current, int port)
+    {
+        while (ReferenceEquals(session, current))
+        {
+            var listening = await IsSiteListeningAsync(port);
+            if (!ReferenceEquals(session, current))
+                return;
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (!ReferenceEquals(session, current))
+                    return;
+                LocalSiteNote.IsVisible = !listening;
+                LocalSiteNote.Text = $"本机 127.0.0.1:{port} 还没有网站在监听，公网地址会打不开；把网站起起来就立刻恢复。";
+            });
+            await Task.Delay(TimeSpan.FromSeconds(5));
+        }
+    }
+
+    private static async Task<bool> IsSiteListeningAsync(int port)
+    {
+        try
+        {
+            using var probe = new TcpClient();
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+            await probe.ConnectAsync(IPAddress.Loopback, port, timeout.Token);
+            return true;
+        }
+        catch (Exception error) when (error is SocketException or OperationCanceledException)
+        {
+            return false;
         }
     }
 

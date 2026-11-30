@@ -144,6 +144,12 @@ public class Tenant
 
     public int MaxBandwidthMbps { get; set; }
 
+    /// <summary>
+    /// 桌面客户端启动时自动转发的本机端口。空表示还没在门户里配置过，客户端此时只能手工填端口。
+    /// 配置放在服务端，是为了让「打开客户端」这一步不需要用户在电脑上判断该转发哪个端口。
+    /// </summary>
+    public int? ClientLocalPort { get; set; }
+
     public long MaxMonthlyBytes { get; set; } = 100L * 1024 * 1024 * 1024;
 
     public int MaxConcurrentSessions { get; set; } = 512;
