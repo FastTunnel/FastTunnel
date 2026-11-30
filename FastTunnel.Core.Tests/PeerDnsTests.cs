@@ -136,22 +136,30 @@ public class PeerDnsTests
     }
 
     [Fact]
-    public async Task 本端地址配不上时退回不接管解析()
+    public async Task 地址无效或监听端口占用时停用解析()
     {
-        // 网卡还没拿到地址、或 53 被别的服务占了，都只是不再提供域名功能
-        Assert.Null(await PeerDns.StartAsync(Roster(), "192.0.2.253", NullLogger.Instance, CancellationToken.None, port: 0));
+        using var reserved = new UdpClient(AddressFamily.InterNetwork) { ExclusiveAddressUse = true };
+        reserved.Client.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+        var port = ((IPEndPoint)reserved.Client.LocalEndPoint!).Port;
+        Assert.Null(await PeerDns.StartAsync(Roster(), "127.0.0.1", NullLogger.Instance, CancellationToken.None, port));
         Assert.Null(await PeerDns.StartAsync(Roster(), "不是地址", NullLogger.Instance, CancellationToken.None));
     }
 
     [Fact]
-    public async Task Windows等待地址就绪时可以取消()
+    public async Task Windows等待地址超出三秒后仍可重试直到取消()
     {
         if (!OperatingSystem.IsWindows())
             return;
 
-        using var cancellation = new CancellationTokenSource(TimeSpan.FromMilliseconds(100));
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
-            PeerDns.StartAsync(Roster(), "192.0.2.253", NullLogger.Instance, cancellation.Token, port: 0));
+        using var cancellation = new CancellationTokenSource();
+        var start = PeerDns.StartAsync(Roster(), "192.0.2.253", NullLogger.Instance, cancellation.Token, port: 0);
+        try
+        {
+            await Task.Delay(TimeSpan.FromSeconds(3.5));
+            Assert.False(start.IsCompleted);
+        }
+        finally { cancellation.Cancel(); }
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => start);
     }
 
     private static PeerNetworkRoster Roster() => new()

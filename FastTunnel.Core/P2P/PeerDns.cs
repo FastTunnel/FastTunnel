@@ -16,8 +16,9 @@ namespace FastTunnel.Core.P2P;
 internal sealed class PeerDns(PeerNetworkRoster roster, ILogger logger, IPEndPoint[]? upstream = null) : IAsyncDisposable
 {
     internal const int DnsPort = 53;
-    private const int AddressBindRetries = 12;
-    private static readonly TimeSpan AddressBindRetryDelay = TimeSpan.FromMilliseconds(250);
+    private const int FastAddressBindRetries = 12;
+    private static readonly TimeSpan FastAddressBindDelay = TimeSpan.FromMilliseconds(250);
+    private static readonly TimeSpan SlowAddressBindDelay = TimeSpan.FromSeconds(2);
 
     /// <summary>EDNS 的大请求不接，超过这个长度的查询直接拒答。</summary>
     private const int MaxQuerySize = 4096;
@@ -45,8 +46,18 @@ internal sealed class PeerDns(PeerNetworkRoster roster, ILogger logger, IPEndPoi
     private IPEndPoint[]? forwarders;
 
     /// <summary>
-    /// 占住本端虚拟地址的 53 端口并开始应答。占不到就退回「不接管解析」：
-    /// 组网按 IP 照样连通，没必要为一个域名功能让整条 L3 起不来。
+    /// 在组网会话内运行 DNS。等待 Windows 虚拟地址就绪期间不阻塞 IP 转发。
+    /// </summary>
+    internal static async Task RunAsync(PeerNetworkRoster roster, string selfIp, ILogger logger, CancellationToken token)
+    {
+        await using var dns = await StartAsync(roster, selfIp, logger, token);
+        if (dns is not null)
+            await Task.Delay(Timeout.InfiniteTimeSpan, token);
+    }
+
+    /// <summary>
+    /// 占住本端虚拟地址的 53 端口并开始应答。Windows 地址未就绪时继续尝试，
+    /// 端口占用等其他错误则停用解析。
     /// </summary>
     internal static async Task<PeerDns?> StartAsync(PeerNetworkRoster roster, string selfIp, ILogger logger,
         CancellationToken token, int port = DnsPort)
@@ -57,18 +68,32 @@ internal sealed class PeerDns(PeerNetworkRoster roster, ILogger logger, IPEndPoi
             token.ThrowIfCancellationRequested();
             var endpoint = new IPEndPoint(IPAddress.Parse(selfIp), port);
             socket = new UdpClient(endpoint.AddressFamily);
-            for (var retry = 0; ; retry++)
+            var fastRetries = 0;
+            while (true)
             {
+                token.ThrowIfCancellationRequested();
                 try
                 {
                     socket.Client.Bind(endpoint);
                     break;
                 }
                 catch (SocketException ex) when (ex.SocketErrorCode == SocketError.AddressNotAvailable
-                    && OperatingSystem.IsWindows() && retry < AddressBindRetries)
+                    && OperatingSystem.IsWindows())
                 {
                     // netsh 返回后，Windows 仍可能在做地址重复检测，此时地址尚不能绑定。
-                    await Task.Delay(AddressBindRetryDelay, token);
+                    if (fastRetries < FastAddressBindRetries)
+                    {
+                        fastRetries++;
+                        await Task.Delay(FastAddressBindDelay, token);
+                        continue;
+                    }
+
+                    if (fastRetries == FastAddressBindRetries)
+                    {
+                        logger.LogWarning("组网 DNS 正在等待虚拟地址 {Address} 就绪，将继续在后台重试", selfIp);
+                        fastRetries++;
+                    }
+                    await Task.Delay(SlowAddressBindDelay, token);
                 }
             }
 
