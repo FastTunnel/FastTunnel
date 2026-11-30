@@ -229,7 +229,9 @@ public sealed class TunnelAccessController(
         challenge.ConsumedAt = clock.UtcNow;
         audit.Record("tunnel_access.pairing_redeem", tenant.Id, "device_challenge", challenge.Id, null);
         await db.SaveChangesAsync(token);
-        return Ok(new { token = secret, agentUrl });
+        // workspace 与令牌一起回：门户右上角显示的就是工作空间名，客户端不报身份的话，
+        // 用户拿 A 账号的令牌配 B 账号的门户页面，只会把「离线」当成故障。
+        return Ok(new { token = secret, agentUrl, workspace = tenant.Name });
     }
 
     public sealed record ResolveRequest(string? Digest);

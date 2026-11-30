@@ -21,6 +21,7 @@ public sealed partial class MainWindow : Window
     private static readonly HttpClient Api = new();
     private readonly SuiDaoServer agent = new() { ServerAddr = "agent.ft.datawalk.cn", ServerPort = 443 };
     private string? savedToken;
+    private string? savedAccount;
     private TunnelSession? session;
     private bool checking;
     private bool stopping;
@@ -36,10 +37,19 @@ public sealed partial class MainWindow : Window
         try
         {
             savedToken = CredentialStore.Read();
+            savedAccount = CredentialStore.ReadAccount();
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
             pairingMessage = "读取已保存的令牌失败，请重新登录。";
+        }
+        // 身份标签只影响提示文案，读不到就退回不报身份，不能让一次 IO 失败把已保存的令牌判成没登录。
+        try
+        {
+            savedAccount = CredentialStore.ReadAccount();
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
         }
         UpdateControls();
     }
@@ -63,7 +73,9 @@ public sealed partial class MainWindow : Window
         SignInButton.IsEnabled = !pairing;
         AccountHint.Text = savedToken is null
             ? "用浏览器登录门户，接入令牌会自动保存到这台电脑。"
-            : "已登录，接入令牌保存在这台电脑上。";
+            : string.IsNullOrWhiteSpace(savedAccount)
+                ? "已登录，接入令牌保存在这台电脑上。"
+                : $"已登录为「{savedAccount}」，接入令牌保存在这台电脑上。";
         PairingWait.IsVisible = pairingMessage is not null;
         PairingStatus.Text = pairingMessage;
         CopyLinkButton.IsVisible = pairing && pairingLink is not null;
@@ -144,6 +156,7 @@ public sealed partial class MainWindow : Window
     {
         var deadline = DateTime.UtcNow + lifetime;
         var token = (string?)null;
+        var workspace = (string?)null;
         var outcome = "expired";
         try
         {
@@ -157,6 +170,8 @@ public sealed partial class MainWindow : Window
                     break;
                 using var payload = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellation.Token));
                 token = payload.RootElement.GetProperty("token").GetString();
+                // 旧门户不回这个字段，登录仍然成功，只是少一行身份提示。
+                workspace = payload.RootElement.TryGetProperty("workspace", out var name) ? name.GetString() : null;
                 outcome = "approved";
                 break;
             }
@@ -174,20 +189,22 @@ public sealed partial class MainWindow : Window
         {
             pairingLoop = null;
             pairingLink = null;
-            FinishPairing(outcome, token);
+            FinishPairing(outcome, token, workspace);
         }
         cancellation.Dispose();
     }
 
-    private void FinishPairing(string outcome, string? token)
+    private void FinishPairing(string outcome, string? token, string? workspace)
     {
         if (outcome == "approved" && token is not null)
         {
             savedToken = token;
+            savedAccount = workspace?.Trim();
             pairingMessage = null;
             try
             {
                 CredentialStore.Save(token);
+                CredentialStore.SaveAccount(savedAccount);
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException)
             {
