@@ -9,7 +9,7 @@ import { Button } from '../components/ui/button'
 import { Input } from '../components/ui/input'
 import { Label } from '../components/ui/label'
 import { useAccount } from '../components/ControlAccount'
-import { CopyValue } from '../components/CopyValue'
+import { CopyValue, tryCopy } from '../components/CopyValue'
 import { ControlError, gatewayApi, gatewayPreview, tunnelAccess } from '../api/gateway'
 import type { DomainRow } from '../api/gateway'
 import { previewApi } from './GatewayPreview'
@@ -191,12 +191,9 @@ function TerminalCommand({ command, label, children }: { command: string; label:
   const [manual, setManual] = useState(false)
 
   async function copy() {
-    try {
-      await navigator.clipboard.writeText(command)
-      toast('已复制')
-    } catch {
-      setManual(true)
-    }
+    // 复制失败不弹「请手动复制」了事：这条命令要整段贴进终端，直接把可全选的文块摊开。
+    if (await tryCopy(command)) toast('已复制')
+    else setManual(true)
   }
 
   return <div className="grid gap-2">
