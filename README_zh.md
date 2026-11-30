@@ -38,19 +38,21 @@ v2 旧版文档（存档）：[快速开始](https://github.com/SpringHgui/opent
 
 ## 客户端命令（ngrok 风格）
 
-`FastTunnel.Client` 用子命令开隧道，运行 `FastTunnel.Client --help` 查看完整帮助。
+客户端发布包带有简称 `ftc`，原有的 `FastTunnel.Client` 仍可使用。在解压目录中，
+PowerShell 用 `.\ftc --help`，Linux 和 macOS 用 `./ftc --help`。把客户端目录加入
+`PATH` 后，就可以在任意目录使用 `ftc`。
 第一次先 `login` 保存接入凭据；之后每次只给本机端口即可。
 
 ```powershell
-FastTunnel.Client login https://node.example.net:443 <接入令牌> [证书指纹]
-FastTunnel.Client http 8080                  # 本机 8080 -> 公网域名；不给 --domain 用工作空间开发域名
-FastTunnel.Client http 8080 --domain myapp   # 指定子域名标签（自带域名也可以）
-FastTunnel.Client tcp 2222:22                # 公网端口 2222 -> 本机 SSH；需先在工作空间预留 TCP 地址
-FastTunnel.Client udp 5353:53                # 同理走 UDP
-FastTunnel.Client start                      # 按 appsettings.json / 本机凭据常驻运行
-FastTunnel.Client config                     # 查看本机凭据状态（不显示令牌）
-FastTunnel.Client completion bash            # 生成 shell 补全，另有 zsh
-FastTunnel.Client version
+ftc login https://node.example.net:443 <接入令牌> [证书指纹]
+ftc http 8080                  # 本机 8080 -> 公网域名；不给 --domain 用工作空间开发域名
+ftc http 8080 --domain myapp   # 指定子域名标签（自带域名也可以）
+ftc tcp 2222:22                # 公网端口 2222 -> 本机 SSH；需先在工作空间预留 TCP 地址
+ftc udp 5353:53                # 同理走 UDP
+ftc start                      # 按 appsettings.json / 本机凭据常驻运行
+ftc config                     # 查看本机凭据状态（不显示令牌）
+ftc completion bash            # 生成 shell 补全，另有 zsh
+ftc version
 ```
 
 交互终端里开隧道会显示 ngrok 风格的状态面板：Session Status、Account、Version、Region、Latency、

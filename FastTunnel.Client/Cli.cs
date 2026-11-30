@@ -160,11 +160,11 @@ internal static class Cli
             COMPREPLY=( $(compgen -W "$flags" -- "$cur") )
           fi
         }
-        complete -F _fasttunnel_client FastTunnel.Client
+        complete -F _fasttunnel_client ftc FastTunnel.Client
         """;
 
     private const string ZshCompletion = """
-        #compdef FastTunnel.Client
+        #compdef ftc FastTunnel.Client
         local commands
         commands=(login logout http tcp udp p2p-enroll p2p-pair p2p mesh start config completion version help)
         _arguments '1:command:((login logout http tcp udp p2p-enroll p2p-pair p2p mesh start config completion version help))' '*::arg:->args'

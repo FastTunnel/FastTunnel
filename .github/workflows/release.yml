@@ -204,6 +204,7 @@ jobs:
             rid="${name#*-}"                 # any / win-x64 / osx-arm64 ...
             payload="FastTunnel-${kind}-${rid}"
             if [[ "$rid" == win-* ]]; then ext=zip; else ext=tar.gz; fi
+            chmod +x "$d/$payload/client/ftc"
             if [[ "$kind" == aot && "$rid" != win-* ]]; then
               chmod +x "$d/$payload/server/FastTunnel.Server" "$d/$payload/client/FastTunnel.Client"
             fi
