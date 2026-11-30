@@ -28,6 +28,7 @@ publish
 
 # WorkBuddy 本地工作数据（会话记忆、构建缓存的 nupkg），非产品内容
 /.workbuddy/
+/.wbapp_*.genie
 
 # 管理台：前端源码在 dashboard/，构建产物落服务端 dashboard-ui（由 CI / Dockerfile 生成），不入库
 /FastTunnel.Server/dashboard-ui/
