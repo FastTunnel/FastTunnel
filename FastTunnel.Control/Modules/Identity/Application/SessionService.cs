@@ -28,7 +28,7 @@ namespace FastTunnel.Control.Modules.Identity.Application;
 public sealed record SessionTicket(string AccountId, string SessionId, string AccessToken, DateTime ExpiresAt);
 
 /// <summary>
-/// 浏览器会话用例：口令登录、刷新轮换、登出、会话清单与撤销、TOTP 启用。
+/// 浏览器会话用例：口令登录、刷新轮换、登出、会话清单与撤销。
 ///
 /// 刷新令牌采用「一次性轮换 + 一步宽限」：命中宽限期外的旧令牌即视为重放，整个令牌族立刻撤销，
 /// 因此被盗令牌无法在不被察觉的情况下持续使用。
@@ -54,7 +54,7 @@ public sealed class SessionService(
             Ids.Secret(24)),
     };
 
-    public async Task<SessionTicket> LoginAsync(string? email, string? password, string? twoFactorCode, CancellationToken token = default)
+    public async Task<SessionTicket> LoginAsync(string? email, string? password, CancellationToken token = default)
     {
         var normalized = Emails.Normalize(email ?? string.Empty);
         var account = await db.Accounts.FirstOrDefaultAsync(a => a.NormalizedEmail == normalized, token);
@@ -81,17 +81,6 @@ public sealed class SessionService(
             await users.AccessFailedAsync(account);
             await db.SaveChangesAsync(token);
             throw ControlException.Forbidden(AntiEnumeration.GenericLoginFailure, "invalid_credentials");
-        }
-
-        if (account.TwoFactorEnabled)
-        {
-            // 缺码与错码返回同一个 code：前端据此决定是显示输入框还是报错，服务端不区分两种失败。
-            if (!Totp.Verify(account.AuthenticatorKey ?? string.Empty, twoFactorCode, new DateTimeOffset(now, TimeSpan.Zero)))
-            {
-                await users.AccessFailedAsync(account);
-                await db.SaveChangesAsync(token);
-                throw ControlException.Forbidden("需要验证器动态码", "mfa_required");
-            }
         }
 
         await users.ResetAccessFailedCountAsync(account);
@@ -208,64 +197,6 @@ public sealed class SessionService(
         {
             ClearCookies(Http.Response);
         }
-    }
-
-    /// <summary>开始启用 TOTP：只生成密钥，不置 TwoFactorEnabled，必须用一次性动态码确认才生效。</summary>
-    public async Task<object> BeginTotpAsync(string accountId, CancellationToken token = default)
-    {
-        var account = await db.Accounts.FirstOrDefaultAsync(a => a.Id == accountId, token)
-            ?? throw ControlException.NotFound("账号");
-        if (account.TwoFactorEnabled)
-        {
-            throw ControlException.Conflict("totp_enabled", "该账号已启用验证器", account.Id);
-        }
-
-        var secret = Totp.NewSecret();
-        account.AuthenticatorKey = secret;
-        audit.Record("auth.totp.begin", null, "account", accountId);
-        await db.SaveChangesAsync(token);
-        return new { Secret = secret, Uri = Totp.ProvisioningUri("FastTunnel", account.Email, secret) };
-    }
-
-    public async Task ConfirmTotpAsync(string accountId, string? code, CancellationToken token = default)
-    {
-        var account = await db.Accounts.FirstOrDefaultAsync(a => a.Id == accountId, token)
-            ?? throw ControlException.NotFound("账号");
-        if (account.AuthenticatorKey is not { Length: > 0 } secret || !Totp.Verify(secret, code, new DateTimeOffset(clock.UtcNow, TimeSpan.Zero)))
-        {
-            throw ControlException.Validation("动态码不正确");
-        }
-
-        // 启用 2FA 不轮换安全戳：这次操作本身就来自已验证会话，把自己踢下线会让流程无法继续。
-        account.TwoFactorEnabled = true;
-        audit.Record("auth.totp.enable", null, "account", accountId);
-        await db.SaveChangesAsync(token);
-    }
-
-    /// <summary>关闭 2FA 等于降低账号强度，因此必须再证明一次口令，并把其它会话全部撤销。</summary>
-    public async Task DisableTotpAsync(string accountId, string? password, string? keepSessionId, CancellationToken token = default)
-    {
-        var account = await db.Accounts.FirstOrDefaultAsync(a => a.Id == accountId, token)
-            ?? throw ControlException.NotFound("账号");
-        if (!await users.CheckPasswordAsync(account, password ?? string.Empty))
-        {
-            await users.AccessFailedAsync(account);
-            await db.SaveChangesAsync(token);
-            throw ControlException.Forbidden(AntiEnumeration.GenericLoginFailure, "invalid_credentials");
-        }
-
-        account.TwoFactorEnabled = false;
-        account.AuthenticatorKey = null;
-        var now = clock.UtcNow;
-        var others = await db.Sessions
-            .Where(s => s.AccountId == accountId && s.RevokedAt == null && s.Id != keepSessionId)
-            .ToListAsync(token);
-        foreach (var session in others)
-        {
-            session.Revoke("totp_disabled", now);
-        }
-        audit.Record("auth.totp.disable", null, "account", accountId, new { revoked = others.Count });
-        await db.SaveChangesAsync(token);
     }
 
     /// <summary>

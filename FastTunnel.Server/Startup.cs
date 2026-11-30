@@ -6,6 +6,7 @@
 
 using FastTunnel.Core.Configuration;
 using FastTunnel.Core.Extensions;
+using FastTunnel.Core.Forwarder;
 using Microsoft.Extensions.FileProviders;
 using System.Text;
 
@@ -129,13 +130,17 @@ public class Startup
 
         RequestDelegate shell = async (ctx) =>
         {
-            // 门户占了根路径，而未登记的租户子域必须继续回 404~——「服务端活着，这条映射不存在」
-            // 是排查 Web 穿透的第一个信号。租户域名一律是 ${SubDomain}.${WebDomain}，
-            // 命中这个形状的就不给壳；已登记的子域在连接层就被反向代理接走，到不了这里。
+            // 门户占了根路径，而未登记的租户子域必须明确告诉访客「隧道离线」。
+            // 租户域名一律是 ${SubDomain}.${WebDomain}，命中这个形状的就不给壳；
+            // 已登记的子域在连接层就被反向代理接走，到不了这里。
             if (!string.IsNullOrWhiteSpace(webDomain)
                 && ctx.Request.Host.Host.EndsWith($".{webDomain}", StringComparison.OrdinalIgnoreCase))
             {
-                await ctx.Response.WriteAsync("404~");
+                ctx.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+                ctx.Response.ContentType = "text/html; charset=utf-8";
+                ctx.Response.Headers.CacheControl = "no-store";
+                ctx.Response.Headers["Retry-After"] = "5";
+                await ctx.Response.Body.WriteAsync(OfflinePage.RenderBytes(ctx.Request.Host.Host));
                 return;
             }
 

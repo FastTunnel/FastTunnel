@@ -248,7 +248,7 @@ internal static class PeerEnrollCommand
         json.WriteEndObject();
     }
 
-    private static void PrintHelp()
+    internal static void PrintHelp()
     {
         Console.WriteLine("用管理员签发的入网码把本机注册到 FastTunnel 服务端。");
         Console.WriteLine("p2p-enroll <https://节点地址:端口> <入网码 fte1.…> [证书 SHA-256 指纹]");

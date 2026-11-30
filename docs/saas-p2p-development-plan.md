@@ -156,6 +156,8 @@ EF Core 对 SQLite 和 PostgreSQL 使用独立迁移集，SQLite 并发令牌由
 
 Kubernetes 部署可在 `fasttunnel` 命名空间使用可选 Secret `fasttunnel-tunnel-access` 提供这三个值。启用自助发布前，为客户端接入地址及发布域名配置可信 TLS。启用固定 TCP 时，还需在控制面配置单节点端口池，在节点启用 `FastTunnel:EnableForward`，并让 `FastTunnel:AllowPorts` 和防火墙只放行端口池范围。
 
+节点注册接口尚未交付前，单节点部署用控制面 `SingleNode` 配置直接落一条 Active 节点记录（`Enabled`、`Name`、`Region`、`PublicAddr`、`BinPort`、`ListenDomain`、`PortPoolStart`、`PortPoolEnd`），固定 TCP/UDP 地址的预留与端点租约都从这条记录的端口池推导。该形态只用于单节点：多节点仍走运营签发的引导凭据注册，不在启动种子里造节点。开发环境已启用示例端口池，生产环境默认关闭。
+
 | 阶段 | 工作包与依赖 | 完成条件 |
 | --- | --- | --- |
 | M0 基线与设计定稿 | 验证当前 `.NET 11` 和 NativeAOT 构建链，记录自托管回归基线。定稿租户键、Token 类型、云模式和 `/v1`。同时启动 WireGuard PoC | 构建结果可复现，协议与数据库约束有评审记录，PoC 有端到端和发布包结论 |

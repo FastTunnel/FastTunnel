@@ -33,6 +33,44 @@
 
 v2 旧版文档（存档）：[快速开始](https://github.com/SpringHgui/opentask-doc/blob/master/docs/fasttunel/getting-started.md)
 
+## 客户端命令（ngrok 风格）
+
+`FastTunnel.Client` 用子命令开隧道，运行 `FastTunnel.Client --help` 查看完整帮助。
+第一次先 `login` 保存接入凭据；之后每次只给本机端口即可。
+
+```powershell
+FastTunnel.Client login https://node.example.net:443 <接入令牌> [证书指纹]
+FastTunnel.Client http 8080                  # 本机 8080 -> 公网域名；不给 --domain 用工作空间开发域名
+FastTunnel.Client http 8080 --domain myapp   # 指定子域名标签（自带域名也可以）
+FastTunnel.Client tcp 2222:22                # 公网端口 2222 -> 本机 SSH；需先在工作空间预留 TCP 地址
+FastTunnel.Client udp 5353:53                # 同理走 UDP
+FastTunnel.Client start                      # 按 appsettings.json / 本机凭据常驻运行
+FastTunnel.Client config                     # 查看本机凭据状态（不显示令牌）
+FastTunnel.Client completion bash            # 生成 shell 补全，另有 zsh
+FastTunnel.Client version
+```
+
+交互终端里开隧道会显示 ngrok 风格的状态面板：Session Status、Account、Version、Region、Latency、
+服务端回显的 Forwarding 映射、连接数与最近日志。输出被重定向（CI/服务/管道）时自动退回普通日志流。
+Latency 由心跳回显计算，需服务端一起升级；旧服务端会显示 `-`，不影响隧道。
+
+P2P 相关命令：`p2p-enroll <节点> <入网码> [指纹]` 用入网码注册设备，
+`p2p-pair share|connect <端口> [stun:主机:端口]` 在没有服务端时手动配对。
+按工作空间签发的一次性入网码入网后，直接运行客户端即可接入私网，详见
+[私有 TCP P2P](#私有-tcp-p2p)。
+
+`--domain` 只能指定当前工作空间已注册并完成验证的域名（或子域标签）。用了不属于本工作空间的域名时，
+CLI 会像 ngrok 一样立刻失败退出，并打印错误码 `ERR_FASTTUNNEL_3101`、出错域名和修复步骤；
+公网访客遇到隧道未运行时会看到带 `ERR_FASTTUNNEL_3200` 的离线页；客户端在线但本机映射端口没有服务监听时，
+访客会看到带 `ERR_FASTTUNNEL_3201` 的 502 页面，客户端日志也会打印同一错误码与目标地址。错误码文档见
+[errors](https://docs.suidao.io/errors/err_fasttunnel_3101)。
+
+与 ngrok 的差异：当前固定 TCP/UDP 端口需要在工作空间预留后再映射到本机端口，
+命令里写的是 `公网端口:本机端口`，暂不支持只给本机端口由服务端随机分配。
+客户端是透明 TCP 转发，不解析 HTTP，因此没有 ngrok 的本地 Web Interface 与 HTTP 请求列表；
+请求排查请查服务端日志或管理台。L3 虚拟网卡由节点与客户端配置开关控制，见
+[私有 TCP P2P](#私有-tcp-p2p)。
+
 ## 性能对比（frp 0.72.0）
 
 单机 loopback、1KB 静态页、256 并发 keep-alive，两侧关闭 TLS 与日志：

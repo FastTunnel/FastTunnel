@@ -24,8 +24,9 @@ namespace FastTunnel.Control.Modules.Gateway.Application;
 /// <summary>
 /// 固定 TCP 地址用例：从节点端口池事务分配「主机名:端口」，以及改说明与释放。
 ///
-/// 端口池不是一张独立的表，而是从已注册节点的 <c>ListenDomain + PortPool</c> 推导出来的：
-/// 真实监听冲突域由节点界定，不同 DNS 名解析到同一监听地址时共用同一份占用判定。
+/// 端口池不是一张独立的表，而是从节点（已注册节点，或单节点部署的启动种子）的
+/// <c>ListenDomain + PortPool</c> 推导出来的：真实监听冲突域由节点界定，不同 DNS 名解析到
+/// 同一监听地址时共用同一份占用判定。
 /// </summary>
 public sealed class TcpAddressService(
     ControlDbContext db,
@@ -87,7 +88,7 @@ public sealed class TcpAddressService(
 
         var now = clock.UtcNow;
         var candidates = await db.Nodes.AsNoTracking()
-            .Where(n => n.Status == NodeLifecycle.Active && n.Role != NodeRole.PrivateRelay && n.PortPoolEnd > n.PortPoolStart)
+            .Where(n => n.Status == NodeLifecycle.Active && n.Role != NodeRole.PrivateRelay && n.PortPoolEnd >= n.PortPoolStart)
             .OrderBy(n => n.ActiveEdges)
             .ToListAsync(token);
         if (!string.IsNullOrWhiteSpace(region))
@@ -255,7 +256,7 @@ public sealed class TcpAddressService(
     {
         await access.ViewAsync(caller, await RequestScope.ResolveTenantAsync(access, caller, tenantId, token));
         var nodes = await db.Nodes.AsNoTracking()
-            .Where(n => n.Status == NodeLifecycle.Active && n.Role != NodeRole.PrivateRelay && n.PortPoolEnd > n.PortPoolStart)
+            .Where(n => n.Status == NodeLifecycle.Active && n.Role != NodeRole.PrivateRelay && n.PortPoolEnd >= n.PortPoolStart)
             .ToListAsync(token);
         var result = new List<object>();
         // 单区域也要显示区域与可用性，所以这里按区域聚合而不是直接铺节点列表。

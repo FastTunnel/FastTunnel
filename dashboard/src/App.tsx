@@ -16,6 +16,8 @@ import { Grants } from './pages/Grants'
 import { Tickets } from './pages/Tickets'
 import { Tunnels } from './pages/Tunnels'
 import { Access } from './pages/Access'
+import { P2PGuide } from './pages/P2P'
+import { L3Network } from './pages/L3Network'
 import { Traffic } from './pages/Traffic'
 import { Audit } from './pages/Audit'
 
@@ -63,8 +65,12 @@ export default function App() {
       <Route path="/tcp-addresses/:id?" element={<Cloud kind="tcp-addresses" />} />
       {/* 客户端下载与上手教程：同在门户外壳内，需控制面会话（与域名页同一门）。 */}
       <Route path="/client" element={<SessionGate><Portal><ClientCenter /></Portal></SessionGate>} />
-      {/* 账号与安全：改密、两步验证、设备会话、注销，全部走控制面会话门。 */}
+      {/* 账号与安全：改密、设备会话、注销，全部走控制面会话门。 */}
       <Route path="/account" element={<SessionGate><Portal><AccountSecurity /></Portal></SessionGate>} />
+      {/* P2P 使用指南：登录后从概览卡片或侧栏进入，不依赖尚未交付的云侧 P2P 接口。 */}
+      <Route path="/p2p" element={<SessionGate><Portal><P2PGuide /></Portal></SessionGate>} />
+      {/* L3 虚拟网卡组网：P2P 的可选形态，服务端与客户端配置开关，单独成页便于按场景查阅。 */}
+      <Route path="/p2p/l3" element={<SessionGate><Portal><L3Network /></Portal></SessionGate>} />
       {/* 登录入口与云页面共用 SessionGate：未登录时它画裸登录卡，已登录时直接放行到门户首屏。 */}
       <Route path="/login" element={<SessionGate><Navigate to="/" replace /></SessionGate>} />
       {/* 注册/激活在控制面会话建立之前访问，必须独立于门户外壳。 */}

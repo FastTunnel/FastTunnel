@@ -104,6 +104,8 @@ public sealed class FileEmailSender(ControlOptions options, ILogger<FileEmailSen
 public static class AntiEnumeration
 {
     public const string GenericVerifyResponse = "如果该邮箱可用，我们已发送验证邮件";
+    /// <summary>免验证注册：对重复邮箱也用同一句，不泄露账号是否存在。</summary>
+    public const string GenericRegisterResponse = "注册已受理，请尝试登录";
     public const string GenericResetResponse = "如果该邮箱对应一个账号，重置链接已发送";
     public const string GenericLoginFailure = "邮箱或密码不正确";
 

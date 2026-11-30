@@ -1,9 +1,8 @@
 import type { FormEvent } from 'react'
 import { useCallback, useEffect, useState } from 'react'
-import { ShieldCheck, Smartphone, KeyRound, LogOut, MonitorSmartphone, Trash2 } from 'lucide-react'
+import { KeyRound, LogOut, MonitorSmartphone, Trash2 } from 'lucide-react'
 import { ControlError, controlAuth } from '@/api/gateway'
-import type { Profile, SessionRow, TotpSetup } from '@/api/gateway'
-import { CopyValue } from '@/components/CopyValue'
+import type { Profile, SessionRow } from '@/api/gateway'
 import { Badge, Empty, Hint, Panel, describeError, prompt, toast, useAction, useBrowserTitle } from '@/components/ui'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
@@ -14,7 +13,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 /**
  * C 端「账号与安全」页：全部走控制面 /v1/auth 的真实端点，不展示任何后端没给的信息。
  *
- * 邮箱、是否启用两步验证、账号状态都来自 GET auth/profile；会话列表来自 auth/sessions，
+ * 邮箱、账号状态都来自 GET auth/profile；会话列表来自 auth/sessions，
  * 当前浏览器所在会话由后端标记 current，不允许在这里下线自己，否则会把用户当场锁在门外。
  */
 
@@ -25,8 +24,6 @@ const statusLabels: Record<string, { text: string; tone: string }> = {
   suspended: { text: '已停用', tone: 'err' },
   deleted: { text: '已注销', tone: 'neutral' },
 }
-
-const allowTwoFactorEnrollment = false
 
 function when(value: string | null): string {
   return value ? new Date(value).toLocaleString('zh-CN', { hour12: false }) : '—'
@@ -45,7 +42,6 @@ export default function AccountSecurity() {
   useBrowserTitle('FastTunnel 云服务门户')
   const [profile, setProfile] = useState<Profile | null>(null)
   const [sessions, setSessions] = useState<SessionRow[]>([])
-  const [setup, setSetup] = useState<TotpSetup | null>(null)
   const [loading, setLoading] = useState(true)
   const [fatal, setFatal] = useState('')
   const [tick, setTick] = useState(0)
@@ -53,8 +49,6 @@ export default function AccountSecurity() {
   const [curPw, setCurPw] = useState('')
   const [newPw, setNewPw] = useState('')
   const [confirmPw, setConfirmPw] = useState('')
-  const [totpCode, setTotpCode] = useState('')
-  const [disablePw, setDisablePw] = useState('')
 
   const { busy, run } = useAction(() => setTick((value) => value + 1))
 
@@ -89,22 +83,6 @@ export default function AccountSecurity() {
     if (ok) { setCurPw(''); setNewPw(''); setConfirmPw('') }
   }
 
-  async function beginTotp() {
-    await run('生成验证器密钥', async () => { setSetup(await controlAuth.totpBegin()) })
-  }
-
-  async function confirmTotp(event: FormEvent) {
-    event.preventDefault()
-    const ok = await run('启用两步验证', async () => { await controlAuth.totpConfirm(totpCode); setSetup(null); setTotpCode('') })
-    if (ok) reload()
-  }
-
-  async function disableTotp(event: FormEvent) {
-    event.preventDefault()
-    const ok = await run('关闭两步验证', async () => { await controlAuth.totpDisable(disablePw); setDisablePw('') })
-    if (ok) reload()
-  }
-
   async function revoke(row: SessionRow) {
     const result = await prompt({ title: '下线这台设备？', body: `${briefAgent(row.userAgent)}${row.ip ? ` · ${row.ip}` : ''}，该设备需要重新登录才能继续使用。`, confirmText: '下线', danger: true })
     if (!result.ok) return
@@ -124,7 +102,7 @@ export default function AccountSecurity() {
     <div className="grid gap-6">
       <div className="grid gap-1">
         <h2 className="text-lg font-semibold tracking-tight">账号与安全</h2>
-        <Hint>管理登录凭据、两步验证与已登录的设备。这里操作的是你的云账号，与节点管理台的管理员账号不是同一套。</Hint>
+        <Hint>管理登录凭据与已登录的设备。这里操作的是你的云账号，与节点管理台的管理员账号不是同一套。</Hint>
       </div>
 
       {fatal && (
@@ -147,9 +125,6 @@ export default function AccountSecurity() {
               <div className="grid gap-1"><span className="text-xs text-muted-foreground">账号状态</span>
                 <span>{profile && <Badge tone={statusLabels[profile.status]?.tone ?? 'neutral'}>{statusLabels[profile.status]?.text ?? profile.status}</Badge>}</span>
               </div>
-              <div className="grid gap-1"><span className="text-xs text-muted-foreground">两步验证</span>
-                <span>{profile?.twoFactorEnabled ? <Badge tone="ok">已启用</Badge> : <Badge tone="info">{allowTwoFactorEnrollment ? '未启用' : '暂未开放'}</Badge>}</span>
-              </div>
             </div>
             {profile && !profile.emailConfirmed && (
               <Hint className="text-warn">邮箱尚未验证，部分功能（如创建入口）可能受限，请前往邮箱完成验证。</Hint>
@@ -168,42 +143,6 @@ export default function AccountSecurity() {
                 <Button type="submit" disabled={busy || !curPw || !newPw}>{busy ? '提交中…' : '更新密码'}</Button>
               </div>
             </form>
-          </Panel>
-
-          <Panel title="两步验证" action={<Smartphone className="size-4 text-muted-foreground" />}>
-            {profile?.twoFactorEnabled ? (
-              <div className="grid gap-3">
-                <div className="flex items-center gap-2 text-sm"><ShieldCheck className="size-4 text-primary" />登录时需要额外输入验证器动态码，账号更安全。</div>
-                <form className="flex flex-wrap items-end gap-2" onSubmit={disableTotp}>
-                  <div className="grid min-w-52 flex-1 gap-2"><Label htmlFor="off">输入当前密码以关闭</Label><Input id="off" type="password" autoComplete="current-password" value={disablePw} onChange={(e) => setDisablePw(e.target.value)} required /></div>
-                  <Button type="submit" variant="destructive" disabled={busy || !disablePw}>关闭两步验证</Button>
-                </form>
-              </div>
-            ) : !allowTwoFactorEnrollment ? (
-              <Hint>两步验证暂不开放新开通。</Hint>
-            ) : setup ? (
-              <div className="grid gap-3">
-                <Hint>用任意验证器 App（如 Google Authenticator、1Password）扫描添加：先把下面的密钥或链接导入 App，再回填 App 生成的 6 位动态码完成启用。</Hint>
-                <div className="grid gap-2">
-                  <span className="text-xs text-muted-foreground">密钥（手动输入用）</span>
-                  <CopyValue label="复制密钥" value={setup.secret} />
-                </div>
-                <div className="grid gap-2">
-                  <span className="text-xs text-muted-foreground">otpauth 链接</span>
-                  <CopyValue label="复制链接" value={setup.uri} />
-                </div>
-                <form className="flex flex-wrap items-end gap-2" onSubmit={confirmTotp}>
-                  <div className="grid min-w-40 flex-1 gap-2"><Label htmlFor="code">动态码</Label><Input id="code" inputMode="numeric" autoComplete="one-time-password" placeholder="123456" value={totpCode} onChange={(e) => setTotpCode(e.target.value)} required /></div>
-                  <Button type="submit" disabled={busy || totpCode.length < 6}>{busy ? '验证中…' : '确认启用'}</Button>
-                  <Button type="button" variant="ghost" onClick={() => { setSetup(null); setTotpCode('') }}>取消</Button>
-                </form>
-              </div>
-            ) : (
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <Hint>为账号增加一层保护：启用后每次登录都要输入验证器动态码。</Hint>
-                <Button onClick={beginTotp} disabled={busy}>{busy ? '处理中…' : '启用两步验证'}</Button>
-              </div>
-            )}
           </Panel>
 
           <Panel title="登录设备" action={<MonitorSmartphone className="size-4 text-muted-foreground" />}>

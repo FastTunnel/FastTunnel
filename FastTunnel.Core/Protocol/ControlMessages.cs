@@ -96,6 +96,12 @@ public sealed class LogMessage
 
     /// <summary>info / warn / error。</summary>
     public string Level { get; set; } = "info";
+
+    /// <summary>
+    /// 可选错误码（见 <see cref="TunnelErrors"/>）。带码且 <see cref="TunnelErrors.IsFatal"/> 为真时，
+    /// 客户端会按错误级别输出并在 CLI 下以失败退出；旧服务端不下发此字段，行为不变。
+    /// </summary>
+    public string? Code { get; set; }
 }
 
 /// <summary>Ping / Pong 载荷，仅用于观测，不参与链路状态判定。</summary>

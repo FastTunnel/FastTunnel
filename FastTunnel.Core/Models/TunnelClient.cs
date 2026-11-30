@@ -10,6 +10,7 @@ using System.Collections.Generic;
 using System.Net;
 using System.Net.WebSockets;
 using System.Text;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using FastTunnel.Core.Client;
@@ -228,8 +229,20 @@ public class TunnelClient
                     return await loginHandler.HandlerMsg(fastTunnelServer, tunnelClient, payload, cancellationToken);
 
                 case MessageType.Ping:
+                    // 回显客户端的时间戳，客户端才能算端到端 RTT；旧客户端发裸文本时退回服务端时间戳。
+                    // 两端 TickCount64 起点不同，绝不能直接用服务端自己的时钟做差值。
+                    long pongTicks = Environment.TickCount64;
+                    if (ControlProtocol.IsStructured(payload))
+                    {
+                        try
+                        {
+                            var ping = JsonSerializer.Deserialize<HeartbeatMessage>(payload, ControlProtocol.JsonOptions);
+                            if (ping != null && ping.SentAt > 0) pongTicks = ping.SentAt;
+                        }
+                        catch (JsonException) { }
+                    }
                     await webSocket.SendMessageAsync(
-                        MessageType.Pong, new HeartbeatMessage { SentAt = Environment.TickCount64 }, cancellationToken);
+                        MessageType.Pong, new HeartbeatMessage { SentAt = pongTicks }, cancellationToken);
                     return true;
 
                 case MessageType.Pong:

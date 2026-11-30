@@ -30,7 +30,7 @@ export interface GatewayAccount {
   message: string
   busy: boolean
   reload: () => void
-  signIn: (email: string, password: string, code: string) => Promise<string>
+  signIn: (email: string, password: string) => Promise<string>
   signOut: () => Promise<void>
   selectTenant: (id: string) => void
 }
@@ -94,9 +94,9 @@ export function useGatewayAccount(enabled = true): GatewayAccount {
     message,
     busy: phase === 'checking',
     reload: () => load(),
-    async signIn(email, password, code) {
+    async signIn(email, password) {
       try {
-        await controlAuth.login(email, password, code)
+        await controlAuth.login(email, password)
         await load()
         return ''
       } catch (reason) {
@@ -115,10 +115,9 @@ export function useGatewayAccount(enabled = true): GatewayAccount {
   }
 }
 
-export function SignIn({ onSubmit }: { onSubmit: (email: string, password: string, code: string) => Promise<string> }) {
+export function SignIn({ onSubmit }: { onSubmit: (email: string, password: string) => Promise<string> }) {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
-  const [code, setCode] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
 
@@ -126,7 +125,7 @@ export function SignIn({ onSubmit }: { onSubmit: (email: string, password: strin
     event.preventDefault()
     if (busy) return
     setBusy(true)
-    setError(await onSubmit(email.trim(), password, code.trim()))
+    setError(await onSubmit(email.trim(), password))
     setBusy(false)
   }
 
@@ -135,7 +134,6 @@ export function SignIn({ onSubmit }: { onSubmit: (email: string, password: strin
     <CardContent><form className="grid gap-3" onSubmit={submit}>
       <div className="grid gap-2"><Label htmlFor="control-email">邮箱</Label><Input id="control-email" type="email" autoComplete="email" placeholder="注册时填写的邮箱" value={email} onChange={(event) => setEmail(event.target.value)} required /></div>
       <div className="grid gap-2"><Label htmlFor="control-password">密码</Label><Input id="control-password" type="password" autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} required /></div>
-      <div className="grid gap-2"><Label htmlFor="control-code">两步验证码（未启用可留空）</Label><Input id="control-code" inputMode="numeric" autoComplete="one-time-password" className="w-40" value={code} onChange={(event) => setCode(event.target.value)} /></div>
       {error && <p className="text-sm text-destructive" role="alert">{error}</p>}
       <Button type="submit" disabled={busy}>{busy ? '正在登录…' : <><LogIn />登录</>}</Button>
       <p className="text-sm text-muted-foreground">还没有账号？<Link to="/register" className="underline underline-offset-4">注册</Link></p>

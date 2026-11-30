@@ -122,7 +122,6 @@ public abstract class ControlDbContext(DbContextOptions options) : DbContext(opt
             x.Property(e => e.DisplayName).HasMaxLength(200);
             x.Property(e => e.PasswordHash).HasMaxLength(512);
             x.Property(e => e.SecurityStamp).HasMaxLength(128);
-            x.Property(e => e.AuthenticatorKey).HasMaxLength(128);
             x.Property(e => e.Status).HasConversion<string>().HasMaxLength(32);
             // 唯一性建在规范化列上：原始邮箱保留用户写法，判定只看规范形式。
             x.HasIndex(e => e.NormalizedEmail).IsUnique();

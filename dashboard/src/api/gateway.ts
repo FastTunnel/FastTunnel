@@ -145,7 +145,6 @@ export interface Profile {
   displayName: string | null
   status: 'active' | 'pendingVerification' | 'locked' | 'suspended' | 'deleted'
   emailConfirmed: boolean
-  twoFactorEnabled: boolean
   activationExpiresAt: string | null
   deletionRequestedAt: string | null
 }
@@ -161,12 +160,6 @@ export interface SessionRow {
   ip: string | null
   userAgent: string | null
   current: boolean
-}
-
-/** 启用两步验证的第一步：控制面只回密钥与 otpauth URI，确认动态码后才真正生效。 */
-export interface TotpSetup {
-  secret: string
-  uri: string
 }
 
 /** 控制面的错误带机器码，页面要按码给下一步，而不是只把文案打出来。 */
@@ -198,7 +191,6 @@ export class ControlError extends Error {
       case 'idempotency_key_reuse': return '该幂等键已用于另一次提交，请刷新列表确认结果。'
       case 'no_capacity': return '暂无可承接的节点，稍后重试或联系运营扩容节点。'
       case 'csrf_failed': return '会话凭据已刷新，请重新提交一次。'
-      case 'totp_enabled': return '该账号已启用验证器，如需重设请先关闭两步验证。'
       default: return ''
     }
   }
@@ -220,7 +212,7 @@ function problem(payload: unknown, status: number): ControlError {
 }
 
 interface RequestOptions {
-  method?: 'GET' | 'POST' | 'PATCH' | 'DELETE'
+  method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
   body?: Record<string, unknown>
   query?: Record<string, string | number | undefined>
   idempotencyKey?: string
@@ -292,11 +284,11 @@ export interface VerifyEmailResult {
 
 export const controlAuth = {
   me: (signal?: AbortSignal) => send<Me>('auth/me', { signal }),
-  login: (email: string, password: string, code?: string) =>
-    send<{ accountId: string; sessionId: string; expiresAt: string }>('auth/login', { method: 'POST', anonymous: true, body: { email, password, code: code || undefined } })
+  login: (email: string, password: string) =>
+    send<{ accountId: string; sessionId: string; expiresAt: string }>('auth/login', { method: 'POST', anonymous: true, body: { email, password } })
       .then(async (value) => { resetCsrf(); await refreshCsrf(); return value }),
   register: (email: string, password: string, displayName: string) =>
-    send<{ message?: string }>('auth/register', { method: 'POST', anonymous: true, body: { email, password, displayName } }),
+    send<{ message?: string; requiresVerification?: boolean }>('auth/register', { method: 'POST', anonymous: true, body: { email, password, displayName } }),
   verifyEmail: (token: string) => send<VerifyEmailResult>('auth/verify-email', { method: 'POST', anonymous: true, body: { token } }),
   resendVerification: (email: string) =>
     send<{ message?: string }>('auth/resend-verification', { method: 'POST', anonymous: true, body: { email } }),
@@ -306,9 +298,6 @@ export const controlAuth = {
     send<void>('auth/password/change', { method: 'POST', body: { currentPassword, password } }),
   sessions: (signal?: AbortSignal) => send<{ items: SessionRow[] }>('auth/sessions', { signal }),
   revokeSession: (sessionId: string) => send<void>(`auth/sessions/${encodeURIComponent(sessionId)}`, { method: 'DELETE' }),
-  totpBegin: () => send<TotpSetup>('auth/totp/begin', { method: 'POST' }),
-  totpConfirm: (code: string) => send<{ message?: string }>('auth/totp/confirm', { method: 'POST', body: { code } }),
-  totpDisable: (password: string) => send<{ message?: string }>('auth/totp/disable', { method: 'POST', body: { password } }),
   requestDeletion: () => send<{ message?: string }>('auth/account/delete', { method: 'POST' }),
 }
 

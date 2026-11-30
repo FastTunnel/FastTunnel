@@ -36,7 +36,7 @@ public sealed class AuthController(
 
     public sealed record TokenRequest(string? Token);
 
-    public sealed record LoginRequest(string? Email, string? Password, string? Code);
+    public sealed record LoginRequest(string? Email, string? Password);
 
     public sealed record ForgotRequest(string? Email);
 
@@ -44,17 +44,13 @@ public sealed class AuthController(
 
     public sealed record ChangePasswordRequest(string? CurrentPassword, string? Password);
 
-    public sealed record TotpConfirmRequest(string? Code);
-
-    public sealed record TotpDisableRequest(string? Password);
-
     [HttpPost("register")]
     [AllowAnonymous]
     [EnableRateLimiting(RatePolicies.Register)]
     public async Task<IActionResult> Register([FromBody] RegisterRequest request, CancellationToken token)
     {
-        var message = await accounts.RegisterAsync(request.Email, request.Password, request.DisplayName, Ip, token);
-        return Accepted(new { Message = message });
+        var result = await accounts.RegisterAsync(request.Email, request.Password, request.DisplayName, Ip, token);
+        return Accepted(new { result.Message, result.RequiresVerification });
     }
 
     /// <summary>验证链接落地即开会话；链接无效、过期、已用过统一按 400 返回，前端据此引导重新申请。</summary>
@@ -92,7 +88,7 @@ public sealed class AuthController(
     [EnableRateLimiting(RatePolicies.Login)]
     public async Task<IActionResult> Login([FromBody] LoginRequest request, CancellationToken token)
     {
-        var ticket = await sessions.LoginAsync(request.Email, request.Password, request.Code, token);
+        var ticket = await sessions.LoginAsync(request.Email, request.Password, token);
         return Ok(TicketBody(ticket));
     }
 
@@ -149,28 +145,6 @@ public sealed class AuthController(
         return NoContent();
     }
 
-    [HttpPost("totp/begin")]
-    [Authorize(Policy = AuthSchemes.Any)]
-    public async Task<IActionResult> BeginTotp(CancellationToken token) =>
-        Ok(await sessions.BeginTotpAsync(new Caller(User).RequireSubject(), token));
-
-    [HttpPost("totp/confirm")]
-    [Authorize(Policy = AuthSchemes.Any)]
-    public async Task<IActionResult> ConfirmTotp([FromBody] TotpConfirmRequest request, CancellationToken token)
-    {
-        await sessions.ConfirmTotpAsync(new Caller(User).RequireSubject(), request.Code, token);
-        return Ok(new { Message = "验证器已启用" });
-    }
-
-    /// <summary>关闭 2FA 要提交口令，因此用 POST 而不是带请求体的 DELETE。</summary>
-    [HttpPost("totp/disable")]
-    [Authorize(Policy = AuthSchemes.Any)]
-    public async Task<IActionResult> DisableTotp([FromBody] TotpDisableRequest request, CancellationToken token)
-    {
-        await sessions.DisableTotpAsync(new Caller(User).RequireSubject(), request.Password, new Caller(User).SessionId, token);
-        return Ok(new { Message = "验证器已关闭，其他会话已下线" });
-    }
-
     [HttpPost("account/delete")]
     [Authorize(Policy = AuthSchemes.Any)]
     public async Task<IActionResult> RequestDeletion(CancellationToken token) =>
@@ -202,7 +176,7 @@ public sealed class AuthController(
         });
     }
 
-    /// <summary>当前账号画像：邮箱、状态、是否启用两步验证——安全页据此显示真实状态，不含任何凭据。</summary>
+    /// <summary>当前账号画像：邮箱、状态——安全页据此显示真实状态，不含任何凭据。</summary>
     [HttpGet("profile")]
     [Authorize(Policy = AuthSchemes.Any)]
     public async Task<IActionResult> Profile(CancellationToken token) =>

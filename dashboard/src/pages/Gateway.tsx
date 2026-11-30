@@ -323,7 +323,9 @@ export default function Gateway({ kind }: { kind: GatewayKind }) {
         </Select>
       </div>
       {quota && <p className="text-sm text-muted-foreground">配额 {quota.used}/{quota.limit}，还可新增 {quota.remaining} 个{quota.remaining === 0 ? '；释放不用的地址或联系运营提高配额' : ''}。</p>}
-      {!domains && !regions.some((region) => region.available) && items.length === 0 && <Alert><Info /><AlertDescription>当前没有可承接固定地址的节点或端口池已用尽。可稍后重试，或联系运营扩容节点。</AlertDescription></Alert>}
+      {!domains && !regions.some((region) => region.available) && items.length === 0 && <Alert><Info /><AlertDescription>{regions.length === 0
+        ? '当前没有可承接固定地址的节点。单节点部署请在控制面启用 SingleNode 并配置端口池；多节点部署请先注册节点。'
+        : '端口池已用尽。可释放不再使用的地址，或联系运营扩容。'}</AlertDescription></Alert>}
       <div className="min-w-0 overflow-hidden rounded-md border"><Table>
         <TableHeader><TableRow><TableHead>{title}</TableHead><TableHead>{groupLabel}</TableHead><TableHead>说明</TableHead><TableHead>资源状态</TableHead><TableHead>使用状态</TableHead><TableHead>创建日期</TableHead><TableHead><span className="sr-only">操作</span></TableHead></TableRow></TableHeader>
         <TableBody>
@@ -501,11 +503,12 @@ function GatewayDialog({ domains, type, item, quota, regions, busy, onSubmit, on
 }) {
   const [kindChoice, setKindChoice] = useState<'platform' | 'custom'>('platform')
   const [name, setName] = useState('')
-  const [region, setRegion] = useState(regions.find((row) => row.available)?.region ?? '')
+  const [region, setRegion] = useState(regions.find((row) => row.available)?.region ?? regions[0]?.region ?? '')
   const [description, setDescription] = useState(item?.description ?? '')
   const [error, setError] = useState('')
   const heading = type === 'create' ? (domains ? '新建域名' : '预留 TCP 地址') : type === 'edit' ? '编辑说明' : `释放${domains ? '域名' : '地址'}`
   const noCapacity = !domains && type === 'create' && !regions.some((row) => row.available)
+  const singleRegion = !domains && regions.length === 1 ? regions[0] : null
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -532,17 +535,23 @@ function GatewayDialog({ domains, type, item, quota, regions, busy, onSubmit, on
       {type === 'release' ? `释放 ${item?.address} 后无法找回原地址；隔离期内该地址也不会再分配给其它工作空间。`
         : type === 'edit' ? '修改列表中用于识别该资源的说明。'
         : domains ? '选择由平台托管的名称，或接入你拥有的子域名。'
-        : noCapacity ? '当前没有可承接固定地址的节点，可稍后重试或联系运营扩容。' : '平台会从所选区域的端口池分配一个固定主机名和端口。'}
+        : noCapacity ? '当前没有可承接固定地址的节点。单节点部署请在控制面配置 SingleNode 的端口池；多节点部署请联系运营。'
+        : singleRegion ? '单节点部署会从内置端口池分配一个固定主机名和端口。'
+        : '平台会从所选区域的端口池分配一个固定主机名和端口。'}
     </DialogDescription></DialogHeader>
     <form className="grid gap-4" onSubmit={submit}>
       {type === 'create' && domains && <>
         <div className="grid gap-2"><Label htmlFor="gateway-domain-type">域名类型</Label><Select value={kindChoice} onValueChange={(value) => { setKindChoice(value === 'custom' ? 'custom' : 'platform'); setError('') }}><SelectTrigger id="gateway-domain-type" className="w-full"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="platform">预留平台域名</SelectItem><SelectItem value="custom">添加自带域名</SelectItem></SelectContent></Select></div>
         <div className="grid gap-2"><Label htmlFor="gateway-name">域名</Label><div className="flex items-center gap-2"><Input id="gateway-name" value={name} onChange={(event) => setName(event.target.value)} placeholder={kindChoice === 'platform' ? 'my-app' : 'api.example.org'} required />{gatewayPreview && kindChoice === 'platform' && <span className="shrink-0 font-mono text-xs text-muted-foreground">{platformSuffix}</span>}</div></div>
       </>}
-      {type === 'create' && !domains && <div className="grid gap-2"><Label htmlFor="gateway-region">区域</Label>
-        {regions.length ? <Select value={region} onValueChange={setRegion} disabled={noCapacity}><SelectTrigger id="gateway-region" className="w-full"><SelectValue placeholder="选择区域" /></SelectTrigger><SelectContent>{regions.map((row) => <SelectItem key={row.region} value={row.region} disabled={!row.available}>{row.region} · 剩余 {row.portsFree}/{row.portsTotal} 端口{row.nodes > 1 ? ` · ${row.nodes} 个节点` : ''}</SelectItem>)}</SelectContent></Select>
+      {type === 'create' && !domains && <div className="grid gap-2"><Label htmlFor="gateway-region">{singleRegion ? '单节点' : '区域'}</Label>
+        {singleRegion
+          ? <Input id="gateway-region" value={`${singleRegion.region} · 剩余 ${singleRegion.portsFree}/${singleRegion.portsTotal} 端口`} readOnly />
+          : regions.length ? <Select value={region} onValueChange={setRegion} disabled={noCapacity}><SelectTrigger id="gateway-region" className="w-full"><SelectValue placeholder="选择区域" /></SelectTrigger><SelectContent>{regions.map((row) => <SelectItem key={row.region} value={row.region} disabled={!row.available}>{row.region} · 剩余 {row.portsFree}/{row.portsTotal} 端口{row.nodes > 1 ? ` · ${row.nodes} 个节点` : ''}</SelectItem>)}</SelectContent></Select>
           : <Input id="gateway-region" value="暂无可承接的节点" readOnly />}
-        <p className="text-sm text-muted-foreground">区域由可承接的节点决定；单区域也会显示可用性。</p>
+        <p className="text-sm text-muted-foreground">{singleRegion ? '当前只有一个承载节点，不需要选择区域。'
+          : regions.length ? '区域由可承接的节点决定；单区域也会显示可用性。'
+          : '单节点部署需在控制面启用 SingleNode 并配置端口池；多节点部署需先注册节点。'}</p>
       </div>}
       {type !== 'release' && <div className="grid gap-2"><Label htmlFor="gateway-description">说明（可选）</Label><Input id="gateway-description" maxLength={160} value={description} onChange={(event) => setDescription(event.target.value)} /></div>}
       {type === 'create' && quota && <p className="text-sm text-muted-foreground">配额 {quota.used}/{quota.limit}，本次占用 1 个{quota.remaining === 0 ? '；已用满，提交会被拒绝' : ''}。</p>}

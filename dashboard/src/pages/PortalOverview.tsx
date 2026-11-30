@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { AlertTriangle, ArrowUpRight, Cable, Gauge, Globe2 } from 'lucide-react'
+import { AlertTriangle, ArrowUpRight, Cable, Gauge, Globe2, Network } from 'lucide-react'
 import { ControlError, gatewayApi, gatewayPreview, listOperations } from '@/api/gateway'
 import type { AddressRow, DomainRow, OperationRow, Quota, RegionInfo } from '@/api/gateway'
 import { AccountBar, useAccount } from '@/components/ControlAccount'
@@ -145,6 +145,21 @@ export default function PortalOverview() {
       ) : (
         <Stats items={stats} />
       )}
+
+      <Panel title="P2P 私网" action={<span className="flex flex-wrap gap-1"><Button variant="ghost" size="sm" asChild><Link to="/p2p">使用指南 <ArrowUpRight /></Link></Button><Button variant="ghost" size="sm" asChild><Link to="/p2p/l3">L3 组网 <ArrowUpRight /></Link></Button></span>}>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="grid min-w-0 gap-2">
+            <Hint>
+              <Network className="mr-1 inline-block size-3.5 align-text-bottom" />
+              公网入口把网站分享给外人；P2P 把自己的两台设备直接连通（SSH、远程桌面、NAS），不占域名和公网端口。默认隔离，授权后才可达。
+            </Hint>
+            <p className="text-xs text-muted-foreground">签发入网码 → 客户端入网 → 服务端授权 → 访客访问；另有可选 L3 虚拟网卡组网，按虚拟 IP / <span className="font-mono">.ft</span> 域名直达。</p>
+          </div>
+          <Badge tone={gatewayPreview || account.tenant?.p2pEnabled ? 'ok' : 'warn'}>
+            {gatewayPreview || account.tenant?.p2pEnabled ? '已开通' : '未开通'}
+          </Badge>
+        </div>
+      </Panel>
 
       <div className="grid gap-6 lg:grid-cols-2">
         <Panel title="配额用量" action={<Gauge className="size-4 text-muted-foreground" />}>

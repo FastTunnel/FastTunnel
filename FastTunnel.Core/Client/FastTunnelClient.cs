@@ -8,6 +8,7 @@ using System;
 using System.Buffers;
 using System.Net.WebSockets;
 using System.Text;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using FastTunnel.Core.Config;
@@ -76,6 +77,12 @@ public class FastTunnelClient : IFastTunnelClient
 
     /// <summary>Raised when a connection attempt fails before the next retry.</summary>
     public event Action? ConnectionFailed;
+
+    /// <summary>控制面登录报文已发出，终端状态面板据此显示 online。</summary>
+    public event Action? Connected;
+
+    /// <summary>心跳回显测得的端到端延迟。</summary>
+    public event Action<TimeSpan>? LatencyMeasured;
 
     public FastTunnelClient(
         ILogger<FastTunnelClient> logger,
@@ -184,6 +191,7 @@ public class FastTunnelClient : IFastTunnelClient
 
         // 登录
         await socket.SendCmdAsync(MessageType.LogIn, logMsg, cancellationToken);
+        Connected?.Invoke();
     }
 
     protected virtual string GetLoginMsg(CancellationToken cancellationToken)
@@ -322,6 +330,26 @@ public class FastTunnelClient : IFastTunnelClient
     }
 
     /// <summary>
+    /// 服务端回显的是客户端 Ping 里的时间戳。TickCount64 会回绕，用 unchecked 差值并只接受
+    /// 合理区间；旧服务端回自己的时钟时差值离谱，直接忽略，状态面板显示 "-"。
+    /// </summary>
+    private void TryMeasureLatency(string payload)
+    {
+        if (!ControlProtocol.IsStructured(payload)) return;
+        try
+        {
+            var pong = JsonSerializer.Deserialize<HeartbeatMessage>(payload, ControlProtocol.JsonOptions);
+            if (pong == null || pong.SentAt <= 0) return;
+            var elapsed = unchecked(Environment.TickCount64 - pong.SentAt);
+            if (elapsed is >= 0 and < 60_000)
+            {
+                LatencyMeasured?.Invoke(TimeSpan.FromMilliseconds(elapsed));
+            }
+        }
+        catch (JsonException) { }
+    }
+
+    /// <summary>
     /// 定时发送 Ping。发送失败或连接关闭即结束，交由 StartAsync 触发重连，
     /// 避免 NAT 静默回收连接后客户端长时间无感知。
     /// </summary>
@@ -396,6 +424,7 @@ public class FastTunnelClient : IFastTunnelClient
                     break;
 
                 case MessageType.Pong:
+                    TryMeasureLatency(content);
                     break;
 
                 default:

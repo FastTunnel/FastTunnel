@@ -34,7 +34,8 @@ public static class ServicesExtensions
 
     public static void AddFastTunnelClient(this IServiceCollection services)
     {
-        services.AddTransient<IFastTunnelClient, FastTunnelClient>()
+        // 客户端持有唯一的 WebSocket 与重连状态，必须是单例；终端状态面板也依赖拿到同一个实例订阅事件。
+        services.AddSingleton<IFastTunnelClient, FastTunnelClient>()
             .AddSingleton<LogHandler>()
             .AddSingleton<SwapHandler>();
 

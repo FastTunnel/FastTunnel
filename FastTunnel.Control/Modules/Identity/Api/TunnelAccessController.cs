@@ -42,44 +42,14 @@ public sealed class TunnelAccessController(
         var id = KeyId(tenant.Id);
         var key = await db.AuthKeys.AsNoTracking().SingleOrDefaultAsync(k => k.Id == id, token);
         Response.Headers.CacheControl = "no-store";
-        return Ok(new { available = TrySettings(out _, out _), active = key?.IsUsable(clock.UtcNow) == true,
-            port = tenant.ClientLocalPort });
+        return Ok(new { available = TrySettings(out _, out _), active = key?.IsUsable(clock.UtcNow) == true });
     }
 
     /// <summary>
-    /// 门户保存「这个工作空间的客户端该转发哪个本机端口」。端口记在服务端而不是电脑上，
-    /// 客户端才可能在打开的瞬间自己起隧道；留空等于回到手工填端口的老用法。
-    /// </summary>
-    [Authorize(Policy = AuthSchemes.Any)]
-    [HttpPut("v1/tenants/{tenantId}/tunnel-access/config")]
-    [EnableRateLimiting(RatePolicies.Write)]
-    public async Task<IActionResult> SaveConfig(string tenantId, [FromBody] ConfigDraft draft, CancellationToken token)
-    {
-        if (draft.Port is not { } port || port is < 1 or > 65535)
-        {
-            throw ControlException.Validation("本地端口要是 1 到 65535 之间的整数");
-        }
-        var tenant = await RequireOwnerAsync(tenantId);
-        if (tenant.ClientLocalPort == port)
-        {
-            return Ok(new { port });
-        }
-        tenant.ClientLocalPort = port;
-        audit.Record("tunnel_access.config", tenant.Id, "tenant", tenant.Id, new { port });
-        try
-        {
-            await db.SaveChangesAsync(token);
-        }
-        catch (DbUpdateConcurrencyException)
-        {
-            throw ControlException.Conflict("tunnel_access_changed", "配置已被其他操作修改，请重试");
-        }
-        return Ok(new { port });
-    }
-
-    /// <summary>
-    /// 桌面客户端取服务端保存的发布配置。这条通道只认接入令牌本身（按摘要查表），
-    /// 不让它进控制面的凭据体系：那类令牌的用途是连节点转发流量，不该拿到任何管理台身份。
+    /// 客户端登录后取服务端已就绪的配置：工作空间名与可发布的域名标签。域名归服务端管，
+    /// 本机端口归命令行管（ngrok 式 <c>http &lt;本地端口&gt;</c>），这里刻意不回端口。
+    /// 这条通道只认接入令牌本身（按摘要查表），不让它进控制面的凭据体系：
+    /// 那类令牌的用途是连节点转发流量，不该拿到任何管理台身份。
     /// </summary>
     [AllowAnonymous]
     [HttpPost("v1/tunnel-access/config")]
@@ -104,8 +74,9 @@ public sealed class TunnelAccessController(
         {
             return Unauthorized(new { code = "access_token_invalid", message = "接入令牌无效，请在客户端重新登录" });
         }
-        return Ok(new { workspace = tenant.Name, port = tenant.ClientLocalPort });
+        return Ok(await ProfileAsync(tenant, token));
     }
+
 
     [Authorize(Policy = AuthSchemes.Any)]
     [HttpPost("v1/tenants/{tenantId}/tunnel-access")]
@@ -293,15 +264,18 @@ public sealed class TunnelAccessController(
         await db.SaveChangesAsync(token);
         // workspace 与令牌一起回：门户右上角显示的就是工作空间名，客户端不报身份的话，
         // 用户拿 A 账号的令牌配 B 账号的门户页面，只会把「离线」当成故障。
-        // 端口也一起回，登录确认完的那一次启动就不用再等一次配置请求。
-        return Ok(new { token = secret, agentUrl, workspace = tenant.Name, port = tenant.ClientLocalPort });
+        // 域名列表一起回：不写 --domain 的发布落在开发域名上，客户端开多路隧道时也从这里挑标签。
+        var profile = await ProfileAsync(tenant, token);
+        return Ok(new
+        {
+            token = secret, agentUrl, workspace = profile.Workspace,
+            root = profile.Root, hosts = profile.Hosts, reserved = profile.Reserved,
+        });
     }
 
     public sealed record ResolveRequest(string? Digest);
 
     public sealed record PairingRequest(string? Pairing);
-
-    public sealed record ConfigDraft(int? Port);
 
     public sealed record AccessCredential(string? Token);
 
@@ -357,6 +331,41 @@ public sealed class TunnelAccessController(
         }
         return challenge;
     }
+
+    /// <summary>
+    /// 工作空间可用的公网子域名标签，与 <c>internal/tunnel-access/resolve</c> 的 hosts 同一口径：
+    /// 客户端一条 <c>http 3000</c> 不带标签时节点就落在开发域名上，带标签时只能落在这里列出的域名里。
+    /// 只给标签不给完整域名：节点是按 <c>${SubDomain}.${WebDomain}</c> 拼的，标签才是客户端要填的那一段。
+    /// 自带域名（BringYourOwn）不在列表里，它走的是 WWW 声明与 DNS 归属验证，不是这条简单通道。
+    /// </summary>
+    private async Task<ClientTunnelProfile> ProfileAsync(Tenant tenant, CancellationToken token)
+    {
+        var root = options.Gateway.EdgeDomain?.Trim().TrimStart('.').ToLowerInvariant();
+        var suffix = string.IsNullOrEmpty(root) ? null : "." + root;
+        var rows = await db.DomainReservations.AsNoTracking().Where(d => d.TenantId == tenant.Id
+            && d.Kind != DomainKind.BringYourOwn
+            && (d.State == DomainResourceState.Available || d.State == DomainResourceState.PendingIssuance))
+            // 枚举顺序即优先级：开发域名排在最前，客户端默认落点就是它。
+            .OrderBy(d => d.Kind).ThenBy(d => d.Hostname)
+            .Select(d => new { d.Hostname, d.Kind }).ToArrayAsync(token);
+        if (suffix is null)
+        {
+            return new ClientTunnelProfile(tenant.Name, null, [], null);
+        }
+        var labels = rows.Where(d => d.Hostname.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
+            .Select(d => d.Hostname[..^suffix.Length]).ToArray();
+        var reserved = rows.FirstOrDefault(d => d.Kind == DomainKind.Development
+            && d.Hostname.EndsWith(suffix, StringComparison.OrdinalIgnoreCase));
+        return new ClientTunnelProfile(tenant.Name, root, labels, reserved is null
+            ? null
+            : reserved.Hostname[..^suffix.Length]);
+    }
+
+    /// <param name="Workspace">工作空间名，客户端用它证明「这条令牌属于哪个门户」。</param>
+    /// <param name="Root">平台公网根域，公网地址 = <c>标签.Root</c>。</param>
+    /// <param name="Hosts">该工作空间已预留、客户端可用的子域名标签。</param>
+    /// <param name="Reserved">默认落点标签（开发域名），门户没预留时为 null。</param>
+    public sealed record ClientTunnelProfile(string Workspace, string? Root, string[] Hosts, string? Reserved);
 
     private async Task<Tenant> RequireOwnerAsync(string tenantId)
     {

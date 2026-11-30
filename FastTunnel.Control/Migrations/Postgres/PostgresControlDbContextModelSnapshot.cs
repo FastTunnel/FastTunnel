@@ -569,11 +569,6 @@ namespace FastTunnel.Control.Migrations.Postgres
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("activation_expires_at");
 
-                    b.Property<string>("AuthenticatorKey")
-                        .HasMaxLength(128)
-                        .HasColumnType("character varying(128)")
-                        .HasColumnName("authenticator_key");
-
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("created_at");
@@ -634,10 +629,6 @@ namespace FastTunnel.Control.Migrations.Postgres
                         .HasMaxLength(32)
                         .HasColumnType("character varying(32)")
                         .HasColumnName("status");
-
-                    b.Property<bool>("TwoFactorEnabled")
-                        .HasColumnType("boolean")
-                        .HasColumnName("two_factor_enabled");
 
                     b.Property<long>("Version")
                         .IsConcurrencyToken()
@@ -721,10 +712,6 @@ namespace FastTunnel.Control.Migrations.Postgres
                         .HasMaxLength(64)
                         .HasColumnType("character varying(64)")
                         .HasColumnName("cidr");
-
-                    b.Property<int?>("ClientLocalPort")
-                        .HasColumnType("integer")
-                        .HasColumnName("client_local_port");
 
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp with time zone")

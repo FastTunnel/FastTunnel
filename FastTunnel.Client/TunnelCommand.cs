@@ -10,6 +10,8 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using FastTunnel.Core.Extensions;
+using FastTunnel.Core.Handlers.Client;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Hosting;
 using Serilog;
@@ -172,17 +174,49 @@ internal static class TunnelCommand
         try
         {
             using var host = new HostBuilder()
-                .UseSerilog((_, configuration) => configuration
-                    .MinimumLevel.Information()
-                    .Enrich.FromLogContext()
-                    .WriteTo.Console())
+                .UseSerilog((_, configuration) =>
+                {
+                    configuration.MinimumLevel.Information().Enrich.FromLogContext();
+                    if (StatusDashboard.Enabled)
+                    {
+                        configuration.WriteTo.Sink(new DashboardSink());
+                    }
+                    else
+                    {
+                        configuration.WriteTo.Console();
+                    }
+                })
                 .ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(dict))
                 .ConfigureServices((context, services) =>
                     services.AddFastTunnelClient(context.Configuration.GetSection("FastTunnel")))
                 .Build();
 
+            // 服务端判定域名未注册等致命错误时，ngrok 式失败退出：不再挂着一条没有映射的连接。
+            // 只在 CLI 进程订阅这个事件；桌面端复用 Core 的同一套日志，但有自己的 Rejected 流程。
+            var fatal = false;
+            var lifetime = host.Services.GetRequiredService<IHostApplicationLifetime>();
+            host.Services.GetRequiredService<LogHandler>().FatalErrorReceived += _ =>
+            {
+                fatal = true;
+                lifetime.StopApplication();
+            };
+
             // 默认 ConsoleLifetime：Ctrl+C / SIGINT 触发优雅停止，隧道随进程退出被服务端摘除。
-            host.Run();
+            var dashboard = StatusDashboard.Attach(host.Services);
+            try
+            {
+                host.Run();
+            }
+            finally
+            {
+                dashboard?.Stop();
+            }
+
+            if (fatal)
+            {
+                Console.Error.WriteLine("隧道启动失败，请按上面的错误提示修正后重试。");
+                return 1;
+            }
             return 0;
         }
         catch (Exception ex)
@@ -401,37 +435,55 @@ internal static class TunnelCommand
     private static bool TryPort(string value, out int port)
         => int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out port) && port is >= 1 and <= 65535;
 
-    internal static void PrintGeneralHelp()
-    {
-        Console.WriteLine("FastTunnel 客户端（ngrok 式傻瓜用法）");
-        Console.WriteLine("  login <https://节点:端口> <接入令牌> [证书指纹]   一次性保存接入凭据");
-        Console.WriteLine("  http  <本地端口> [--domain 标签] [--addr 内网IP]  开一条 Web 隧道，不写标签就随机分配");
-        Console.WriteLine("  tcp   <公网端口:本地端口> [--addr 内网IP]         开一条 TCP 隧道");
-        Console.WriteLine("  udp   <公网端口:本地端口> [--addr 内网IP]         开一条 UDP 隧道");
-        Console.WriteLine("  p2p-enroll <节点> <入网码> [指纹]                用入网码注册到台账（P2P）");
-        Console.WriteLine("  p2p-pair                                         无服务端的 P2P 手动配对向导");
-        Console.WriteLine("不带参数运行则按 appsettings.json / fasttunnel.json 启动常驻客户端。");
-    }
+    internal static void PrintGeneralHelp() => Cli.PrintGeneralHelp();
 
-    private static void PrintLoginHelp()
+    internal static void PrintLoginHelp()
     {
         Console.WriteLine("一次性保存接入凭据（仿 ngrok config add-authtoken）。");
         Console.WriteLine("  login <https://节点:端口> <接入令牌> [证书 SHA-256 指纹]");
         Console.WriteLine($"成功后写入 {CredentialFileName}，之后直接 http / tcp 开隧道即可。");
     }
 
-    private static void PrintHttpHelp()
+    internal static void PrintHttpHelp()
     {
         Console.WriteLine("开一条 Web 隧道：把本机 HTTP 服务映射到公网子域名。");
         Console.WriteLine("  http <本地端口> [--domain 子域标签或自带域名] [--addr 内网IP，默认 127.0.0.1]");
         Console.WriteLine("不给 --domain 时使用云工作空间的开发域名，自托管节点使用随机标签。连接成功后打印公网地址。");
     }
 
-    private static void PrintPortHelp(bool udp)
+    internal static void PrintPortHelp(bool udp)
     {
         var name = udp ? "udp" : "tcp";
         Console.WriteLine($"开一条 {(udp ? "UDP" : "TCP")} 隧道：把公网端口转到本机端口。");
         Console.WriteLine($"  {name} <公网端口:本地端口> [--addr 内网IP，默认 127.0.0.1]");
         Console.WriteLine("公网端口需落在服务端放行的端口范围内。");
+    }
+
+    /// <summary>config 命令：只显示本机凭据状态，绝不回显令牌或入网码。</summary>
+    internal static int Config()
+    {
+        var found = PrintCredential(CredentialFileName, "login")
+            | PrintCredential(PeerEnrollCommand.CredentialFileName, "p2p-enroll");
+        Console.WriteLine($"配置文件：appsettings.json（{Path.GetFullPath("appsettings.json")}）");
+        Console.WriteLine(found
+            ? "优先级：appsettings.json > 凭据文件。删除对应凭据文件即可撤销本机登录。"
+            : "还没有本机凭据。先运行 login <节点> <令牌> 或 p2p-enroll <节点> <入网码>。");
+        return 0;
+    }
+
+    private static bool PrintCredential(string file, string label)
+    {
+        var values = ReadFlattened(file);
+        if (values == null || !HasServerAndToken(values))
+        {
+            Console.WriteLine($"{label}：未配置（{Path.GetFullPath(file)}）");
+            return false;
+        }
+
+        var addr = values.GetValueOrDefault("FastTunnel:Server:ServerAddr");
+        var port = values.GetValueOrDefault("FastTunnel:Server:ServerPort");
+        var protocol = values.GetValueOrDefault("FastTunnel:Server:Protocol");
+        Console.WriteLine($"{label}：已配置（{Path.GetFullPath(file)}）  {protocol}://{addr}:{port}");
+        return true;
     }
 }

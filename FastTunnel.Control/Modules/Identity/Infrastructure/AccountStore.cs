@@ -30,8 +30,6 @@ public sealed class AccountStore(ControlDbContext db) :
     IUserEmailStore<Account>,
     IUserPasswordStore<Account>,
     IUserSecurityStampStore<Account>,
-    IUserTwoFactorStore<Account>,
-    IUserAuthenticatorKeyStore<Account>,
     IUserLockoutStore<Account>
 {
     private static readonly IdentityErrorDescriber Describer = new();
@@ -140,22 +138,6 @@ public sealed class AccountStore(ControlDbContext db) :
     }
 
     public Task<string?> GetSecurityStampAsync(Account user, CancellationToken token = default) => Task.FromResult(user.SecurityStamp);
-
-    public Task SetTwoFactorEnabledAsync(Account user, bool enabled, CancellationToken token = default)
-    {
-        user.TwoFactorEnabled = enabled;
-        return Task.CompletedTask;
-    }
-
-    public Task<bool> GetTwoFactorEnabledAsync(Account user, CancellationToken token = default) => Task.FromResult(user.TwoFactorEnabled);
-
-    public Task SetAuthenticatorKeyAsync(Account user, string key, CancellationToken token = default)
-    {
-        user.AuthenticatorKey = key;
-        return Task.CompletedTask;
-    }
-
-    public Task<string?> GetAuthenticatorKeyAsync(Account user, CancellationToken token = default) => Task.FromResult(user.AuthenticatorKey);
 
     public Task<DateTimeOffset?> GetLockoutEndDateAsync(Account user, CancellationToken token = default) =>
         Task.FromResult<DateTimeOffset?>(user.LockoutEnd is null ? null : new DateTimeOffset(DateTime.SpecifyKind(user.LockoutEnd.Value, DateTimeKind.Utc)));

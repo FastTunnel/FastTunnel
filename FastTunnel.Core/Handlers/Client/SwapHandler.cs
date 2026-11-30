@@ -16,6 +16,7 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using FastTunnel.Core.Client;
+using FastTunnel.Core.Forwarder;
 using FastTunnel.Core.Forwarder.Streams;
 using FastTunnel.Core.Mux;
 using FastTunnel.Core.Protocol;
@@ -38,12 +39,18 @@ public class SwapHandler : IClientHandler
 
     public int SwapCount = 0;
 
+    /// <summary>一条转发刚被接受/结束，终端状态面板据此统计连接数。</summary>
+    public event Action? ConnectionStarted;
+
+    public event Action? ConnectionEnded;
+
     public async Task HandlerMsgAsync(FastTunnelClient cleint, string msg, CancellationToken cancellationToken)
     {
         string requestId = null;
         try
         {
             Interlocked.Increment(ref SwapCount);
+            ConnectionStarted?.Invoke();
 
             // 新版 JSON 与旧版竖线文本统一在这里解析，服务端降级下发时同样可用。
             var request = ControlProtocol.ParseSwapRequest(msg);
@@ -64,6 +71,7 @@ public class SwapHandler : IClientHandler
         finally
         {
             Interlocked.Decrement(ref SwapCount);
+            ConnectionEnded?.Invoke();
             if (_logger.IsEnabled(LogLevel.Debug))
             {
                 _logger.LogDebug("========Swap End:{RequestId} {SwapCount}==========", requestId, SwapCount);
@@ -84,40 +92,81 @@ public class SwapHandler : IClientHandler
             return;
         }
 
-        using var localStream = await createLocal(request.Id, request.Host, request.Port, cancellationToken);
-
-        // 使用一个与双向拷贝联动的 CTS，任一方向结束后立即取消另一方向，避免半关闭后空转。
-        using var swapCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-
-        // MuxStream 同时是 IDuplexPipe：直接拿管道做搬运，绕开 Stream.CopyToAsync 的
-        // 81920 字节中转缓冲与随之而来的二次拷贝（这条路径在大文件下载时是纯浪费）。
-        if (serverStream is MuxStream mux)
+        var localStream = await ConnectLocalOrWriteErrorAsync(request, serverStream, cancellationToken);
+        if (localStream is null)
         {
-            var downstream = mux.Input.CopyToAsync(localStream, swapCts.Token);
-            var upstream = PipePumps.StreamToPipeAsync(localStream, mux.Output, swapCts.Token);
+            // 已沿隧道写回 502 错误页，结束即可；HandlerMsgAsync 会关闭隧道流。
+            return;
+        }
+
+        using (localStream)
+        {
+            // 使用一个与双向拷贝联动的 CTS，任一方向结束后立即取消另一方向，避免半关闭后空转。
+            using var swapCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+
+            // MuxStream 同时是 IDuplexPipe：直接拿管道做搬运，绕开 Stream.CopyToAsync 的
+            // 81920 字节中转缓冲与随之而来的二次拷贝（这条路径在大文件下载时是纯浪费）。
+            if (serverStream is MuxStream mux)
+            {
+                var downstream = mux.Input.CopyToAsync(localStream, swapCts.Token);
+                var upstream = PipePumps.StreamToPipeAsync(localStream, mux.Output, swapCts.Token);
+
+                try
+                {
+                    await Task.WhenAny(downstream, upstream);
+                }
+                finally
+                {
+                    swapCts.Cancel();
+                }
+
+                return;
+            }
+
+            var taskX = serverStream.CopyToAsync(localStream, swapCts.Token);
+            var taskY = localStream.CopyToAsync(serverStream, swapCts.Token);
 
             try
             {
-                await Task.WhenAny(downstream, upstream);
+                await Task.WhenAny(taskX, taskY);
             }
             finally
             {
                 swapCts.Cancel();
             }
-
-            return;
         }
+    }
 
-        var taskX = serverStream.CopyToAsync(localStream, swapCts.Token);
-        var taskY = localStream.CopyToAsync(serverStream, swapCts.Token);
-
+    /// <summary>
+    /// 连不上内网目标时不要静默关掉隧道流：沿已建立的流写回一个 502 页面，
+    /// 让公网访客看到和 ngrok 一样可执行的提示。返回 null 表示错误页已处理，
+    /// 调用方无需继续桥接。取消中的连接不写，避免误把取消当成服务不可用。
+    /// </summary>
+    private async Task<Stream?> ConnectLocalOrWriteErrorAsync(
+        SwapRequest request, Stream serverStream, CancellationToken cancellationToken)
+    {
         try
         {
-            await Task.WhenAny(taskX, taskY);
+            return await createLocal(request.Id, request.Host, request.Port, cancellationToken);
         }
-        finally
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {
-            swapCts.Cancel();
+            var target = ControlProtocol.FormatAddress(request);
+            _logger.LogError(ex, "{UpstreamError}", TunnelErrors.UpstreamUnavailableText(target));
+
+            try
+            {
+                await serverStream.WriteAsync(
+                    UpstreamUnavailablePage.RenderHttpResponse(target), cancellationToken);
+                await serverStream.FlushAsync(cancellationToken);
+            }
+            catch (Exception writeEx)
+            {
+                // 访客已断开时写回失败属于正常竞态，保留 debug 日志即可。
+                _logger.LogDebug(writeEx, "[Swap]写入上游不可用错误页失败 {RequestId}", request.Id);
+            }
+
+            return null;
         }
     }
 

@@ -7,9 +7,12 @@ using System.Net.Http.Json;
 using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
+using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
+using Avalonia.Layout;
 using Avalonia.Threading;
 using FastTunnel.Core.Config;
 
@@ -23,6 +26,9 @@ public sealed partial class MainWindow : Window
         : "https://ft.datawalk.cn";
     private static readonly HttpClient Api = new();
     private readonly SuiDaoServer agent = new() { ServerAddr = "agent.ft.datawalk.cn", ServerPort = 443 };
+    private readonly List<TunnelRow> rows = [];
+    private readonly Dictionary<int, Uri> published = [];
+    private readonly List<string> skips = [];
     private string? savedToken;
     private string? savedAccount;
     private TunnelSession? session;
@@ -32,7 +38,10 @@ public sealed partial class MainWindow : Window
     private string? pairingLink;
     private string? pairingMessage;
     private CancellationTokenSource? pairingLoop;
-    private bool configuredByServer;
+    private HostOption[] hosts = [];
+    private string? rootDomain;
+    private string? reservedLabel;
+    private int settled;
 
     public MainWindow()
     {
@@ -46,54 +55,70 @@ public sealed partial class MainWindow : Window
         {
             pairingMessage = "读取已保存的令牌失败，请重新登录。";
         }
-        // 身份标签只影响提示文案，读不到就退回不报身份，不能让一次 IO 失败把已保存的令牌判成没登录。
-        try
-        {
-            savedAccount = CredentialStore.ReadAccount();
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-        {
-        }
+
+        foreach (var draft in TunnelStore.Read())
+            rows.Add(new TunnelRow(draft));
+        if (rows.Count == 0)
+            rows.Add(new TunnelRow(new TunnelDraft(null, 3000)));
+        RebuildRows();
         Opened += OnWindowOpened;
         UpdateControls();
     }
 
     /// <summary>
-    /// 窗口一出来就向门户要这个工作空间的发布配置，拿到端口直接开始转发：
-    /// 用户在这里要做的只有「登录」，端口是门户里的服务端配置，不是要在电脑上判断的事。
+    /// 窗口一出来就问门户要这个工作空间预留的域名，把可选落点填进下拉框。
+    /// 域名归服务端管，本机端口归这台电脑定（等同于命令行的 <c>http &lt;本地端口&gt;</c>），
+    /// 所以这里只报落点，不替用户决定要转发哪个端口。
     /// </summary>
     private async void OnWindowOpened(object? sender, EventArgs e)
     {
-        if (savedToken is not { Length: > 0 } token || session is not null)
+        if (savedToken is not { Length: > 0 } token)
             return;
 
         var profile = await ReadProfileAsync(token);
         if (profile is null)
         {
-            // 门户没答上来（离线、版本旧、令牌被撤销）时不自动开隧道，但界面要交代为什么停在手工模式。
-            SetStatus("未启动", "没能读到门户的端口配置。可以手填端口点「启动」，或在门户「快速上手」里保存端口。");
+            // 门户没答上来（离线、版本旧、令牌被撤销）只是少一行域名落点，本机端口照样能发布。
+            SetStatus("未启动", "没能连上门户，读不到预留域名。填好本机端口点「启动」仍然可以试。");
             UpdateControls();
             return;
         }
-        ApplyProfile(profile, token);
+        ApplyProfile(profile);
     }
 
-    private sealed record TunnelProfile(string? Workspace, int? Port);
+    private sealed record TunnelProfile(string? Workspace, string? Root, string[] Hosts, string? Reserved);
+
+    /// <summary>公网下拉项：<see cref="Display"/> 给人看，<see cref="Label"/> 才是发给节点的子域名标签。</summary>
+    private sealed record HostOption(string Label, string? Root)
+    {
+        public override string ToString() => string.IsNullOrEmpty(Label)
+            ? "（未预留域名）"
+            : Root is { Length: > 0 } root ? $"{Label}.{root}" : Label;
+    }
 
     /// <summary>
-    /// 门户字段由服务端版本决定，缺字段与 null 都按「没配置」处理：
-    /// JsonElement 对 null 调 TryGetInt32 会直接抛，不判 ValueKind 会让客户端一打开就崩。
+    /// 门户字段由服务端版本决定，缺字段与 null 都按「没配好」处理：
+    /// JsonElement 对 null 调取值会直接抛，不判 ValueKind 会让客户端一打开就崩。
     /// </summary>
     private static TunnelProfile ReadProfile(JsonElement root)
     {
-        var workspace = root.TryGetProperty("workspace", out var name) && name.ValueKind == JsonValueKind.String
-            ? name.GetString()
-            : null;
-        int? port = root.TryGetProperty("port", out var value) && value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var number) && number is >= 1 and <= 65535
-            ? number
-            : null;
-        return new TunnelProfile(workspace, port);
+        var workspace = ReadString(root, "workspace");
+        var platformRoot = ReadString(root, "root");
+        var reserved = ReadString(root, "reserved");
+        var labels = root.TryGetProperty("hosts", out var value) && value.ValueKind == JsonValueKind.Array
+            ? value.EnumerateArray().Where(h => h.ValueKind == JsonValueKind.String).Select(h => h.GetString()!).ToArray()
+            : [];
+        // 旧门户只回 domain（完整域名），这里当一条预留域名用，别让老版门户把客户端判成没登录。
+        if (labels.Length == 0 && ReadString(root, "domain") is { } legacy)
+        {
+            labels = [legacy];
+            reserved ??= legacy;
+        }
+        return new TunnelProfile(workspace, platformRoot, labels, reserved);
     }
+
+    private static string? ReadString(JsonElement root, string name) =>
+        root.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
 
     private static async Task<TunnelProfile?> ReadProfileAsync(string token)
     {
@@ -111,8 +136,8 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    /// <summary>配对兑换与服务端配置共用这一条：身份与端口都写进界面，端口存在就直接开跑。</summary>
-    private void ApplyProfile(TunnelProfile profile, string token)
+    /// <summary>配对兑换与打开时的配置读取共用这一条：身份与可选域名都写进界面。</summary>
+    private void ApplyProfile(TunnelProfile profile)
     {
         var name = profile.Workspace?.Trim();
         if (!string.Equals(name, savedAccount, StringComparison.Ordinal))
@@ -127,31 +152,146 @@ public sealed partial class MainWindow : Window
             {
             }
         }
-        configuredByServer = profile.Port is not null;
-        if (configuredByServer)
-            PortBox.Text = profile.Port!.Value.ToString(CultureInfo.InvariantCulture);
+        var reserved = profile.Reserved?.Trim();
+        reservedLabel = string.IsNullOrEmpty(reserved) ? null : reserved;
+        rootDomain = profile.Root?.Trim();
+        hosts = [.. profile.Hosts.Select(label => new HostOption(label, rootDomain))];
+        if (hosts.Length == 0)
+            hosts = [new HostOption(string.Empty, rootDomain)];
+        RebuildRows();
         UpdateControls();
-        if (configuredByServer)
-            Start(token);
     }
 
     private void InputChanged(object? sender, TextChangedEventArgs e)
     {
         // XAML can raise TextChanged before all named controls are assigned.
-        if (SignInButton is not null)
+        if (StartButton is not null)
+        {
+            SaveRows();
             UpdateControls();
+        }
     }
 
-    private bool TryGetPort(out int port) =>
-        int.TryParse(PortBox.Text, NumberStyles.None, CultureInfo.InvariantCulture, out port)
+    private void HostChanged(object? sender, SelectionChangedEventArgs e)
+    {
+        if (StartButton is null)
+            return;
+        SaveRows();
+        UpdateControls();
+    }
+
+    private bool TryGetPort(TextBox box, out int port) =>
+        int.TryParse(box.Text, NumberStyles.None, CultureInfo.InvariantCulture, out port)
         && port is >= 1 and <= 65535;
+
+    /// <summary>当前界面上的隧道清单（含还没填完整的行），用于落盘。</summary>
+    private List<TunnelDraft> CurrentDrafts() =>
+        [.. rows.Select(row => new TunnelDraft(row.Host.SelectedItem is HostOption option && option.Label.Length > 0 ? option.Label : reservedLabel,
+            TryGetPort(row.PortBox, out var port) ? port : 0))];
+
+    /// <summary>能真正发布的行：端口填全、且不和其它行撞同一个本机端口。</summary>
+    private List<TunnelDraft> ReadyDrafts()
+    {
+        var seen = new HashSet<int>();
+        return [.. rows.Select(row => (row, port: TryGetPort(row.PortBox, out var p) ? p : 0))
+            .Where(x => x.port > 0 && seen.Add(x.port)).Select(x => new TunnelDraft(
+                x.row.Host.SelectedItem is HostOption option && option.Label.Length > 0 ? option.Label : reservedLabel, x.port))];
+    }
+
+    private void SaveRows()
+    {
+        try
+        {
+            TunnelStore.Save(CurrentDrafts());
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            // 清单存不下去不影响这次发布，下次打开要重填而已。
+        }
+    }
+
+    private void RebuildRows()
+    {
+        TunnelList.Children.Clear();
+        for (var i = 0; i < rows.Count; i++)
+        {
+            var row = rows[i];
+            var host = new ComboBox
+            {
+                ItemsSource = hosts,
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+            };
+            host.SelectionChanged += HostChanged;
+            var port = new TextBox
+            {
+                Text = row.Port > 0 ? row.Port.ToString(CultureInfo.InvariantCulture) : string.Empty,
+                MaxLength = 5,
+                Watermark = "3000",
+            };
+            port.SetValue(AutomationProperties.NameProperty, $"本机端口 {i + 1}");
+            port.TextChanged += InputChanged;
+            var remove = new Button { Content = "✕", IsVisible = rows.Count > 1, HorizontalAlignment = HorizontalAlignment.Center };
+            remove.Classes.Add("row");
+            ToolTip.SetTip(remove, "删除这条隧道");
+            var index = i;
+            remove.Click += (_, _) => RemoveTunnel(index);
+
+            var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,104,34"), ColumnSpacing = 8 };
+            grid.Children.Add(host);
+            Grid.SetColumn(port, 1);
+            grid.Children.Add(port);
+            Grid.SetColumn(remove, 2);
+            grid.Children.Add(remove);
+
+            row.Host = host;
+            row.PortBox = port;
+            TunnelList.Children.Add(grid);
+        }
+        SelectRows();
+    }
+
+    private void SelectRows()
+    {
+        foreach (var row in rows)
+        {
+            if (row.Host is null)
+                continue;
+            var label = row.Label?.Trim();
+            row.Host.SelectedItem = hosts.FirstOrDefault(h => string.Equals(h.Label, label, StringComparison.OrdinalIgnoreCase))
+                ?? (string.IsNullOrEmpty(label) ? null : new HostOption(label, rootDomain))
+                ?? hosts.FirstOrDefault(h => string.Equals(h.Label, reservedLabel, StringComparison.OrdinalIgnoreCase))
+                ?? hosts.FirstOrDefault();
+        }
+    }
+
+    private void AddTunnel(object? sender, RoutedEventArgs e)
+    {
+        if (session is not null)
+            return;
+        var used = new HashSet<string>(rows.Select(r => r.Label ?? string.Empty), StringComparer.OrdinalIgnoreCase);
+        var free = hosts.FirstOrDefault(h => h.Label.Length > 0 && !used.Contains(h.Label));
+        rows.Add(new TunnelRow(new TunnelDraft(free?.Label is { Length: > 0 } label ? label : reservedLabel, 0)));
+        RebuildRows();
+        SaveRows();
+        UpdateControls();
+    }
+
+    private void RemoveTunnel(int index)
+    {
+        if (session is not null || rows.Count <= 1 || index < 0 || index >= rows.Count)
+            return;
+        rows.RemoveAt(index);
+        RebuildRows();
+        SaveRows();
+        UpdateControls();
+    }
 
     private void UpdateControls()
     {
         var running = session is not null;
         var pairing = pairingLoop is not null;
         SignInButton.Content = savedToken is null ? "登录" : "重新登录";
-        SignInButton.IsEnabled = !pairing;
+        SignInButton.IsEnabled = !pairing && !running;
         AccountHint.Text = savedToken is null
             ? "用浏览器登录门户，接入令牌会自动保存到这台电脑。"
             : string.IsNullOrWhiteSpace(savedAccount)
@@ -160,12 +300,19 @@ public sealed partial class MainWindow : Window
         PairingWait.IsVisible = pairingMessage is not null;
         PairingStatus.Text = pairingMessage;
         CopyLinkButton.IsVisible = pairing && pairingLink is not null;
-        PortBox.IsEnabled = !running;
-        PortHint.Text = configuredByServer
-            ? "端口取自门户里的服务端配置，改这里只影响这台电脑上的一次发布。"
-            : "在门户「快速上手」里保存本地端口后，客户端一打开就会自动发布。";
+        AddTunnelButton.IsEnabled = !running;
+        foreach (var row in rows)
+        {
+            if (row.Host is { } host)
+                host.IsEnabled = !running;
+            if (row.PortBox is { } port)
+                port.IsEnabled = !running;
+        }
+        PortHint.Text = hosts.Any(h => h.Label.Length > 0)
+            ? $"端口是这台电脑上网站正在监听的端口，等同命令行的 http <本地端口>；域名由门户预留，要更多落点就去门户「域名」里加。"
+            : "门户还没给这个工作空间预留域名，发布前先把它加到门户「域名」里；本机端口填网站正在监听的即可。";
         StartButton.IsVisible = !running;
-        StartButton.IsEnabled = !pairing && savedToken is not null && TryGetPort(out _);
+        StartButton.IsEnabled = !pairing && savedToken is not null && ReadyDrafts().Count > 0;
         StopButton.IsVisible = running;
         StopButton.IsEnabled = !stopping;
         StopButton.Content = stopping ? "停止中…" : "停止";
@@ -255,7 +402,7 @@ public sealed partial class MainWindow : Window
                     break;
                 using var payload = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellation.Token));
                 token = payload.RootElement.GetProperty("token").GetString();
-                // 旧门户不回这两个字段，登录仍然成功，只是少一行身份提示、端口要自己填。
+                // 旧门户不回这些字段，登录仍然成功，只是少一行身份提示、域名要自己填。
                 profile = ReadProfile(payload.RootElement);
                 outcome = "approved";
                 break;
@@ -294,7 +441,7 @@ public sealed partial class MainWindow : Window
                 pairingMessage = "登录成功，但无法保存到这台电脑，下次还要重新登录。";
             }
             UpdateControls();
-            ApplyProfile(profile ?? new TunnelProfile(null, null), token);
+            ApplyProfile(profile ?? new TunnelProfile(null, null, [], null));
             return;
         }
         if (outcome == "cancelled")
@@ -333,16 +480,22 @@ public sealed partial class MainWindow : Window
             Start(token);
     }
 
-    /// <summary>启动不再要求先探一次本地端口：门户配好端口就开跑，本地网站稍后起也能立刻被访问。</summary>
+    /// <summary>一条控制连接发布全部隧道：节点按端口回执，界面按端口认领地址。</summary>
     private void Start(string token)
     {
-        if (session is not null || !TryGetPort(out var port))
+        var drafts = ReadyDrafts();
+        if (session is not null || drafts.Count == 0)
             return;
 
         failure = null;
-        var current = new TunnelSession(token, port, agent);
+        published.Clear();
+        skips.Clear();
+        settled = 0;
+        AddressList.Children.Clear();
+        var current = new TunnelSession(token, drafts, agent);
         session = current;
-        current.Published += address => OnSession(current, () => ShowPublishedAddress(address));
+        current.Published += (draft, address) => OnSession(current, () => ShowPublishedAddress(draft, address, current));
+        current.Skipped += reason => OnSession(current, () => NoteSkipped(reason, current));
         current.Disconnected += () => OnSession(current, () => SetStatus("正在重连", "与节点的连接已断开，正在重新连接。"));
         current.ConnectionFailed += () => OnSession(current, () => SetStatus("正在重试", "暂时无法连接节点，请检查网络。"));
         current.Rejected += reason => OnSession(current, () =>
@@ -352,9 +505,9 @@ public sealed partial class MainWindow : Window
                 : reason;
             StopSession();
         });
-        SetStatus("正在连接", "正在向节点申请公网地址。");
+        SetStatus("正在连接", $"正在向节点申请 {drafts.Count} 条公网地址。");
         UpdateControls();
-        _ = WatchLocalSiteAsync(current, port);
+        _ = WatchLocalSitesAsync(current, [.. drafts.Select(d => d.Port)]);
         _ = RunSessionAsync(current);
     }
 
@@ -375,6 +528,8 @@ public sealed partial class MainWindow : Window
                 if (ReferenceEquals(session, current))
                     session = null;
                 stopping = false;
+                published.Clear();
+                AddressList.Children.Clear();
                 SetStatus(failure is null ? "已停止" : "启动失败", failure ?? "公网转发已停止。");
                 UpdateControls();
                 current.Dispose();
@@ -385,22 +540,29 @@ public sealed partial class MainWindow : Window
     }
 
     /// <summary>
-    /// 每五秒看一眼本地端口有没有网站在监听，只改那一行提示。转发的登记不依赖它，
+    /// 每五秒看一眼这些本机端口有没有服务在监听，只改那一行提示。转发的登记不依赖它，
     /// 所以网站起起来的瞬间公网地址就能用，不需要用户在客户端里再点一次。
     /// </summary>
-    private async Task WatchLocalSiteAsync(TunnelSession current, int port)
+    private async Task WatchLocalSitesAsync(TunnelSession current, int[] ports)
     {
         while (ReferenceEquals(session, current))
         {
-            var listening = await IsSiteListeningAsync(port);
+            var idle = new List<int>();
+            foreach (var port in ports)
+            {
+                if (!await IsSiteListeningAsync(port))
+                    idle.Add(port);
+            }
             if (!ReferenceEquals(session, current))
                 return;
             Dispatcher.UIThread.Post(() =>
             {
                 if (!ReferenceEquals(session, current))
                     return;
-                LocalSiteNote.IsVisible = !listening;
-                LocalSiteNote.Text = $"本机 127.0.0.1:{port} 还没有网站在监听，公网地址会打不开；把网站起起来就立刻恢复。";
+                LocalSiteNote.IsVisible = idle.Count > 0;
+                LocalSiteNote.Text = idle.Count == 0
+                    ? string.Empty
+                    : $"本机 127.0.0.1:{string.Join("、127.0.0.1:", idle)} 还没有服务在监听，对应公网地址会打不开；把服务起起来就立刻恢复。";
             });
             await Task.Delay(TimeSpan.FromSeconds(5));
         }
@@ -427,8 +589,77 @@ public sealed partial class MainWindow : Window
             update();
     });
 
-    private void ShowPublishedAddress(Uri address)
-        => SetStatus("已启动", "复制下面的地址即可分享。公网访问要求该域名的 HTTPS 证书已就绪。", address.AbsoluteUri);
+    private void ShowPublishedAddress(TunnelDraft draft, Uri address, TunnelSession current)
+    {
+        settled++;
+        published[draft.Port] = address;
+        RebuildAddresses();
+        RefreshRunningStatus(current);
+    }
+
+    private void NoteSkipped(string reason, TunnelSession current)
+    {
+        settled++;
+        skips.Add(reason);
+        // 一条都没登记上还继续等，界面会永远停在「正在连接」；全部回执都到齐了才判定。
+        if (settled >= current.Expected && published.Count == 0)
+        {
+            failure = $"节点没有接受任何一条转发：{string.Join("；", skips)}";
+            StopSession();
+            return;
+        }
+        RefreshRunningStatus(current);
+    }
+
+    private void RefreshRunningStatus(TunnelSession current)
+    {
+        if (published.Count == 0)
+        {
+            SetStatus("正在连接", $"正在向节点申请 {current.Expected} 条公网地址。");
+            return;
+        }
+        var waiting = settled < current.Expected ? "，其余还在申请。" : skips.Count > 0 ? $"，其中 {skips.Count} 条没被接受。" : "。";
+        SetStatus("已启动", $"已发布 {published.Count} 条地址，复制下面的地址即可分享{waiting}公网访问要求该域名的 HTTPS 证书已就绪。");
+    }
+
+    private void RebuildAddresses()
+    {
+        AddressList.Children.Clear();
+        foreach (var (port, address) in published.OrderBy(p => p.Key))
+        {
+            var link = new SelectableTextBlock
+            {
+                Text = address.AbsoluteUri,
+                FontSize = 13,
+                TextWrapping = Avalonia.Media.TextWrapping.Wrap,
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+            };
+            var note = new TextBlock
+            {
+                Text = $"→ 本机 127.0.0.1:{port}",
+                FontSize = 12,
+                Foreground = Avalonia.Media.Brushes.SlateGray,
+                Margin = new Thickness(0, 1, 0, 0),
+            };
+            var copy = new Button
+            {
+                Content = "复制",
+                Tag = address.AbsoluteUri,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            copy.Classes.Add("action");
+            copy.Click += CopyUrl;
+
+            var body = new StackPanel { Spacing = 2 };
+            body.Children.Add(link);
+            body.Children.Add(note);
+            var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 7 };
+            grid.Children.Add(body);
+            Grid.SetColumn(copy, 1);
+            grid.Children.Add(copy);
+            AddressList.Children.Add(grid);
+        }
+    }
 
     private void StopPublishing(object? sender, RoutedEventArgs e) => StopSession();
 
@@ -456,26 +687,40 @@ public sealed partial class MainWindow : Window
 
     private async void CopyUrl(object? sender, RoutedEventArgs e)
     {
-        if (Clipboard is null || UrlBox.Text is not { Length: > 0 } address)
+        if (Clipboard is null || (sender as Button)?.Tag is not string address)
             return;
+        var button = sender as Button;
         try
         {
             await Clipboard.SetTextAsync(address);
-            if (UrlBox.Text == address)
-                StatusDetail.Text = "已复制公网地址。";
+            if (button is not null && Equals(button.Tag, address))
+                button.Content = "已复制";
         }
         catch (Exception)
         {
-            if (UrlBox.Text == address)
-                StatusDetail.Text = "无法自动复制，请选中地址手动复制。";
+            if (button is not null && Equals(button.Tag, address))
+                SetStatus(StatusText.Text, "无法自动复制，请选中地址手动复制。");
         }
     }
 
-    private void SetStatus(string status, string detail, string? url = null)
+    private void SetStatus(string status, string detail)
     {
         StatusText.Text = status;
         StatusDetail.Text = detail;
-        UrlBox.Text = url;
-        PublicAddress.IsVisible = url is not null;
+    }
+
+    /// <summary>一行隧道：下拉框选门户预留的域名，文本框填本机端口。</summary>
+    private sealed class TunnelRow
+    {
+        public TunnelRow(TunnelDraft draft)
+        {
+            Label = draft.Label;
+            Port = draft.Port;
+        }
+
+        public string? Label { get; }
+        public int Port { get; }
+        public ComboBox? Host { get; set; }
+        public TextBox? PortBox { get; set; }
     }
 }

@@ -246,6 +246,18 @@ public class LoginHandler : ILoginHandler
     private async Task<bool> TryLogMappingAsync(
         FastTunnelServer server, TunnelClient client, WebConfig item, string host, CancellationToken cancellationToken)
     {
+        // 云账号的域名归属在登记前先判定：这不是"某条映射没配上"，而是这次发布从一开始就不可能成功。
+        // 用带错误码的 error 消息让 CLI 像 ngrok 那样失败退出，别让人对着一条假在线的连接排查。
+        if (client.Credential?.CloudGrant is not null && !client.Credential.IsHostAllowed(host))
+        {
+            logger.LogWarning("工作空间 {Tenant} 申请了未授权的域名 {Host}（客户端 {RemoteIp}）",
+                client.Credential.CloudGrant.TenantId, host, client.RemoteIpAddress);
+            await SendDomainRejectedAsync(client.webSocket,
+                TunnelErrors.DomainNotRegisteredText(host, client.Credential.CloudGrant.TenantId),
+                TunnelErrors.DomainNotRegistered, cancellationToken);
+            return false;
+        }
+
         if (!TryAddMapping(server, client, item, host, out var reason))
         {
             logger.LogWarning("拒绝域名映射 {Host}：{Reason}（客户端 {RemoteIp}）", host, reason, client.RemoteIpAddress);
@@ -336,4 +348,9 @@ public class LoginHandler : ILoginHandler
 
     private static Task SendLogAsync(WebSocket socket, string text, CancellationToken cancellationToken)
         => socket.SendMessageAsync(MessageType.Log, new LogMessage { Text = text }, cancellationToken);
+
+    /// <summary>带错误码的结构化错误：客户端据此分级输出，CLI 据此失败退出。</summary>
+    private static Task SendDomainRejectedAsync(WebSocket socket, string text, string code, CancellationToken cancellationToken)
+        => socket.SendMessageAsync(MessageType.Log,
+            new LogMessage { Text = text, Level = "error", Code = code }, cancellationToken);
 }

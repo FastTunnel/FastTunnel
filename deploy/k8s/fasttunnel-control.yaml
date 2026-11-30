@@ -19,12 +19,10 @@
 # 这把钥匙签的是租户访问令牌，换掉等于全站会话失效；SQLite 库、DataProtection 密钥环、
 # 发信落盘目录共用下面那块 PVC，Pod 重建后已签发的会话与验证链接仍然可用。
 #
-# 邮箱验证：没配 Mail:Smtp:Host 时走 FileEmailSender，验证邮件写成文件落在
-# /app/runtime/mail。首个账号只能在这里取验证链接（注册接口不回显链接），流程是
-# 注册 → 从 PVC 里读链接 → 打开/POST /v1/auth/verify-email → 工作空间自动创建 → 登录。
-# 邮件里的链接由 AccountService.ConsoleLink 拼成 `https://<ConsoleDomain>/verify-email?token=…`，
-# 不带路径前缀：门户 SPA 就挂在 ConsoleDomain 的根路径下，/admin 才是节点管理台。
-# 接了 SMTP 就把 Mail:From 填上，这段留档即可。
+# 注册当前不走邮箱验证：账号注册成功即激活并创建个人工作空间，没有邮箱服务也能用。
+# 验证接口与 /verify-email 页面仍保留；接入 SMTP 后把 Features__RequireEmailVerification
+# 改成 true 即可恢复「验证邮件 → 激活 → 建工作空间」流程。Mail:Directory 仍保留用于
+# 忘记密码等落盘邮件，不作为注册前置条件。
 #
 # 节点前置条件：fs.inotify.max_user_instances 默认 128，k3s 自身就把额度吃满，控制面启动时
 # .NET 的配置热重载监听器会直接抛 IOException 退出。节点上执行
@@ -89,7 +87,7 @@ spec:
       terminationGracePeriodSeconds: 20
       containers:
         - name: control
-          image: crpi-gr7j2r1czfy1t1uu.cn-hangzhou.personal.cr.aliyuncs.com/springhgui/fasttunnel-control:latest
+          image: crpi-gr7j2r1czfy1t1uu.cn-hangzhou.personal.cr.aliyuncs.com/springhgui/fasttunnel-control:20261130-1211-6946192084
           imagePullPolicy: Always
           # 监听地址必须走命令行参数：appsettings.json 里的 "Urls" 在 net11 宿主里优先级高于
           # ASPNETCORE_URLS 环境变量（镜像里那份是开发用的 127.0.0.1，容器内 Loopback 等于没开），
@@ -114,6 +112,9 @@ spec:
               value: "/app/runtime/fasttunnel-control.db"
             - name: Mail__Directory
               value: "/app/runtime/mail"
+            # 当前没有邮箱服务：注册即激活。接好 SMTP 后改为 true 恢复邮箱验证流程。
+            - name: Features__RequireEmailVerification
+              value: "false"
             # 域名口径与控制面校验对齐：EdgeDomain 是公网入口，AgentDomain 是客户端回连。
             # Console/Ops 是浏览器侧门户域名，现在与 EdgeDomain 同名（裸域 ft.datawalk.cn）：
             # C 端注册页、验证邮件里的链接、管理台、/v1 接口全在同一个主机名下，用户只需记住

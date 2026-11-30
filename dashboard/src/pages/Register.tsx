@@ -38,6 +38,7 @@ export function Register() {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [sentMessage, setSentMessage] = useState('')
+  const [needsVerification, setNeedsVerification] = useState(false)
 
   const submit = async (event: React.FormEvent) => {
     event.preventDefault()
@@ -51,7 +52,8 @@ export function Register() {
     }
     try {
       const resp = await controlAuth.register(email.trim(), password, displayName.trim())
-      // 接口返回 202 + 统一的防枚举文案，原样展示，不伪造「已送达」。
+      // 接口返回 202 + 防枚举文案；后端按配置决定是否要求邮箱验证，前端据标志显示下一步。
+      setNeedsVerification(resp?.requiresVerification === true)
       setSentMessage(resp?.message ?? '注册请求已受理。')
     } catch (reason) {
       setError(errorText(reason))
@@ -71,7 +73,7 @@ export function Register() {
             注册 FastTunnel Cloud
           </CardTitle>
           <CardDescription>
-            注册后需通过邮箱验证激活，激活完成即自动创建个人工作空间。{PASSWORD_RULES}
+            注册后自动创建个人工作空间；当前部署不要求邮箱验证，注册完即可登录。{PASSWORD_RULES}
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -80,10 +82,16 @@ export function Register() {
               <Alert>
                 <AlertDescription>{sentMessage}</AlertDescription>
               </Alert>
-              <p className="text-sm text-muted-foreground">
-                下一步：登录 <strong>{email.trim()}</strong> 的邮箱，点击验证邮件中的链接完成激活。
-                链接有有效期且只能使用一次；若迟迟收不到（该邮箱已注册过时不会再发信），可稍后在激活页重新发送验证邮件。
-              </p>
+              {needsVerification ? (
+                <p className="text-sm text-muted-foreground">
+                  下一步：登录 <strong>{email.trim()}</strong> 的邮箱，点击验证邮件中的链接完成激活。
+                  链接有有效期且只能使用一次；若迟迟收不到（该邮箱已注册过时不会再发信），可稍后在激活页重新发送验证邮件。
+                </p>
+              ) : (
+                <p className="text-sm text-muted-foreground">
+                  工作空间已就绪，现在可以用 <strong>{email.trim()}</strong> 登录云控制面并签发客户端凭据。
+                </p>
+              )}
               <div className="flex items-center gap-2 text-sm">
                 <Link to="/" className="underline underline-offset-4">前往云控制面</Link>
                 <button type="button" className="text-muted-foreground underline underline-offset-4" onClick={() => setSentMessage('')}>

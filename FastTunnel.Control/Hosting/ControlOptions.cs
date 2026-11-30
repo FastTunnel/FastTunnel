@@ -28,6 +28,12 @@ public sealed class ControlOptions
     public QuotaOptions Quotas { get; set; } = new();
     public OpsOptions Ops { get; set; } = new();
 
+    /// <summary>
+    /// 单节点部署：启动时按配置落一个 Active 节点，跳过尚未交付的节点注册流程。
+    /// 多节点部署保持关闭，节点仍由运营签发的引导凭据注册。
+    /// </summary>
+    public SingleNodeOptions SingleNode { get; set; } = new();
+
     /// <summary>数据面在线观测：把域名页的两个状态接到线上真实情况，缺配置即停用，不影响其它功能。</summary>
     public ObservationOptions Observation { get; set; } = new();
 
@@ -109,13 +115,36 @@ public sealed class ControlOptions
             problems.Add("Nodes:PolicyValiditySeconds 需在 30-900 之间。规范建议 120 秒，决定撤销传播的最晚上线时间");
         }
 
+        if (SingleNode.Enabled)
+        {
+            if (string.IsNullOrWhiteSpace(SingleNode.Name))
+            {
+                problems.Add("SingleNode:Name 为空。单节点需要有唯一名称");
+            }
+            if (string.IsNullOrWhiteSpace(SingleNode.PublicAddr))
+            {
+                problems.Add("SingleNode:PublicAddr 为空。单节点需要给客户端回连的公开地址");
+            }
+            if (string.IsNullOrWhiteSpace(SingleNode.ListenDomain))
+            {
+                problems.Add("SingleNode:ListenDomain 为空。固定端口的监听冲突域由它界定");
+            }
+            if (SingleNode.PortPoolStart is < 1 or > 65535 || SingleNode.PortPoolEnd is < 1 or > 65535
+                || SingleNode.PortPoolEnd < SingleNode.PortPoolStart)
+            {
+                problems.Add("SingleNode:PortPoolStart/End 需在 1-65535 之间且起始不大于结束");
+            }
+        }
+
         if (Mail.Smtp is not null && !string.IsNullOrWhiteSpace(Mail.Smtp.Host) && Mail.From is null)
         {
             problems.Add("Mail:From 为空，SMTP 已配置却没有发信地址");
         }
-        if (Mail.Smtp is null && string.IsNullOrWhiteSpace(Mail.Directory))
+        // 注册不走邮件验证时，Mail 整段都可以留空；未落盘的邮件只影响「忘记密码」，
+        // 不值得为此挡住没有邮箱服务的部署。开启验证后才强制要求发信通道。
+        if (Features.RequireEmailVerification && Mail.Smtp is null && string.IsNullOrWhiteSpace(Mail.Directory))
         {
-            problems.Add("Mail 既没有 Smtp 也没有 Directory。验证邮件需要一个可用发信通道，开发环境可设 Mail:Directory=.workbuddy/mail");
+            problems.Add("已开启 Features:RequireEmailVerification，但 Mail 既没有 Smtp 也没有 Directory。验证邮件需要一个可用发信通道");
         }
 
         if (Quotas.MaxDevices < 1 || Quotas.MaxEdges < 1)
@@ -327,10 +356,43 @@ public sealed class NodeOptions
     public int MaxTenantsPerNode { get; set; } = 5000;
 }
 
+/// <summary>
+/// 单节点端口池。配置项直接描述数据面节点，不依赖引导凭据注册；
+/// 控制面用它给固定 TCP/UDP 地址预留与端点租约提供唯一承载节点。
+/// </summary>
+public sealed class SingleNodeOptions
+{
+    public bool Enabled { get; set; }
+
+    public string Name { get; set; } = "single-node";
+
+    public string? Region { get; set; } = "默认";
+
+    /// <summary>客户端回连节点的公开地址，例如 agent.example.com。</summary>
+    public string? PublicAddr { get; set; }
+
+    /// <summary>单端口分流监听端口（FastTunnel 的 BinPort）。</summary>
+    public int BinPort { get; set; } = 1270;
+
+    /// <summary>固定地址端口池的监听域名，通常与 Gateway:EdgeDomain 一致。</summary>
+    public string? ListenDomain { get; set; }
+
+    public int PortPoolStart { get; set; }
+
+    public int PortPoolEnd { get; set; }
+}
+
 public sealed class FeatureOptions
 {
     /// <summary>开放注册总开关，滥用事件时可立即暂停注册。</summary>
     public bool RegistrationOpen { get; set; } = true;
+
+    /// <summary>
+    /// 是否要求新账号点验证邮件才能开通工作空间。默认关闭：当前部署没有邮箱服务，
+    /// 注册即激活并建好工作空间；接入 SMTP 后可改回 true 恢复验证流程。
+    /// </summary>
+    public bool RequireEmailVerification { get; set; }
+
     public bool HttpsEnabled { get; set; } = true;
     public bool P2pEnabled { get; set; }
     public bool TcpEnabled { get; set; }

@@ -60,7 +60,7 @@ else
     builder.Services.AddScoped<ControlDbContext>(sp => sp.GetRequiredService<SqliteControlDbContext>());
 }
 
-// 身份栈：密码哈希、锁定、TOTP、邮箱验证与重置流程全部走 ASP.NET Core Identity。
+// 身份栈：密码哈希、锁定、邮箱验证与重置流程全部走 ASP.NET Core Identity。
 // 领域实体保持 POCO，由自定义 store 落到控制面自己的表上，避免领域层依赖 Identity 类型。
 // 邮箱规范化用控制面自己的规则（小写 + 去别名），必须在 AddIdentityCore 之前替换默认 normalizer，
 // 否则 Identity 写入的 UpperInvariant 会让注册查重与登录查号走两套键。

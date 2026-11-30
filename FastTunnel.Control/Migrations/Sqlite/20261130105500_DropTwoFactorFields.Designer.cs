@@ -11,8 +11,8 @@ using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 namespace FastTunnel.Control.Migrations.Sqlite
 {
     [DbContext(typeof(SqliteControlDbContext))]
-    [Migration("20261130005650_ClientLocalPort")]
-    partial class ClientLocalPort
+    [Migration("20261130105500_DropTwoFactorFields")]
+    partial class DropTwoFactorFields
     {
         /// <inheritdoc />
         protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -566,11 +566,6 @@ namespace FastTunnel.Control.Migrations.Sqlite
                         .HasColumnType("TEXT")
                         .HasColumnName("activation_expires_at");
 
-                    b.Property<string>("AuthenticatorKey")
-                        .HasMaxLength(128)
-                        .HasColumnType("TEXT")
-                        .HasColumnName("authenticator_key");
-
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("TEXT")
                         .HasColumnName("created_at");
@@ -631,10 +626,6 @@ namespace FastTunnel.Control.Migrations.Sqlite
                         .HasMaxLength(32)
                         .HasColumnType("TEXT")
                         .HasColumnName("status");
-
-                    b.Property<bool>("TwoFactorEnabled")
-                        .HasColumnType("INTEGER")
-                        .HasColumnName("two_factor_enabled");
 
                     b.Property<long>("Version")
                         .IsConcurrencyToken()
@@ -718,10 +709,6 @@ namespace FastTunnel.Control.Migrations.Sqlite
                         .HasMaxLength(64)
                         .HasColumnType("TEXT")
                         .HasColumnName("cidr");
-
-                    b.Property<int?>("ClientLocalPort")
-                        .HasColumnType("INTEGER")
-                        .HasColumnName("client_local_port");
 
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("TEXT")

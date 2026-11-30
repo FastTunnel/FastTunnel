@@ -11,6 +11,7 @@ using FastTunnel.Core.Extensions;
 using FastTunnel.Core.P2P;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Serilog;
 
@@ -22,12 +23,56 @@ class Program
 
     public static int Main(string[] args)
     {
-        if (args is ["p2p-pair", ..])
-            return RunManualPair(args);
-        if (args is ["--help"] or ["-h"])
+        // 元命令不依赖宿主或服务日志，先在 logger 之前处理。
+        if (args.Length > 0)
         {
-            TunnelCommand.PrintGeneralHelp();
-            return 0;
+            if (args[0] == "p2p-pair")
+                return RunManualPair(args);
+            if (args[0] is "help" or "--help" or "-h")
+            {
+                if (args.Length > 1 && args[0] == "help")
+                {
+                    if (args[1] == "p2p-pair") { PrintPairHelp(); return 0; }
+                    if (Cli.PrintCommandHelp(args[1])) return 0;
+                    Console.Error.WriteLine($"未知命令：{args[1]}");
+                    return 2;
+                }
+                Cli.PrintGeneralHelp();
+                return 0;
+            }
+            if (args[0] is "version" or "--version" or "-v")
+                return Cli.Version();
+            if (args[0] == "completion")
+                return Cli.Completion(args);
+            if (args[0] == "config")
+            {
+                if (args is ["config", "--help" or "-h"]) { Cli.PrintCommandHelp("config"); return 0; }
+                if (args.Length > 1)
+                {
+                    Console.Error.WriteLine($"config 不接受参数：{args[1]}");
+                    return 2;
+                }
+                return TunnelCommand.Config();
+            }
+            if (args[0] == "start")
+            {
+                if (args is ["start", "--help" or "-h"]) { Cli.PrintCommandHelp("start"); return 0; }
+                if (args.Length > 1)
+                {
+                    Console.Error.WriteLine($"当前版本没有命名端点，start 不接受参数：{args[1]}");
+                    return 2;
+                }
+            }
+
+            // 未知命令要当场报错，不能悄悄落到常驻模式让人以为隧道已经发布。
+            // 以 - 开头的仍是宿主配置参数（如 --FastTunnel:Token=...），保留原路径。
+            if (!args[0].StartsWith('-')
+                && args[0] is not ("login" or "http" or "tcp" or "udp" or "p2p-enroll" or "start"))
+            {
+                Console.Error.WriteLine($"未知命令：{args[0]}");
+                Cli.PrintGeneralHelp();
+                return 2;
+            }
         }
 
         // The initial "bootstrap" logger is able to log errors during start-up. It's completely replaced by the
@@ -40,7 +85,7 @@ class Program
         Log.Information("Starting up!");
         if (args.Length == 0 && Environment.UserInteractive && !Console.IsInputRedirected)
         {
-            Log.Information("已 login 过则直接回车运行即可打开登录时保存的隧道；也可用 http/tcp/udp 一条命令临时开隧道，或 p2p-enroll / p2p-pair 走点对点。");
+            Log.Information("要把本机服务开到公网，用 http/tcp/udp 一条命令给上端口（等同 ngrok http 8080）；不带参数运行则按 appsettings.json 常驻。");
         }
 
         try
@@ -57,10 +102,8 @@ class Program
             if (args is ["udp", ..])
                 return TunnelCommand.PortForward(args, udp: true);
 
-            CreateHostBuilder(args).Build().Run();
-
-            Log.Information("Stopped cleanly");
-            return 0;
+            // start 是命令，不是宿主配置参数：不能把 "start" 传进 CreateDefaultBuilder。
+            return RunResident(args.Length > 0 && args[0] == "start" ? [] : args);
         }
         catch (Exception ex)
         {
@@ -71,6 +114,33 @@ class Program
         {
             Log.CloseAndFlush();
         }
+    }
+
+    private static int RunResident(string[] args)
+    {
+        var resident = CreateHostBuilder(args).Build();
+        // 空配置的常驻进程只会挂着一条不转发的控制连接，门户里永远是「在线但没隧道」。
+        // 人坐在终端前时直接告诉他缺什么，别让人以为已经发布了。
+        if (!HasTunnel(resident.Services.GetRequiredService<IConfiguration>())
+            && Environment.UserInteractive && !Console.IsInputRedirected)
+        {
+            Log.Error("没有要转发的服务：配置里既没有 Webs 也没有 Forwards。用 http <本地端口> 或 tcp <公网端口:本地端口> 开一条隧道。");
+            resident.Dispose();
+            return 2;
+        }
+
+        var dashboard = StatusDashboard.Attach(resident.Services);
+        try
+        {
+            resident.Run();
+        }
+        finally
+        {
+            dashboard?.Stop();
+        }
+
+        Log.Information("Stopped cleanly");
+        return 0;
     }
 
     private static int RunManualPair(string[] args)
@@ -187,6 +257,11 @@ class Program
     private static bool TryPort(string value, out int port)
         => int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out port) && port is >= 1 and <= 65535;
 
+    /// <summary>配置里是否真的声明了要转发的服务：空数组和只有注释占位的条目都不算。</summary>
+    private static bool HasTunnel(IConfiguration configuration) =>
+        configuration.GetSection("FastTunnel:Webs").GetChildren().Any(w => w["LocalPort"] is { Length: > 0 })
+        || configuration.GetSection("FastTunnel:Forwards").GetChildren().Any(f => f["LocalPort"] is { Length: > 0 });
+
     public static IHostBuilder CreateHostBuilder(string[] args) =>
         Host.CreateDefaultBuilder(args)
             .UseWindowsService()
@@ -259,7 +334,15 @@ class Program
         }
 
         logger.Enrich.FromLogContext();
-        logger.WriteTo.Console();
+        // 有 TTY 时日志进状态面板，避免和光标定位互相打架；管道/CI 保持原有控制台日志。
+        if (StatusDashboard.Enabled)
+        {
+            logger.WriteTo.Sink(new DashboardSink());
+        }
+        else
+        {
+            logger.WriteTo.Console();
+        }
 
         foreach (var sink in section.GetSection("WriteTo").GetChildren())
         {

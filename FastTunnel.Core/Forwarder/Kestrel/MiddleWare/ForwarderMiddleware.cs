@@ -235,6 +235,15 @@ internal class ForwarderMiddleware
         {
             // 用户连接关闭/超时取消，正常路径
         }
+        catch (ClienOffLineException)
+        {
+            // 还没拿到客户端回连流就掉线：给访客一个能看懂的离线页，
+            // 而不是把管道静默关掉让浏览器显示空白。
+            if (res.Stream is null)
+            {
+                await context.Transport.Output.WriteAsync(OfflinePage.RenderBytes(web.Host));
+            }
+        }
         catch (Exception ex)
         {
             if (logger.IsEnabled(LogLevel.Debug))
@@ -399,6 +408,10 @@ internal class ForwarderMiddleware
             // 建流失败（客户端会话关闭/异常）→ 被动摘除计数 +1
             logger.LogDebug(ex, "[Mux]HTTP 转发异常");
             ReportMemberFailure(web);
+            if (stream is null)
+            {
+                await context.Transport.Output.WriteAsync(OfflinePage.RenderBytes(web.Host));
+            }
         }
         finally
         {

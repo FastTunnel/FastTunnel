@@ -1,7 +1,7 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         x:Class="FastTunnel.Desktop.MainWindow"
-        Title="FastTunnel" Width="560" Height="610" MinWidth="415" MinHeight="500"
+        Title="FastTunnel" Width="560" Height="660" MinWidth="440" MinHeight="520"
         WindowStartupLocation="CenterScreen" Background="#F3F6FB" Foreground="#17243B">
   <Window.Styles>
     <Style Selector="Border.card">
@@ -20,13 +20,19 @@
       <Setter Property="MinHeight" Value="36" />
       <Setter Property="Padding" Value="14,6" />
     </Style>
+    <Style Selector="Button.row">
+      <Setter Property="MinHeight" Value="34" />
+      <Setter Property="Padding" Value="9,4" />
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+    </Style>
   </Window.Styles>
 
   <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
     <StackPanel Margin="26,25,26,24" Spacing="15">
       <StackPanel Spacing="6" Margin="1,0,1,0">
         <TextBlock Text="FastTunnel" FontSize="26" FontWeight="SemiBold" />
-        <TextBlock Classes="hint" Text="将本机网站发布到公网，分享一个 HTTPS 地址。" />
+        <TextBlock Classes="hint" Text="把这台电脑上的网站发布到公网，一条隧道对应一个端口。" />
       </StackPanel>
 
       <Border Classes="card">
@@ -45,16 +51,20 @@
 
       <Border Classes="card">
         <StackPanel Spacing="11">
-          <TextBlock Text="发布本地网站" FontSize="17" FontWeight="SemiBold" />
-          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
-            <StackPanel Spacing="5">
-              <TextBlock Text="本地端口" FontWeight="Medium" />
-              <TextBox x:Name="PortBox" AutomationProperties.Name="本地端口" Text="3000" MaxLength="5" TextChanged="InputChanged" />
-            </StackPanel>
-            <Button x:Name="StartButton" Grid.Column="1" Classes="action accent" VerticalAlignment="Bottom" Click="StartPublishing" Content="启动" MinWidth="86" HorizontalContentAlignment="Center" />
-            <Button x:Name="StopButton" Grid.Column="1" Classes="action" VerticalAlignment="Bottom" IsVisible="False" Click="StopPublishing" Content="停止" MinWidth="86" HorizontalContentAlignment="Center" />
+          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+            <TextBlock Text="发布本地网站" FontSize="17" FontWeight="SemiBold" VerticalAlignment="Center" />
+            <Button x:Name="AddTunnelButton" Grid.Column="1" Classes="action" Click="AddTunnel" Content="＋ 添加一条" MinWidth="92" HorizontalContentAlignment="Center" />
           </Grid>
-          <TextBlock x:Name="PortHint" Classes="hint" Text="在门户「快速上手」里保存本地端口后，客户端一打开就会自动发布。" />
+          <Grid ColumnDefinitions="*,104,34" ColumnSpacing="8">
+            <TextBlock Classes="hint" Text="公网域名（门户预留）" FontSize="12" />
+            <TextBlock Grid.Column="1" Classes="hint" Text="本机端口" FontSize="12" />
+          </Grid>
+          <StackPanel x:Name="TunnelList" Spacing="8" />
+          <TextBlock x:Name="PortHint" Classes="hint" Text="端口是这台电脑上网站正在监听的端口，等同命令行的 http &lt;本地端口&gt;。" />
+          <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+            <Button x:Name="StartButton" Classes="action accent" Click="StartPublishing" Content="启动全部" MinWidth="96" HorizontalContentAlignment="Center" />
+            <Button x:Name="StopButton" Classes="action" IsVisible="False" Click="StopPublishing" Content="停止" MinWidth="96" HorizontalContentAlignment="Center" />
+          </StackPanel>
         </StackPanel>
       </Border>
 
@@ -68,10 +78,7 @@
           </Grid>
           <TextBlock x:Name="StatusDetail" Classes="hint" Text="启动后，这里会显示可以分享的地址。" AutomationProperties.LiveSetting="Polite" />
           <TextBlock x:Name="LocalSiteNote" Classes="hint" Foreground="#8A5A00" IsVisible="False" />
-          <Grid x:Name="PublicAddress" IsVisible="False" ColumnDefinitions="*,Auto" ColumnSpacing="7">
-            <TextBox x:Name="UrlBox" AutomationProperties.Name="公网地址" IsReadOnly="True" TextWrapping="Wrap" />
-            <Button Grid.Column="1" Classes="action" Click="CopyUrl" Content="复制地址" VerticalAlignment="Center" />
-          </Grid>
+          <StackPanel x:Name="AddressList" Spacing="7" />
         </StackPanel>
       </Border>
     </StackPanel>

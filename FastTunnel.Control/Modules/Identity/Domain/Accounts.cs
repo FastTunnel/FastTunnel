@@ -11,7 +11,7 @@ namespace FastTunnel.Control.Modules.Identity.Domain;
 
 /// <summary>
 /// 注册账号。规范第 4 节要求密码哈希与恢复流程走 ASP.NET Core Identity，
-/// 因此这里的列名和语义与 Identity 的默认 store 对齐（安全戳、锁定计数、认证器密钥）。
+/// 因此这里的列名和语义与 Identity 的默认 store 对齐（安全戳、锁定计数）。
 /// 领域层保持纯 POCO：store 实现在基础设施层，<see cref="Account"/> 不引用任何 EF 或 Identity 类型。
 /// </summary>
 public class Account
@@ -29,17 +29,12 @@ public class Account
     /// <summary>Identity 的 <c>IPasswordHasher</c> 输出，含格式版本与参数，可直接升级。</summary>
     public string? PasswordHash { get; set; }
 
-    /// <summary>改动凭据或 2FA 后轮换，使既有登录会话与令牌失效。</summary>
+    /// <summary>改动凭据后轮换，使既有登录会话与令牌失效。</summary>
     public string? SecurityStamp { get; set; }
 
     public bool EmailConfirmed { get; set; }
 
     public DateTime? EmailConfirmedAt { get; set; }
-
-    public bool TwoFactorEnabled { get; set; }
-
-    /// <summary>TOTP 密钥，由 Identity 的 authenticator-key store 读写。</summary>
-    public string? AuthenticatorKey { get; set; }
 
     public AccountStatus Status { get; set; } = AccountStatus.PendingVerification;
 
@@ -143,12 +138,6 @@ public class Tenant
     public int MaxDomains { get; set; } = 1;
 
     public int MaxBandwidthMbps { get; set; }
-
-    /// <summary>
-    /// 桌面客户端启动时自动转发的本机端口。空表示还没在门户里配置过，客户端此时只能手工填端口。
-    /// 配置放在服务端，是为了让「打开客户端」这一步不需要用户在电脑上判断该转发哪个端口。
-    /// </summary>
-    public int? ClientLocalPort { get; set; }
 
     public long MaxMonthlyBytes { get; set; } = 100L * 1024 * 1024 * 1024;
 
