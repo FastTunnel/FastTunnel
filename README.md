@@ -39,6 +39,10 @@ Client packages include the `ftc` launcher. From the extracted directory, run `.
 PowerShell or `./ftc --help` on Linux and macOS. Add the directory to `PATH` to run `ftc` from
 anywhere. The existing `FastTunnel.Client` executable remains available.
 
+Windows x64 releases also provide a standalone `ftc.exe` for login, tunnels and P2P port
+connections. For Windows virtual-network adapter mode (`mesh`), use the full Windows client
+ZIP, which includes `wintun.dll`.
+
 ## Performance vs frp 0.72.0
 
 Same host, loopback, 1 KB static page, 256 keep-alive connections, TLS and logging off:

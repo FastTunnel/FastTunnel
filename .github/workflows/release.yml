@@ -208,6 +208,9 @@ jobs:
             if [[ "$kind" == aot && "$rid" != win-* ]]; then
               chmod +x "$d/$payload/server/FastTunnel.Server" "$d/$payload/client/FastTunnel.Client"
             fi
+            if [[ "$kind" == aot && "$rid" == win-x64 ]]; then
+              cp "$d/$payload/client/FastTunnel.Client.exe" packages/ftc.exe
+            fi
 
             # 完整包：含 server/ + client/，自托管部署用（保持既有行为不变）。
             pack "$d" "$payload" "packages/${payload}.${ext}"

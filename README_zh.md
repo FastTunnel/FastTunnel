@@ -41,6 +41,10 @@ v2 旧版文档（存档）：[快速开始](https://github.com/SpringHgui/opent
 客户端发布包带有简称 `ftc`，原有的 `FastTunnel.Client` 仍可使用。在解压目录中，
 PowerShell 用 `.\ftc --help`，Linux 和 macOS 用 `./ftc --help`。把客户端目录加入
 `PATH` 后，就可以在任意目录使用 `ftc`。
+
+Windows x64 可直接下载单文件 `ftc.exe`，用于登录、开隧道和 P2P 端口直连。
+使用 Windows 虚拟网卡组网（`mesh`）时，请下载包含 `wintun.dll` 的完整 Windows 客户端 ZIP。
+
 第一次先 `login` 保存接入凭据；之后每次只给本机端口即可。
 
 ```powershell
