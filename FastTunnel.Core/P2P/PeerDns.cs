@@ -16,6 +16,8 @@ namespace FastTunnel.Core.P2P;
 internal sealed class PeerDns(PeerNetworkRoster roster, ILogger logger, IPEndPoint[]? upstream = null) : IAsyncDisposable
 {
     internal const int DnsPort = 53;
+    private const int AddressBindRetries = 12;
+    private static readonly TimeSpan AddressBindRetryDelay = TimeSpan.FromMilliseconds(250);
 
     /// <summary>EDNS 的大请求不接，超过这个长度的查询直接拒答。</summary>
     private const int MaxQuerySize = 4096;
@@ -46,23 +48,43 @@ internal sealed class PeerDns(PeerNetworkRoster roster, ILogger logger, IPEndPoi
     /// 占住本端虚拟地址的 53 端口并开始应答。占不到就退回「不接管解析」：
     /// 组网按 IP 照样连通，没必要为一个域名功能让整条 L3 起不来。
     /// </summary>
-    internal static PeerDns? Start(PeerNetworkRoster roster, string selfIp, ILogger logger, int port = DnsPort)
+    internal static async Task<PeerDns?> StartAsync(PeerNetworkRoster roster, string selfIp, ILogger logger,
+        CancellationToken token, int port = DnsPort)
     {
-        var dns = new PeerDns(roster, logger);
+        UdpClient? socket = null;
         try
         {
-            dns.listener = new UdpClient(new IPEndPoint(IPAddress.Parse(selfIp), port));
+            token.ThrowIfCancellationRequested();
+            var endpoint = new IPEndPoint(IPAddress.Parse(selfIp), port);
+            socket = new UdpClient(endpoint.AddressFamily);
+            for (var retry = 0; ; retry++)
+            {
+                try
+                {
+                    socket.Client.Bind(endpoint);
+                    break;
+                }
+                catch (SocketException ex) when (ex.SocketErrorCode == SocketError.AddressNotAvailable
+                    && OperatingSystem.IsWindows() && retry < AddressBindRetries)
+                {
+                    // netsh 返回后，Windows 仍可能在做地址重复检测，此时地址尚不能绑定。
+                    await Task.Delay(AddressBindRetryDelay, token);
+                }
+            }
+
+            var dns = new PeerDns(roster, logger) { listener = socket };
+            socket = null;
+            _ = dns.ListenAsync();
+            logger.LogInformation("组网域名解析已生效：查 *{Suffix} 走 {Endpoint}", PeerSocks5.Suffix, dns.LocalEndPoint);
+            return dns;
         }
         catch (Exception ex) when (ex is SocketException or ArgumentException or FormatException)
         {
-            logger.LogWarning("无法接管 {Address}:{Port} 的解析：{Message}；把 FastTunnel:P2P:L3Dns 设为 false 可不再尝试",
-                selfIp, DnsPort, ex.Message);
+            logger.LogWarning("无法监听组网 DNS {Address}:{Port}：{Message}。仍可使用虚拟 IP",
+                selfIp, port, ex.Message);
             return null;
         }
-
-        _ = dns.ListenAsync();
-        logger.LogInformation("组网域名解析已生效：查 *{Suffix} 走 {Endpoint}", PeerSocks5.Suffix, dns.LocalEndPoint);
-        return dns;
+        finally { socket?.Dispose(); }
     }
 
     /// <summary>实际绑上的地址，供日志和测试确认解析器真的占住了端口。</summary>
