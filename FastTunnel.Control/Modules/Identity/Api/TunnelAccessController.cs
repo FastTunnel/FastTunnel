@@ -182,7 +182,7 @@ public sealed class TunnelAccessController(
 
     /// <summary>
     /// 桌面客户端登录第一步：匿名申请一次性配对挑战。明文只回给发起的应用，库里留摘要；
-    /// 深链落点是门户 <c>/client</c>，用户在浏览器里登录后确认，应用再轮询兑换。
+    /// 深链落点是门户 <c>/client/pair</c> 独立确认页，用户在浏览器里登录后确认，应用再轮询兑换。
     /// </summary>
     [AllowAnonymous]
     [HttpPost("v1/pairing/start")]
@@ -217,7 +217,7 @@ public sealed class TunnelAccessController(
         return Ok(new
         {
             pairing,
-            verifyUrl = AntiEnumeration.Link($"https://{options.Gateway.ConsoleDomain}", "client", pairing),
+            verifyUrl = AntiEnumeration.Link($"https://{options.Gateway.ConsoleDomain}", "client/pair", pairing),
             expiresIn = (int)PairingLifetime.TotalSeconds,
         });
     }

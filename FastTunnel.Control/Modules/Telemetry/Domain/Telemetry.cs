@@ -270,6 +270,8 @@ public class BackgroundOperation
         {
             State = OperationState.Failed;
             FinishedAt = now;
+            // 终态要清掉退避时刻：那是上一轮失败时算出来的，留着页面会显示一个早已过去的「下次执行」。
+            NextAttemptAt = null;
         }
         else
         {

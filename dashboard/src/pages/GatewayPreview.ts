@@ -100,7 +100,8 @@ export const previewApi: GatewayBackend = {
           issuer: domain.kind === 'bringYourOwn' ? "Let's Encrypt" : 'FastTunnel 平台通配证书',
           state: 'deployed' as const, notBefore: stamp,
           notAfter: new Date(Date.now() + 61 * 86_400_000).toISOString(), deployedAt: stamp, renewedAt: null,
-          nextRetryAt: new Date(Date.now() + 31 * 86_400_000).toISOString(), lastError: null,
+          nextRetryAt: null, lastError: null,
+          nextRenewAt: new Date(Date.now() + 31 * 86_400_000).toISOString(),
         }
       : null
     const result: DomainDetail = {

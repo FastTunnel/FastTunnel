@@ -27,6 +27,22 @@ namespace FastTunnel.Control.Modules.Identity.Application;
 /// </summary>
 public sealed record SessionTicket(string AccountId, string SessionId, string AccessToken, DateTime ExpiresAt);
 
+/// <summary>账号页的一条登录记录：页面靠 <see cref="Active"/> 决定能不能下线，靠 <see cref="RevokedAt"/> 区分「已下线」与「已过期」。</summary>
+public sealed record SessionView(
+    string Id,
+    DateTime CreatedAt,
+    DateTime LastUsedAt,
+    DateTime ExpiresAt,
+    bool Active,
+    DateTime? RevokedAt,
+    string? RevokedReason,
+    string? Ip,
+    string? UserAgent,
+    bool Current);
+
+/// <summary>分页结果：<see cref="Total"/> 是该账号的全部记录数，不只是本页。</summary>
+public sealed record SessionPage(List<SessionView> Items, int Total);
+
 /// <summary>
 /// 浏览器会话用例：口令登录、刷新轮换、登出、会话清单与撤销。
 ///
@@ -157,32 +173,42 @@ public sealed class SessionService(
         ClearCookies(Http.Response);
     }
 
-    public async Task<List<object>> ListSessionsAsync(string accountId, CancellationToken token = default)
+    /// <summary>
+    /// 会话清单：一页 <paramref name="take"/> 条，按最近活动倒序，并带上总数供页面分页。
+    ///
+    /// 当前会话强制排第一：分页之后它不能因为不是最新一条就翻到别的页去，
+    /// 否则用户第一眼看到的「当前设备」会凭空消失。
+    /// </summary>
+    public async Task<SessionPage> ListSessionsAsync(string accountId, int skip, int take, CancellationToken token = default)
     {
         var now = clock.UtcNow;
-        var sessions = await db.Sessions.AsNoTracking()
-            .Where(s => s.AccountId == accountId)
-            .OrderByDescending(s => s.LastUsedAt)
-            .Take(50)
-            .ToListAsync(token);
         var current = accessor.HttpContext is { } http ? new Caller(http.User).SessionId : null;
-        var list = new List<object>(sessions.Count);
+        var query = db.Sessions.AsNoTracking().Where(s => s.AccountId == accountId);
+        var total = await query.CountAsync(token);
+        var sessions = await query
+            .OrderByDescending(s => s.Id == current ? 1 : 0)
+            // 同一次登录会留下 last_used_at 完全相同的行，不加稳定的次级排序，翻页时会重复或漏行。
+            .ThenByDescending(s => s.LastUsedAt)
+            .ThenBy(s => s.Id)
+            .Skip(Math.Max(skip, 0))
+            .Take(Math.Clamp(take, 1, 50))
+            .ToListAsync(token);
+        var list = new List<SessionView>(sessions.Count);
         foreach (var session in sessions)
         {
-            list.Add(new
-            {
-                Id = session.Id,
-                CreatedAt = session.CreatedAt,
-                LastUsedAt = session.LastUsedAt,
-                ExpiresAt = session.ExpiresAt,
-                Active = session.IsActive(now),
-                RevokedReason = session.RevokedReason,
-                Ip = session.Ip,
-                UserAgent = session.UserAgent,
-                Current = session.Id == current,
-            });
+            list.Add(new SessionView(
+                session.Id,
+                session.CreatedAt,
+                session.LastUsedAt,
+                session.ExpiresAt,
+                session.IsActive(now),
+                session.RevokedAt,
+                session.RevokedReason,
+                session.Ip,
+                session.UserAgent,
+                session.Id == current));
         }
-        return list;
+        return new SessionPage(list, total);
     }
 
     /// <summary>撤销自己的会话等价于登出：清 Cookie 让浏览器立刻失去凭据，而不是等令牌自然过期。</summary>

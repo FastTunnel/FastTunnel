@@ -134,8 +134,8 @@ public sealed class AuthController(
 
     [HttpGet("sessions")]
     [Authorize(Policy = AuthSchemes.Any)]
-    public async Task<IActionResult> Sessions(CancellationToken token) =>
-        Ok(new { Items = await sessions.ListSessionsAsync(new Caller(User).RequireSubject(), token) });
+    public async Task<IActionResult> Sessions(int skip = 0, int take = 50, CancellationToken token = default) =>
+        Ok(await sessions.ListSessionsAsync(new Caller(User).RequireSubject(), skip, take, token));
 
     [HttpDelete("sessions/{sessionId}")]
     [Authorize(Policy = AuthSchemes.Any)]

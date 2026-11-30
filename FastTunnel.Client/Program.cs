@@ -133,7 +133,8 @@ class Program
                 return TunnelCommand.PortForward(args, udp: true);
 
             // start 是命令，不是宿主配置参数：不能把 "start" 传进 CreateDefaultBuilder。
-            return RunResident(args.Length > 0 && args[0] == "start" ? [] : args);
+            return RunResident(args.Length > 0 && args[0] == "start" ? [] : args,
+                explicitStart: args.Length > 0 && args[0] == "start");
         }
         catch (Exception ex)
         {
@@ -146,15 +147,28 @@ class Program
         }
     }
 
-    private static int RunResident(string[] args)
+    private static int RunResident(string[] args, bool explicitStart = false)
     {
         var resident = CreateHostBuilder(args).Build();
         // 空配置的常驻进程只会挂着一条不转发的控制连接，门户里永远是「在线但没隧道」。
         // 人坐在终端前时直接告诉他缺什么，别让人以为已经发布了。
-        if (!HasTunnel(resident.Services.GetRequiredService<IConfiguration>())
+        var configuration = resident.Services.GetRequiredService<IConfiguration>();
+        if (!HasTunnel(configuration)
             && Environment.UserInteractive && !Console.IsInputRedirected)
         {
             Log.Error("没有要转发的服务：配置里既没有 Webs 也没有 Forwards。用 http <本地端口> 或 tcp <公网端口:本地端口> 开一条隧道。");
+            resident.Dispose();
+            return 2;
+        }
+
+        // 示例配置裸跑：新用户双击 exe 或直接回车时，包内 appsettings.json 还指着 127.0.0.1:1270，
+        // 继续跑只会刷「连接被拒」和永远空着的公网地址。当场把三条出路讲清楚再退出。
+        if (!explicitStart && args.Length == 0 && IsDemoConfig(configuration)
+            && Environment.UserInteractive && !Console.IsInputRedirected)
+        {
+            Log.Error("当前还是包内示例配置（服务端 127.0.0.1:1270），本机没有在跑服务端，隧道建立不起来。按你的需求二选一：");
+            Log.Error("  用 FastTunnel 云服务：先运行 login 在浏览器登录账号，再运行 http <本地端口> 或 tcp <公网端口:本地端口> 发布本机服务；");
+            Log.Error("  自建服务端：把 appsettings.json 里 Server:ServerAddr 与 Token 改成服务端的真实值，再运行 start。");
             resident.Dispose();
             return 2;
         }
@@ -291,6 +305,15 @@ class Program
     private static bool HasTunnel(IConfiguration configuration) =>
         configuration.GetSection("FastTunnel:Webs").GetChildren().Any(w => w["LocalPort"] is { Length: > 0 })
         || configuration.GetSection("FastTunnel:Forwards").GetChildren().Any(f => f["LocalPort"] is { Length: > 0 });
+
+    /// <summary>
+    /// 包内 appsettings.json 的演示默认值：服务端指向本机回环、令牌还是占位符。
+    /// 两者同时成立说明配置没有被任何人改过，裸跑必然连接被拒——登录凭据被 appsettings 压在
+    /// 最低优先级，login 过也一样连 127.0.0.1，所以这里要拦下来给指引。
+    /// </summary>
+    private static bool IsDemoConfig(IConfiguration configuration) =>
+        configuration["FastTunnel:Server:ServerAddr"] == "127.0.0.1"
+        && configuration["FastTunnel:Token"] is "TOKEN_FOR_CLIENT_AUTHENTICATION";
 
     public static IHostBuilder CreateHostBuilder(string[] args) =>
         Host.CreateDefaultBuilder(args)

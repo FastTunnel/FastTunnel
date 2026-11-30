@@ -106,6 +106,9 @@ public sealed class DomainService(
                     certificate.DeployedAt,
                     certificate.RenewedAt,
                     certificate.NextRetryAt,
+                    // 「下次续期」按证书自己的到期日推算：线上这张由边缘 cert-manager 实测下发并续期，
+                    // 控制面既拿不到它的续期时刻，也不该把只在续期失败时才写的 NextRetryAt 当成续期时间。
+                    NextRenewAt = certificate.NotAfter - TimeSpan.FromDays(Math.Max(options.Gateway.CertificateRenewDays, 1)),
                     certificate.LastError,
                 },
             Edges = edges.Select(e => new { e.Id, e.Name, e.Protocol, e.State, e.DesiredState, e.DeviceId, e.NodeId }),

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
-import { Link, useSearchParams } from 'react-router-dom'
+import { Link, Navigate, useSearchParams } from 'react-router-dom'
 import { ArrowDownToLine, ArrowUpRight, Cable, Check, Globe, Network, Route } from 'lucide-react'
 import { gatewayApi, gatewayPreview, tunnelAccess } from '../api/gateway'
 import type { DomainRow } from '../api/gateway'
@@ -66,7 +66,6 @@ export function ClientCenter() {
   const { tenant } = useAccount()
   const [platform, setPlatform] = useState<Platform>(detectPlatform)
   const [params, setParams] = useSearchParams()
-  const [pairing] = useState(() => params.get('token'))
   const scene = scenarios.find(item => item.id === params.get('scenario'))
   const download = platforms[platform]
   const isPrivate = scene?.id === 'p2p' || scene?.id === 'l3'
@@ -75,16 +74,12 @@ export function ClientCenter() {
     ? `login --portal ${window.location.origin}`
     : 'login'
 
-  useEffect(() => {
-    if (!params.has('token')) return
-    const next = new URLSearchParams(params)
-    next.delete('token')
-    setParams(next, { replace: true })
-  }, [params, setParams])
+  // 配对确认已独立成 /client/pair：旧版深链 /client?token=… 的书签与缓存链接在这里兜住。
+  const token = params.get('token')
+  if (token) return <Navigate to={`/client/pair?token=${encodeURIComponent(token)}`} replace />
 
   function selectScenario(scenario: Scenario) {
     const next = new URLSearchParams(params)
-    next.delete('token')
     next.set('scenario', scenario)
     setParams(next, { replace: true })
   }
@@ -94,8 +89,6 @@ export function ClientCenter() {
       <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">快速上手</h1>
       <p className="text-sm text-muted-foreground">选择你要做的事，按步骤下载 CLI、登录并运行命令。</p>
     </header>
-    {pairing && <PairingApproval tenantId={tenant?.id ?? (gatewayPreview ? 'preview' : null)}
-      tenantName={tenant?.name ?? null} owner={tenant?.role === 'owner' || gatewayPreview} pairing={pairing} />}
     <div className="min-w-0 rounded-xl border bg-card">
       <Step number={1} title="你想做什么？">
         <div className="grid gap-3 sm:grid-cols-2" role="group" aria-label="使用场景">
@@ -145,36 +138,6 @@ export function ClientCenter() {
 
 function Hint({ children }: { children: ReactNode }) {
   return <p className="text-sm leading-relaxed text-muted-foreground">{children}</p>
-}
-
-function PairingApproval({ tenantId, tenantName, owner, pairing }: { tenantId: string | null; tenantName: string | null; owner: boolean; pairing: string }) {
-  const [state, setState] = useState<'idle' | 'busy' | 'done'>('idle')
-  const [error, setError] = useState('')
-
-  async function approve() {
-    if (!tenantId) return
-    setState('busy')
-    setError('')
-    try {
-      if (!gatewayPreview) await tunnelAccess.approvePairing(tenantId, pairing)
-      setState('done')
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : '确认失败，请在终端重新发起登录。')
-      setState('idle')
-    }
-  }
-
-  return <section className="grid gap-3 rounded-xl border bg-card p-5">
-    <h2 className="font-semibold">确认客户端登录</h2>
-    {state === 'done' ? <p role="status" className="flex items-center gap-2 text-sm"><Check className="size-4 text-emerald-600" />已确认，请回到终端继续。</p>
-      : <>
-        <Hint>{tenantName ? `确认后，这台电脑会登录账号并接入「${tenantName}」。` : '客户端正在等待登录确认。'}</Hint>
-        {owner && tenantId
-          ? <Button className="w-fit" disabled={state === 'busy'} onClick={() => void approve()}>{state === 'busy' ? '正在确认…' : '确认登录'}</Button>
-          : <Hint>请选择自己拥有的工作空间再确认。</Hint>}
-        {error && <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert>}
-      </>}
-  </section>
 }
 
 const portNumber = (value: string) => /^\d{1,5}$/.test(value) && Number(value) >= 1 && Number(value) <= 65535 ? Number(value) : null

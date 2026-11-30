@@ -18,6 +18,7 @@ using System.Threading.Tasks;
 using FastTunnel.Control.Data;
 using FastTunnel.Control.Hosting;
 using FastTunnel.Control.Modules.Gateway.Domain;
+using FastTunnel.Control.Modules.Telemetry.Domain;
 using FastTunnel.Control.Shared;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -127,6 +128,7 @@ public sealed class DataPlaneObserver(
         var probes = await ProbeCertificatesAsync(candidates, token);
 
         var changed = 0;
+        var provenDomains = new List<string>();
 
         if (onlinePorts is not null)
         {
@@ -166,6 +168,7 @@ public sealed class DataPlaneObserver(
             }
             if (probe.Valid)
             {
+                provenDomains.Add(domain.Id);
                 var certId = await UpsertCertificateAsync(db, domain, probe, now, token);
                 if (domain.State != DomainResourceState.Available || domain.CertificateId != certId)
                 {
@@ -179,6 +182,22 @@ public sealed class DataPlaneObserver(
                 domain.MarkNeedsAction(probe.Reason ?? "公网 HTTPS 证书探测失败", now);
                 changed++;
             }
+        }
+
+        // 公网实测已经拿到覆盖该域名的有效证书，同域名仍在排队的签发/续期作业就此失去意义：
+        // 它们多是「在线观测」启用之前入队的，跑满重试后永久停在「失败」，让域名页同时出现
+        // 「已部署」和一条平台内部配置项的报错，还把健康检查的失败计数一直抬着。
+        // Running 的不碰——它正在写回结果，收了对账会被覆盖；本轮跑完下一轮自然接上。
+        if (provenDomains.Count > 0)
+        {
+            await db.Operations
+                .Where(o => o.TargetType == "domain" && o.TargetId != null && provenDomains.Contains(o.TargetId)
+                    && (o.Kind == "issue_cert" || o.Kind == "renew_cert")
+                    && (o.State == OperationState.Pending || o.State == OperationState.Failed))
+                .ExecuteUpdateAsync(s => s
+                    .SetProperty(o => o.State, OperationState.Superseded)
+                    .SetProperty(o => o.FinishedAt, now)
+                    .SetProperty(o => o.UpdatedAt, now), token);
         }
 
         if (changed > 0)

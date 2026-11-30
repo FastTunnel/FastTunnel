@@ -1,11 +1,13 @@
 import type { FormEvent } from 'react'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { KeyRound, LogOut, MonitorSmartphone, Trash2 } from 'lucide-react'
 import { ControlError, controlAuth } from '@/api/gateway'
 import type { Profile, SessionRow } from '@/api/gateway'
 import { Badge, Empty, Hint, Panel, describeError, prompt, toast, useAction, useBrowserTitle } from '@/components/ui'
+import { Pager } from '@/components/Pager'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -13,8 +15,9 @@ import { Skeleton } from '@/components/ui/skeleton'
 /**
  * C 端「账号与安全」页：全部走控制面 /v1/auth 的真实端点，不展示任何后端没给的信息。
  *
- * 邮箱、账号状态都来自 GET auth/profile；会话列表来自 auth/sessions，
- * 当前浏览器所在会话由后端标记 current，不允许在这里下线自己，否则会把用户当场锁在门外。
+ * 邮箱、账号状态都来自 GET auth/profile；会话列表来自 auth/sessions，按页取，
+ * 当前浏览器所在会话由后端标记 current 并固定排在第一页第一条，不允许在这里下线自己，
+ * 否则会把用户当场锁在门外。
  */
 
 const statusLabels: Record<string, { text: string; tone: string }> = {
@@ -29,6 +32,9 @@ function when(value: string | null): string {
   return value ? new Date(value).toLocaleString('zh-CN', { hour12: false }) : '—'
 }
 
+/** 每页 6 条：同一台机器反复登录会各占一行，一屏之内要能看完当前设备与最近几台。 */
+const PAGE_SIZE = 6
+
 function briefAgent(ua: string | null): string {
   if (!ua) return '未知设备'
   if (/edg/i.test(ua)) return 'Edge'
@@ -42,27 +48,34 @@ export default function AccountSecurity() {
   useBrowserTitle('FastTunnel 云服务门户')
   const [profile, setProfile] = useState<Profile | null>(null)
   const [sessions, setSessions] = useState<SessionRow[]>([])
+  const [total, setTotal] = useState(0)
+  const [page, setPage] = useState(1)
   const [loading, setLoading] = useState(true)
   const [fatal, setFatal] = useState('')
   const [tick, setTick] = useState(0)
+  const loaded = useRef(false)
 
   const [curPw, setCurPw] = useState('')
   const [newPw, setNewPw] = useState('')
   const [confirmPw, setConfirmPw] = useState('')
+  const [pwOpen, setPwOpen] = useState(false)
 
   const { busy, run } = useAction(() => setTick((value) => value + 1))
 
   useEffect(() => {
     const abort = new AbortController()
     let alive = true
-    setLoading(true)
+    // 只在首次进页面时铺骨架屏；翻页时保留旧行直到新数据到位，否则每点一次上下页整页都在闪。
+    if (!loaded.current) setLoading(true)
     setFatal('')
     void (async () => {
       try {
-        const [prof, sess] = await Promise.all([controlAuth.profile(abort.signal), controlAuth.sessions(abort.signal)])
+        const [prof, sess] = await Promise.all([controlAuth.profile(abort.signal), controlAuth.sessions((page - 1) * PAGE_SIZE, PAGE_SIZE, abort.signal)])
         if (!alive) return
         setProfile(prof)
         setSessions(sess.items)
+        setTotal(sess.total)
+        loaded.current = true
       } catch (reason) {
         if (abort.signal.aborted || !alive) return
         if (reason instanceof ControlError && reason.unauthorized) return
@@ -72,7 +85,7 @@ export default function AccountSecurity() {
       }
     })()
     return () => { alive = false; abort.abort() }
-  }, [tick])
+  }, [tick, page])
 
   const reload = useCallback(() => setTick((value) => value + 1), [])
 
@@ -80,7 +93,13 @@ export default function AccountSecurity() {
     event.preventDefault()
     if (newPw !== confirmPw) { toast('两次输入的新密码不一致', 'warn'); return }
     const ok = await run('修改密码', () => controlAuth.changePassword(curPw, newPw))
-    if (ok) { setCurPw(''); setNewPw(''); setConfirmPw('') }
+    // 成功才关弹窗并清空输入；失败留在弹窗里直接改。
+    if (ok) { setCurPw(''); setNewPw(''); setConfirmPw(''); setPwOpen(false) }
+  }
+
+  function closePwDialog(open: boolean) {
+    setPwOpen(open)
+    if (!open && !busy) { setCurPw(''); setNewPw(''); setConfirmPw('') }
   }
 
   async function revoke(row: SessionRow) {
@@ -95,8 +114,7 @@ export default function AccountSecurity() {
     await run('发送注销邮件', async () => { const value = await controlAuth.requestDeletion(); if (value?.message) toast(value.message) })
   }
 
-  const otherSessions = sessions.filter((row) => !row.current && row.active)
-  const currentSession = sessions.find((row) => row.current)
+  const pages = Math.max(1, Math.ceil(total / PAGE_SIZE))
 
   return (
     <div className="grid gap-6">
@@ -131,53 +149,38 @@ export default function AccountSecurity() {
             )}
           </Panel>
 
-          <Panel title="修改密码">
-            <form className="grid gap-3" onSubmit={changePassword}>
-              <div className="grid gap-2"><Label htmlFor="cur">当前密码</Label><Input id="cur" type="password" autoComplete="current-password" value={curPw} onChange={(e) => setCurPw(e.target.value)} required /></div>
-              <div className="grid gap-2 sm:grid-cols-2">
-                <div className="grid gap-2"><Label htmlFor="new">新密码</Label><Input id="new" type="password" autoComplete="new-password" value={newPw} onChange={(e) => setNewPw(e.target.value)} required /></div>
-                <div className="grid gap-2"><Label htmlFor="confirm">确认新密码</Label><Input id="confirm" type="password" autoComplete="new-password" value={confirmPw} onChange={(e) => setConfirmPw(e.target.value)} required /></div>
-              </div>
-              <div className="flex items-center justify-between gap-2">
-                <Hint>修改密码后其它设备会自动下线，只有当前浏览器保持登录。</Hint>
-                <Button type="submit" disabled={busy || !curPw || !newPw}>{busy ? '提交中…' : '更新密码'}</Button>
-              </div>
-            </form>
+          <Panel title="登录密码" action={<KeyRound className="size-4 text-muted-foreground" />}>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <Hint>修改密码后其它设备会自动下线，只有当前浏览器保持登录。</Hint>
+              <Button disabled={busy} onClick={() => setPwOpen(true)}>修改密码</Button>
+            </div>
           </Panel>
 
           <Panel title="登录设备" action={<MonitorSmartphone className="size-4 text-muted-foreground" />}>
-            {otherSessions.length ? (
-              <ul className="grid gap-2">
-                {currentSession && (
-                  <li className="flex items-center justify-between gap-3 rounded-md border border-primary/30 bg-muted/30 px-3 py-2 text-sm">
-                    <span className="flex min-w-0 items-center gap-2"><MonitorSmartphone className="size-4 shrink-0 text-muted-foreground" /><span className="truncate">{briefAgent(currentSession.userAgent)}</span><Badge tone="ok">当前设备</Badge></span>
-                    <span className="shrink-0 text-xs text-muted-foreground">{currentSession.ip ? `${currentSession.ip} · ` : ''}最近 {when(currentSession.lastUsedAt)}</span>
-                  </li>
-                )}
-                {otherSessions.map((row) => (
-                  <li key={row.id} className="flex items-center justify-between gap-3 rounded-md border px-3 py-2 text-sm">
-                    <span className="flex min-w-0 items-center gap-2">
-                      <MonitorSmartphone className="size-4 shrink-0 text-muted-foreground" />
-                      <span className="truncate">{briefAgent(row.userAgent)}</span>
-                      {row.ip && <span className="hidden shrink-0 text-xs text-muted-foreground sm:inline">{row.ip}</span>}
-                    </span>
-                    <span className="flex shrink-0 items-center gap-2">
-                      <span className="text-xs text-muted-foreground">最近 {when(row.lastUsedAt)}</span>
-                      <Button variant="ghost" size="sm" disabled={busy} onClick={() => void revoke(row)}><LogOut />下线</Button>
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <div className="grid gap-2">
-                {currentSession && (
-                  <div className="flex items-center justify-between gap-3 rounded-md border border-primary/30 bg-muted/30 px-3 py-2 text-sm">
-                    <span className="flex items-center gap-2"><MonitorSmartphone className="size-4 text-muted-foreground" />当前设备</span>
-                    <span className="text-xs text-muted-foreground">{currentSession.ip ? `${currentSession.ip} · ` : ''}最近 {when(currentSession.lastUsedAt)}</span>
-                  </div>
-                )}
-                <Empty>没有其他设备在用这个账号登录。</Empty>
+            {sessions.length ? (
+              <div className="grid gap-3">
+                <ul className="grid gap-2">
+                  {sessions.map((row) => (
+                    <li key={row.id} className={`flex items-center justify-between gap-3 rounded-md border px-3 py-2 text-sm${row.current ? ' border-primary/30 bg-muted/30' : ''}`}>
+                      <span className="flex min-w-0 items-center gap-2">
+                        <MonitorSmartphone className="size-4 shrink-0 text-muted-foreground" />
+                        <span className="truncate">{briefAgent(row.userAgent)}</span>
+                        {row.current && <Badge tone="ok">当前设备</Badge>}
+                        {row.ip && <span className="hidden shrink-0 text-xs text-muted-foreground sm:inline">{row.ip}</span>}
+                      </span>
+                      <span className="flex shrink-0 items-center gap-2">
+                        <span className="text-xs text-muted-foreground">最近 {when(row.lastUsedAt)}</span>
+                        {/* 只有还能拿来换令牌的会话才给「下线」；已撤销和已过期的行是历史，标状态而不是给动作。 */}
+                        {!row.current && row.active && <Button variant="ghost" size="sm" disabled={busy} onClick={() => void revoke(row)}><LogOut />下线</Button>}
+                        {!row.current && !row.active && <Badge tone="neutral">{row.revokedAt ? '已下线' : '已过期'}</Badge>}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+                <Pager page={page} pages={pages} shown={sessions.length} total={total} onPage={setPage} />
               </div>
+            ) : (
+              <Empty>还没有登录记录。</Empty>
             )}
           </Panel>
 
@@ -189,6 +192,26 @@ export default function AccountSecurity() {
           </Panel>
         </>
       )}
+
+      <Dialog open={pwOpen} onOpenChange={closePwDialog}>
+        <DialogContent showCloseButton={!busy} onEscapeKeyDown={(e) => { if (busy) e.preventDefault() }} onInteractOutside={(e) => { if (busy) e.preventDefault() }}>
+          <DialogHeader>
+            <DialogTitle>修改密码</DialogTitle>
+            <DialogDescription>修改成功后其它设备会自动下线，只有当前浏览器保持登录。</DialogDescription>
+          </DialogHeader>
+          <form className="grid gap-3" onSubmit={changePassword}>
+            <div className="grid gap-2"><Label htmlFor="cur">当前密码</Label><Input id="cur" type="password" autoComplete="current-password" value={curPw} onChange={(e) => setCurPw(e.target.value)} required /></div>
+            <div className="grid gap-2 sm:grid-cols-2">
+              <div className="grid gap-2"><Label htmlFor="new">新密码</Label><Input id="new" type="password" autoComplete="new-password" value={newPw} onChange={(e) => setNewPw(e.target.value)} required /></div>
+              <div className="grid gap-2"><Label htmlFor="confirm">确认新密码</Label><Input id="confirm" type="password" autoComplete="new-password" value={confirmPw} onChange={(e) => setConfirmPw(e.target.value)} required /></div>
+            </div>
+            <DialogFooter>
+              <Button type="button" variant="outline" disabled={busy} onClick={() => closePwDialog(false)}>取消</Button>
+              <Button type="submit" disabled={busy || !curPw || !newPw}>{busy ? '提交中…' : '更新密码'}</Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }

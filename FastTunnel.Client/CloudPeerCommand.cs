@@ -5,11 +5,13 @@ using System.Net.Sockets;
 using System.Net.WebSockets;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
+using System.Security.Principal;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using FastTunnel.Core.Config;
 using FastTunnel.Core.P2P;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 
@@ -104,6 +106,9 @@ internal static class CloudPeerCommand
     {
         if (!OperatingSystem.IsWindows() && !OperatingSystem.IsLinux())
             throw new IOException("L3 虚拟网卡目前支持 Windows 和 Linux。");
+        // Windows 上缺权限是 mesh 最常见的失败原因：开跑前先挡下来，别让人等了半天才看到一句笼统提示。
+        if (OperatingSystem.IsWindows() && !IsElevated())
+            throw new IOException("创建虚拟网卡需要管理员权限：请在管理员 PowerShell 里运行 .\\FastTunnel.Client.exe mesh。");
         var saved = ReadCredential() ?? throw new IOException("请先运行 login，在各台设备上登录同一账号。");
         using var certificate = CloudDeviceFiles.OpenCertificate(DirectoryPath);
         var config = new DefaultClientConfig
@@ -114,14 +119,46 @@ internal static class CloudPeerCommand
         };
         Console.WriteLine("正在加入个人私网，按 Ctrl+C 退出。");
         string? last = null;
+        // 组网内核的具体失败原因走 Warning 日志（缺 Wintun、netsh 失败等），必须打到终端而不是空日志。
         await CloudMeshClient.RunAsync(new MeshOptions(config), certificate, (roster, error) =>
         {
             var status = error ?? FormatRoster(roster!);
             if (status != last)
                 Console.WriteLine(status);
             last = status;
-        }, NullLoggerFactory.Instance, token);
+        }, new ConsoleWarningLoggerFactory(), token);
     });
+
+    private static bool IsElevated()
+    {
+        using var identity = WindowsIdentity.GetCurrent();
+        return new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator);
+    }
+
+    /// <summary>只把 Warning 以上写到终端、同一原因只报一次：组网每 10 秒重试，重复刷屏没有信息量。</summary>
+    private sealed class ConsoleWarningLoggerFactory : ILoggerFactory
+    {
+        public void AddProvider(ILoggerProvider provider) { }
+        public ILogger CreateLogger(string categoryName) => new ConsoleWarningLogger();
+        public void Dispose() { }
+    }
+
+    private sealed class ConsoleWarningLogger : ILogger
+    {
+        private string? last;
+
+        public IDisposable? BeginScope<T>(T state) where T : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => logLevel is LogLevel.Warning or LogLevel.Error or LogLevel.Critical;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            if (!IsEnabled(logLevel)) return;
+            var text = formatter(state, exception);
+            if (text.Length == 0 || text == last) return;
+            last = text;
+            Console.WriteLine(text);
+        }
+    }
 
     private static string FormatRoster(PeerNetworkRoster roster) => string.Join(Environment.NewLine,
         roster.Peers.Select(peer => $"{(peer.Id == roster.Self ? "本机" : "成员")} {peer.Name}.ft  {peer.Ip}"));
@@ -227,7 +264,17 @@ internal static class CloudPeerCommand
             catch (Exception error) when (error is IOException or JsonException) { previous = null; }
             var stored = new JsonObject { ["portal"] = portal.AbsoluteUri, ["agent"] = agent.AbsoluteUri, ["token"] = secret };
             CloudDeviceFiles.WritePrivate(CredentialPath, Encoding.UTF8.GetBytes(stored.ToJsonString()));
-            Console.WriteLine("已登录。可运行 p2p list 查看同账号设备共享的端口。");
+            Console.WriteLine("已登录。这台电脑现在可以使用以下能力：");
+            Console.WriteLine("  隧道（把本机服务开到公网）");
+            Console.WriteLine("    FastTunnel.Client http 8080        发布本机 8080 的网站");
+            Console.WriteLine("    FastTunnel.Client tcp 2222:22      公网端口转发到本机端口");
+            Console.WriteLine("    FastTunnel.Client udp 5353:53      UDP 端口转发");
+            Console.WriteLine("  设备互连（同账号设备之间）");
+            Console.WriteLine("    FastTunnel.Client p2p share 3389   共享本机 TCP 端口");
+            Console.WriteLine("    FastTunnel.Client p2p list         查看同账号设备共享的端口");
+            Console.WriteLine("    FastTunnel.Client p2p connect <设备ID:端口>  UDP 直连对端端口");
+            Console.WriteLine("    FastTunnel.Client mesh             加入同账号 L3 私网（需管理员权限）");
+            Console.WriteLine("运行 FastTunnel.Client help 查看全部命令。");
             if (previous is not null && previous.Secret != secret)
             {
                 try { await RevokeAsync(previous, token); }

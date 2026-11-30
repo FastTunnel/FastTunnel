@@ -69,6 +69,7 @@ export interface CertificateInfo {
   deployedAt: string | null
   renewedAt: string | null
   nextRetryAt: string | null
+  nextRenewAt: string | null
   lastError: string | null
 }
 
@@ -149,13 +150,14 @@ export interface Profile {
   deletionRequestedAt: string | null
 }
 
-/** 一条登录会话：安全页用它显示设备、来源与最近活动，并允许下线除当前以外的会话。 */
+/** 一条登录会话：页面用它显示设备、来源与最近活动，并只对仍可用的会话提供「下线」。 */
 export interface SessionRow {
   id: string
   createdAt: string
   lastUsedAt: string
   expiresAt: string
   active: boolean
+  revokedAt: string | null
   revokedReason: string | null
   ip: string | null
   userAgent: string | null
@@ -296,7 +298,8 @@ export const controlAuth = {
   profile: (signal?: AbortSignal) => send<Profile>('auth/profile', { signal }),
   changePassword: (currentPassword: string, password: string) =>
     send<void>('auth/password/change', { method: 'POST', body: { currentPassword, password } }),
-  sessions: (signal?: AbortSignal) => send<{ items: SessionRow[] }>('auth/sessions', { signal }),
+  sessions: (skip: number, take: number, signal?: AbortSignal) =>
+    send<{ items: SessionRow[]; total: number }>('auth/sessions', { query: { skip, take }, signal }),
   revokeSession: (sessionId: string) => send<void>(`auth/sessions/${encodeURIComponent(sessionId)}`, { method: 'DELETE' }),
   requestDeletion: () => send<{ message?: string }>('auth/account/delete', { method: 'POST' }),
 }

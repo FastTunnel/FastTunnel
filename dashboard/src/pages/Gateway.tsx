@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
-import { ArrowLeft, ArrowRight, ArrowUpRight, Info, Pencil, Play, Plus, RefreshCw, Search, Square } from 'lucide-react'
+import { ArrowLeft, ArrowRight, ArrowUpRight, Info, Pencil, Play, Plus, RefreshCw, Search, Square, Trash2 } from 'lucide-react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { clientExecutable, ControlError, gatewayApi, gatewayPreview, idempotencyKey, listOperations, webTunnelCommand } from '@/api/gateway'
 import type { AddressDetail, AddressRow, DomainDetail, DomainRow, GatewayBackend, GatewayKind, OperationRow, Quota, RegionInfo } from '@/api/gateway'
@@ -117,6 +117,8 @@ export default function Gateway({ kind }: { kind: GatewayKind }) {
   const [refresh, setRefresh] = useState(0)
   const [busy, setBusy] = useState('')
   const [action, setAction] = useState<Action>()
+  // 行内触发的编辑/释放把目标行记在这里：详情页操作走 URL 里的 id，列表行操作不用跳页。
+  const [rowTarget, setRowTarget] = useState<Item>()
   const search = useRef<HTMLInputElement>(null)
   const root = `/${kind}`
   const title = domains ? '域名' : 'TCP 地址'
@@ -211,6 +213,8 @@ export default function Gateway({ kind }: { kind: GatewayKind }) {
   async function submit(draft: Draft) {
     const type = action
     if (!type) return
+    const targetId = rowTarget?.id ?? id
+    if (!targetId) return
     setBusy(type)
     try {
       if (type === 'create') {
@@ -218,17 +222,19 @@ export default function Gateway({ kind }: { kind: GatewayKind }) {
         else await api.createAddress(tenantId, { region: draft.region, description: draft.description }, idempotencyKey('address.create'))
         toast(domains ? '已提交域名申请' : '已预留地址')
       } else if (type === 'edit') {
-        const version = items.find((row) => row.id === id)?.version ?? 0
-        if (domains) await api.patchDomain(tenantId, id!, draft.description, version)
-        else await api.patchAddress(tenantId, id!, draft.description, version)
+        const version = items.find((row) => row.id === targetId)?.version ?? 0
+        if (domains) await api.patchDomain(tenantId, targetId, draft.description, version)
+        else await api.patchAddress(tenantId, targetId, draft.description, version)
         toast('已保存')
       } else {
-        if (domains) await api.releaseDomain(tenantId, id!)
-        else await api.releaseAddress(tenantId, id!)
+        if (domains) await api.releaseDomain(tenantId, targetId)
+        else await api.releaseAddress(tenantId, targetId)
         toast('已提交释放请求，端口与证书在隔离期结束后回收')
-        if (!gatewayPreview) navigate(root)
+        // 只有从详情页发起的释放才跳回列表；列表行内释放留在原地看状态变化。
+        if (!gatewayPreview && !rowTarget) navigate(root)
       }
       setAction(undefined)
+      setRowTarget(undefined)
       setRefresh((value) => value + 1)
     } catch (reason) {
       // 弹窗保持打开并保留输入：名称冲突、配额用尽都要在同一处直接改。
@@ -307,7 +313,7 @@ export default function Gateway({ kind }: { kind: GatewayKind }) {
       canManage={canManage}
       onCheck={() => void checkDns()}
       onToggleEdge={toggleEdge}
-      onAction={(type) => setAction(type)}
+      onAction={(type) => { setRowTarget(undefined); setAction(type) }}
       onReload={() => setRefresh((value) => value + 1)}
     />}
     {!loading && !notice && !id && <>
@@ -338,7 +344,10 @@ export default function Gateway({ kind }: { kind: GatewayKind }) {
             <TableCell className="text-muted-foreground">{day(item.createdAt)}</TableCell>
             <TableCell><div className="flex items-center gap-1">
               <CopyButton label={`复制 ${item.address}`} value={item.address} />
-              {canManage && item.userManaged && <Button variant="ghost" size="icon" aria-label="编辑说明" onClick={() => { navigate(`${root}/${item.id}`); setAction('edit') }}><Pencil /></Button>}
+              {canManage && item.userManaged && <>
+                <Button variant="ghost" size="icon" aria-label="编辑说明" onClick={() => { navigate(`${root}/${item.id}`); setRowTarget(undefined); setAction('edit') }}><Pencil /></Button>
+                <Button variant="ghost" size="icon" aria-label={domains ? '释放域名' : '释放地址'} title={item.usage === 'online' || item.usage === 'starting' ? '仍有端点在使用，先停用端点才能释放' : undefined} disabled={item.usage === 'online' || item.usage === 'starting' || item.state === 'releasing' || item.state === 'released'} onClick={() => { setRowTarget(item); setAction('release') }}><Trash2 /></Button>
+              </>}
             </div></TableCell>
           </TableRow>)}
           {!filtered.length && <TableRow><TableCell colSpan={7} className="h-24 text-center text-muted-foreground">{items.length ? '没有符合筛选条件的资源。' : `还没有${title}。`}</TableCell></TableRow>}
@@ -346,8 +355,8 @@ export default function Gateway({ kind }: { kind: GatewayKind }) {
       </Table></div>
       <Pager page={page} pages={pages} shown={filtered.length} total={items.length} onPage={(value) => filter('page', String(value))} />
     </>}
-    <Dialog open={Boolean(action)} onOpenChange={(open) => { if (!open) setAction(undefined) }}>
-      {action && <GatewayDialog key={`${action}:${id ?? 'new'}`} domains={domains} type={action} item={selected} quota={quota} regions={regions} busy={busy === action} onSubmit={submit} onCancel={() => setAction(undefined)} />}
+    <Dialog open={Boolean(action)} onOpenChange={(open) => { if (!open) { setAction(undefined); setRowTarget(undefined) } }}>
+      {action && <GatewayDialog key={`${action}:${rowTarget?.id ?? id ?? 'new'}`} domains={domains} type={action} item={rowTarget ?? selected} quota={quota} regions={regions} busy={busy === action} onSubmit={submit} onCancel={() => { setAction(undefined); setRowTarget(undefined) }} />}
     </Dialog>
   </section>
 }
@@ -464,7 +473,7 @@ function Detail({ domains, item, domain, address, operations, busy, inflight, ca
             <dt className="text-muted-foreground">颁发者</dt><dd>{certificate.issuer || '平台'}</dd>
             <dt className="text-muted-foreground">有效期</dt><dd>{day(certificate.notBefore)} – {day(certificate.notAfter)}</dd>
             <dt className="text-muted-foreground">已分发</dt><dd>{time(certificate.deployedAt)}</dd>
-            <dt className="text-muted-foreground">下次续期</dt><dd>{time(certificate.nextRetryAt)}</dd>
+            <dt className="text-muted-foreground">下次续期</dt><dd>{time(certificate.nextRenewAt)}</dd>
             {certificate.lastError && <><dt className="text-muted-foreground">最近错误</dt><dd className="break-anywhere text-destructive">{certificate.lastError}</dd></>}
           </dl>}
           {domains && !certificate && <p className="text-sm text-muted-foreground">{dns?.state === 'pendingVerification' ? '域名验证通过后自动签发证书。' : '尚未关联证书，暂不能对外提供 HTTPS。'}</p>}

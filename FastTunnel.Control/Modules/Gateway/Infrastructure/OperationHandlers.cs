@@ -109,6 +109,16 @@ public sealed class DnsCheckHandler(IDnsVerifier dns, ControlOptions options, IC
 }
 
 /// <summary>
+/// 签发器报出的失败全是平台侧条件（通配证书未装载、ACME 未接入、证书不覆盖该域名），
+/// 租户既改不动也不该看到配置键名。原文只进日志，作业与页面上留一句能行动的。
+/// </summary>
+internal static class CertificateFailures
+{
+    public const string Issue = "平台证书服务未能完成签发，请联系运营";
+    public const string Renew = "平台证书服务未能完成续期，请联系运营";
+}
+
+/// <summary>
 /// 证书签发作业。按域名类型分流到对应签发器，成功后把域名推进到「可用」，
 /// 并顺手排下一次续期——续期时间挂在证书有效期上，因此新证书到手才有准确的下次时间。
 /// </summary>
@@ -139,7 +149,7 @@ public sealed class CertIssueHandler(
         {
             // 可自愈的问题（签发端限流、临时不可达）留在待签发按退避重试，不把域名直接下线。
             logger.LogWarning("证书签发失败 domain={Hostname}: {Error}", domain.Hostname, outcome.Error);
-            return outcome.Error;
+            return CertificateFailures.Issue;
         }
         if (outcome.CertificateId is null)
         {
@@ -212,12 +222,12 @@ public sealed class CertRenewHandler(
         if (outcome.Error is not null)
         {
             var now = clock.UtcNow;
-            domain.MarkNeedsAction("证书续期失败：" + outcome.Error, now);
+            domain.MarkNeedsAction(CertificateFailures.Renew, now);
             var certificate = await db.Certificates.FirstOrDefaultAsync(c => c.Id == domain.CertificateId, token);
             if (certificate is not null)
             {
                 certificate.State = CertificateState.Failed;
-                certificate.LastError = outcome.Error;
+                certificate.LastError = CertificateFailures.Renew;
                 // 按剩余有效期压缩重试间隔，避免临近到期还在按默认退避慢悠悠重试。
                 var window = certificate.NotAfter - now;
                 var retry = window > TimeSpan.Zero ? window / 4 : TimeSpan.FromHours(6);

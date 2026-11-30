@@ -9,6 +9,7 @@ import { Overview } from './pages/Overview'
 import { Login } from './pages/Login'
 import { Register, VerifyEmail } from './pages/Register'
 import { ClientCenter } from './pages/Client'
+import PairingConfirm from './pages/Pairing'
 import PortalOverview from './pages/PortalOverview'
 import AccountSecurity from './pages/Account'
 import { Peers } from './pages/Peers'
@@ -63,6 +64,8 @@ export default function App() {
       <Route path="/tcp-addresses/:id?" element={<Cloud kind="tcp-addresses" />} />
       {/* 客户端下载与上手教程：同在门户外壳内，需控制面会话（与域名页同一门）。 */}
       <Route path="/client" element={<SessionGate><Portal><ClientCenter /></Portal></SessionGate>} />
+      {/* 客户端登录确认：CLI 打印的 verifyUrl 直接落这里；独立于门户外壳，未登录时 SessionGate 画裸登录卡，登录后原页继续确认。 */}
+      <Route path="/client/pair" element={<SessionGate><PairingConfirm /></SessionGate>} />
       {/* 账号与安全：改密、设备会话、注销，全部走控制面会话门。 */}
       <Route path="/account" element={<SessionGate><Portal><AccountSecurity /></Portal></SessionGate>} />
       <Route path="/p2p" element={<Navigate replace to="/client?scenario=p2p" />} />

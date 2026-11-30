@@ -484,7 +484,7 @@ internal sealed class PeerClient(IOptionsMonitor<DefaultClientConfig> options, I
         var device = PeerTun.Open(roster, config.P2P, logger, memberRoutes: certificate is not null);
         if (device is null)
         {
-            status?.Invoke(roster, "无法启用虚拟网卡。Windows 需要 Wintun 和管理员权限，Linux 需要 TUN 网络权限。");
+            status?.Invoke(roster, "无法启用虚拟网卡（原因见上方提示），处理后会自动重试。");
             return (null, DeviceRetry);
         }
 
