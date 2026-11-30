@@ -223,7 +223,7 @@ interface RequestOptions {
   anonymous?: boolean
 }
 
-async function send<T>(path: string, options: RequestOptions = {}, retryCsrf = true): Promise<T> {
+async function send<T>(path: string, options: RequestOptions = {}, retryCsrf = true, allowRefresh = true): Promise<T> {
   const method = options.method ?? 'GET'
   const params = new URLSearchParams()
   for (const [key, value] of Object.entries(options.query ?? {})) {
@@ -247,6 +247,11 @@ async function send<T>(path: string, options: RequestOptions = {}, retryCsrf = t
   })
 
   if (response.status === 401) {
+    // 访问令牌只有几分钟寿命，过期不等于掉线：先用刷新令牌静默续期并重放原请求，
+    // 刷新也失败（登出、改密、会话被撤销）才切回登录卡。匿名请求（登录前）不做刷新。
+    if (allowRefresh && !options.anonymous && await tryRefresh()) {
+      return send<T>(path, options, retryCsrf, false)
+    }
     onUnauthorized()
     throw problem(await response.json().catch(() => null), 401)
   }
@@ -262,6 +267,21 @@ async function send<T>(path: string, options: RequestOptions = {}, retryCsrf = t
     throw error
   }
   return payload as T
+}
+
+/**
+ * 单飞的静默刷新：同一时刻多个请求撞上 401 只发起一次刷新调用。
+ * 刷新接口走匿名通道（跳过 CSRF 预取）——访问令牌过期时请求主体是匿名的，
+ * 服务端 CSRF 闸门本来就放行；走正常通道反而会在过期状态下递归取 CSRF 造成死等。
+ */
+let refreshInflight: Promise<boolean> | null = null
+
+function tryRefresh(): Promise<boolean> {
+  refreshInflight ??= send<{ accountId: string }>('auth/refresh', { method: 'POST', anonymous: true }, false, false)
+    .then(() => true)
+    .catch(() => false)
+    .finally(() => { refreshInflight = null })
+  return refreshInflight
 }
 
 async function refreshCsrf(): Promise<string> {
