@@ -47,8 +47,9 @@ Windows x64 可直接下载单文件 `ftc.exe`，用于登录、开隧道和 P2P
 
 第一次先 `login` 保存接入凭据；之后每次只给本机端口即可。
 
-常驻隧道默认使用 [`appsettings.ini`](FastTunnel.Client/appsettings.ini)。按需取消注释并填写配置，
-在该文件所在目录运行 `ftc start`。已有 `appsettings.json` 仍可读取，同时存在时 INI 覆盖同名键。
+常驻隧道默认使用 [`ftc.ini`](FastTunnel.Client/ftc.ini)。按需取消注释并填写配置，
+在该文件所在目录运行 `ftc start`。已有 `appsettings.ini` 和 `appsettings.json` 仍可读取。
+`ftc.ini` 覆盖旧配置的同名键，环境专用的 `ftc.<环境名>.ini` 优先于 `ftc.ini`。
 
 ```powershell
 ftc login https://node.example.net:443 <接入令牌> [证书指纹]
@@ -56,7 +57,7 @@ ftc http 8080                  # 本机 8080 -> 公网域名；不给 --domain �
 ftc http 8080 --domain myapp   # 指定子域名标签（自带域名也可以）
 ftc tcp 2222:22                # 公网端口 2222 -> 本机 SSH；需先在工作空间预留 TCP 地址
 ftc udp 5353:53                # 同理走 UDP
-ftc start                      # 按 appsettings.ini 和本机凭据常驻运行
+ftc start                      # 按 ftc.ini 和本机凭据常驻运行
 ftc config                     # 查看本机凭据状态（不显示令牌）
 ftc completion bash            # 生成 shell 补全，另有 zsh
 ftc version

@@ -19,6 +19,7 @@ namespace FastTunnel.Client;
 
 class Program
 {
+    internal const string ConfigFileName = "ftc.ini";
     private const string DefaultStun = "stun:stun.cloudflare.com:3478";
 
     public static int Main(string[] args)
@@ -115,7 +116,7 @@ class Program
         Log.Information("Starting up!");
         if (args.Length == 0 && Environment.UserInteractive && !Console.IsInputRedirected)
         {
-            Log.Information("要把本机服务开到公网，用 http/tcp/udp 一条命令给上端口（等同 ngrok http 8080）；不带参数运行则按 appsettings.ini 常驻。");
+            Log.Information("要把本机服务开到公网，用 http/tcp/udp 一条命令给上端口（等同 ngrok http 8080）；不带参数运行则按 ftc.ini 常驻。");
         }
 
         try
@@ -297,10 +298,12 @@ class Program
             .UseWindowsService()
             .ConfigureAppConfiguration((hostContext, config) =>
             {
-                // 默认 builder 读取旧版 JSON，INI（含环境变体）覆盖同名键。
+                // 保留旧版配置的读取顺序，客户端专用 INI 最后覆盖同名键。
+                var environment = hostContext.HostingEnvironment.EnvironmentName;
                 var loaded = config.AddFastTunnelConfigFiles(
-                    configDirectory: ".", environmentName: hostContext.HostingEnvironment.EnvironmentName,
-                    includeJson: false);
+                    configDirectory: ".", environmentName: environment, includeJson: false);
+                config.AddIniFile(ConfigFileName, optional: true, reloadOnChange: true);
+                config.AddIniFile($"ftc.{environment}.ini", optional: true, reloadOnChange: true);
                 if (loaded.Count > 0)
                 {
                     Log.Information("已加载扩展格式配置文件：{Files}", string.Join(", ", loaded));
@@ -319,7 +322,7 @@ class Program
                     Log.Information("已载入入网凭据：{File}", credentialFile);
                 }
 
-                // 登录凭据放在底层，appsettings 仍可覆盖节点和令牌。
+                // 登录凭据放在底层，客户端配置文件仍可覆盖节点和令牌。
                 var stored = TunnelCommand.TryReadForStartup();
                 if (stored != null)
                 {

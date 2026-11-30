@@ -89,7 +89,7 @@ Gitee: [FastTunnel](https://gitee.com/Hgui/FastTunnel)
 > `appsettings.{Environment}.{ext}`；客户端同规则，JSON 由默认管线加载、其余格式自动补齐。
 > 全部支持热重载。INI 没有原生数组，需要列表时用节名下标（`[FastTunnel:Clients:0]`），
 > 复杂结构建议留在 JSON、INI 只做少量覆盖。示例见
-> `FastTunnel.Server/config/appsettings.sample.ini` 与 `FastTunnel.Client/appsettings.ini`。
+> `FastTunnel.Server/config/appsettings.sample.ini` 与 `FastTunnel.Client/ftc.ini`。
 
 ## 立即体验内网穿透
 官网：https://suidao.io  
@@ -98,7 +98,7 @@ Gitee: [FastTunnel](https://gitee.com/Hgui/FastTunnel)
 
 ## 快速搭建服务
 1. 在 [releases](https://github.com/FastTunnel/FastTunnel/releases) 页面下载对应的程序
-2. 根据需要修改客户端的 `appsettings.ini` 和服务端配置文件。
+2. 根据需要修改客户端的 `ftc.ini` 和服务端配置文件。
 3. 服务端运行FastTunnel.Server
 4. 客户端运行FastTunnel.Cient
 
@@ -163,7 +163,7 @@ http {
 
 ### 2. 客户端配置（v3）
 
-新客户端配置写入 `appsettings.ini`。下例同时配置了 HTTP、Linux SSH 和 Windows 远程桌面。
+新客户端配置写入 `ftc.ini`。下例同时配置了 HTTP、Linux SSH 和 Windows 远程桌面。
 
 ```ini
 [FastTunnel]

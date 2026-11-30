@@ -105,11 +105,11 @@ Gitee: [FastTunnel](https://gitee.com/Hgui/FastTunnel)
 > default pipeline while other formats are picked up automatically. All files hot-reload.
 > INI has no native arrays — use indexed sections (`[FastTunnel:Clients:0]`) for lists, and keep
 > deeply nested structures in JSON. See `FastTunnel.Server/config/appsettings.sample.ini` and
-> `FastTunnel.Client/appsettings.ini` for examples.
+> `FastTunnel.Client/ftc.ini` for examples.
 
 ## Quickstart
 1. Download the corresponding program on the [releases](https://github.com/FastTunnel/FastTunnel/releases) page
-2. Edit the client's `appsettings.ini` and the server's configuration for your setup.
+2. Edit the client's `ftc.ini` and the server's configuration for your setup.
 3. Run FastTunnel.Server
 4. Run FastTunnel.Cient
 
@@ -173,7 +173,7 @@ http {
 
 ### 2. Client configuration (v3)
 
-Use `appsettings.ini` for new client configurations. Example with an intranet Linux host and a Windows Remote Desktop host.
+Use `ftc.ini` for new client configurations. Example with an intranet Linux host and a Windows Remote Desktop host.
 
 ```ini
 [FastTunnel]

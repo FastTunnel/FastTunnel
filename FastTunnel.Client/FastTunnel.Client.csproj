@@ -19,7 +19,7 @@
 
   <ItemGroup>
     <None Update="ftc;ftc.cmd" CopyToPublishDirectory="PreserveNewest" />
-    <None Update="appsettings.ini;appsettings.Development.ini"
+    <None Update="ftc.ini;ftc.Development.ini"
           CopyToOutputDirectory="PreserveNewest"
           CopyToPublishDirectory="PreserveNewest"
           ExcludeFromSingleFile="true" />
