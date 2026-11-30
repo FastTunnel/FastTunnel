@@ -41,8 +41,8 @@ function PortalSidebar({ path }: { path: string }) {
         <SidebarMenu><SidebarMenuItem>
           <SidebarMenuButton size="lg" asChild>
             <NavLink to="/" onClick={() => setOpenMobile(false)}>
-              <BrandMark />
-              <span className="grid flex-1 text-left text-sm leading-tight"><span className="truncate font-semibold">FastTunnel</span><span className="truncate text-xs">云服务门户</span></span>
+              <BrandMark className="size-9 shrink-0 fill-black dark:fill-white" />
+              <span className="flex-1 truncate text-left text-base font-semibold">FastTunnel</span>
             </NavLink>
           </SidebarMenuButton>
         </SidebarMenuItem></SidebarMenu>
