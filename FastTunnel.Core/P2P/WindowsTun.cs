@@ -115,7 +115,8 @@ internal sealed class WindowsTun : ITunDevice
     {
         foreach (var args in new[]
         {
-            new[] { "interface", "ip", "set", "address", $"interface={setup.Name}", "static", setup.Address, "mask", setup.NetMask, "store=active" },
+            new[] { "interface", "ipv4", "set", "address", $"name={setup.Name}", "source=static",
+                $"address={setup.Address}", $"mask={setup.NetMask}", "store=active" },
             new[] { "interface", "ip", "set", "subinterface", setup.Name, $"mtu={setup.Mtu}", "store=active" },
         })
         {
