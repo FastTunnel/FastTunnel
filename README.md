@@ -39,6 +39,15 @@ Client packages include the `ftc` launcher. From the extracted directory, run `.
 PowerShell or `./ftc --help` on Linux and macOS. Add the directory to `PATH` to run `ftc` from
 anywhere. The existing `FastTunnel.Client` executable remains available.
 
+On Windows x64, use `ftc-win-x64.zip`. It puts `ftc.exe`, `ftc.ini`, and `wintun.dll` in the
+same directory. Run `.\ftc.exe mesh` from an administrator PowerShell for virtual network
+adapter mode. A standalone `ftc.exe` is also available for tunnels and P2P port connections.
+
+For persistent tunnels, edit the included [`ftc.ini`](FastTunnel.Client/ftc.ini) and run
+`ftc start` from its directory. Existing `appsettings.ini` and `appsettings.json` files still
+work. Values in `ftc.ini` override matching keys, and `ftc.<Environment>.ini` takes precedence
+over `ftc.ini`.
+
 ## Performance vs frp 0.72.0
 
 Same host, loopback, 1 KB static page, 256 keep-alive connections, TLS and logging off:

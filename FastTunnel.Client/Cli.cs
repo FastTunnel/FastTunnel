@@ -31,7 +31,7 @@ internal static class Cli
         Console.WriteLine("  p2p-pair    无服务端的 P2P 手动配对向导");
         Console.WriteLine("  p2p         同账号端口共享、查询和打洞连接");
         Console.WriteLine("  mesh        加入同账号 L3 私网，显示成员虚拟 IP");
-        Console.WriteLine("  start       按 appsettings.json 启动常驻客户端");
+        Console.WriteLine("  start       按 ftc.ini 启动常驻客户端");
         Console.WriteLine("  config      查看本机接入凭据与配置文件状态");
         Console.WriteLine("  completion  生成 bash / zsh 补全脚本");
         Console.WriteLine("  version     打印版本");
@@ -74,12 +74,12 @@ internal static class Cli
         {
             Console.WriteLine("先在各台设备运行 login 登录同一账号，然后运行 mesh。");
             Console.WriteLine("支持 Windows 和 Linux，需要创建虚拟网卡的权限。按 Ctrl+C 退出。");
-            Console.WriteLine("Windows：在管理员 PowerShell 里运行 .\\FastTunnel.Client.exe mesh。");
+            Console.WriteLine("Windows：在管理员 PowerShell 里运行 .\\ftc mesh。");
             Console.WriteLine("Linux：sudo env XDG_DATA_HOME=\"${XDG_DATA_HOME:-$HOME/.local/share}\" ./FastTunnel.Client mesh");
         }),
         "start" => Print(() =>
         {
-            Console.WriteLine("按 appsettings.json（以及本机凭据）启动常驻客户端。");
+            Console.WriteLine("按 ftc.ini 和本机凭据启动常驻客户端，兼容旧版 appsettings.ini 和 appsettings.json。");
             Console.WriteLine("  FastTunnel.Client start");
             Console.WriteLine("当前版本没有命名端点配置，start 不接受名称；临时隧道用 http / tcp / udp。");
         }),

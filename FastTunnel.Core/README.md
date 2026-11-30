@@ -105,11 +105,11 @@ Gitee: [FastTunnel](https://gitee.com/Hgui/FastTunnel)
 > default pipeline while other formats are picked up automatically. All files hot-reload.
 > INI has no native arrays — use indexed sections (`[FastTunnel:Clients:0]`) for lists, and keep
 > deeply nested structures in JSON. See `FastTunnel.Server/config/appsettings.sample.ini` and
-> `FastTunnel.Client/appsettings.sample.ini` for examples.
+> `FastTunnel.Client/ftc.ini` for examples.
 
 ## Quickstart
 1. Download the corresponding program on the [releases](https://github.com/FastTunnel/FastTunnel/releases) page
-2. Modify the client and server configuration files according to your needs`appsettings.json`
+2. Edit the client's `ftc.ini` and the server's configuration for your setup.
 3. Run FastTunnel.Server
 4. Run FastTunnel.Cient
 
@@ -173,29 +173,36 @@ http {
 
 ### 2. Client configuration (v3)
 
-The v3 configuration root is `FastTunnel`; the v2 `ClientSettings` / `SSH` layout is obsolete. Example with an intranet Linux host and a Windows Remote Desktop host:
-appsettings.json
-```
-{
-  "FastTunnel": {
-    "Server": { "ServerAddr": "x.x.x.x", "ServerPort": 1270, "Protocol": "wss" },
-    "Token": "TOKEN_FOR_CLIENT_AUTHENTICATION",
-    "EnableMux": true,
-    "MuxTransport": "tcp",
-    "Webs": [
-      {
-        "LocalIp": "127.0.0.1",
-        "LocalPort": 8090,
-        "SubDomain": "test",
-        "WWW": [ "www.abc.com" ]
-      }
-    ],
-    "Forwards": [
-      { "LocalIp": "192.168.0.100", "LocalPort": 22, "RemotePort": 12701, "Protocol": "TCP" },
-      { "LocalIp": "192.168.0.101", "LocalPort": 3389, "RemotePort": 12702, "Protocol": "TCP" }
-    ]
-  }
-}
+Use `ftc.ini` for new client configurations. Example with an intranet Linux host and a Windows Remote Desktop host.
+
+```ini
+[FastTunnel]
+Token=TOKEN_FOR_CLIENT_AUTHENTICATION
+EnableMux=true
+MuxTransport=tcp
+
+[FastTunnel:Server]
+ServerAddr=node.example.net
+ServerPort=1270
+Protocol=wss
+
+[FastTunnel:Webs:0]
+LocalIp=127.0.0.1
+LocalPort=8090
+SubDomain=test
+WWW:0=www.abc.com
+
+[FastTunnel:Forwards:0]
+LocalIp=192.168.0.100
+LocalPort=22
+RemotePort=12701
+Protocol=TCP
+
+[FastTunnel:Forwards:1]
+LocalIp=192.168.0.101
+LocalPort=3389
+RemotePort=12702
+Protocol=TCP
 ```
 > Custom domains in `WWW` must resolve to the server and must not be subdomains of the server's
 > `WebDomain`; the server validates the host format and refuses to overwrite a mapping owned by

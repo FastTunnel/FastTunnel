@@ -208,6 +208,17 @@ jobs:
             if [[ "$kind" == aot && "$rid" != win-* ]]; then
               chmod +x "$d/$payload/server/FastTunnel.Server" "$d/$payload/client/FastTunnel.Client"
             fi
+            if [[ "$kind" == aot && "$rid" == win-x64 ]]; then
+              client_dir="$d/$payload/client"
+              compact_stage="$(mktemp -d)"
+              mkdir "$compact_stage/ftc-win-x64"
+              cp "$client_dir/FastTunnel.Client.exe" "$compact_stage/ftc-win-x64/ftc.exe"
+              cp "$client_dir/ftc.ini" "$client_dir/wintun.dll" "$client_dir/WINTUN-LICENSE.txt" \
+                "$d/$payload/LICENSE" "$compact_stage/ftc-win-x64/"
+              pack "$compact_stage" ftc-win-x64 packages/ftc-win-x64.zip
+              cp "$compact_stage/ftc-win-x64/ftc.exe" packages/ftc.exe
+              rm -rf "$compact_stage"
+            fi
 
             # 完整包：含 server/ + client/，自托管部署用（保持既有行为不变）。
             pack "$d" "$payload" "packages/${payload}.${ext}"

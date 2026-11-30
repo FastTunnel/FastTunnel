@@ -89,7 +89,7 @@ Gitee: [FastTunnel](https://gitee.com/Hgui/FastTunnel)
 > `appsettings.{Environment}.{ext}`；客户端同规则，JSON 由默认管线加载、其余格式自动补齐。
 > 全部支持热重载。INI 没有原生数组，需要列表时用节名下标（`[FastTunnel:Clients:0]`），
 > 复杂结构建议留在 JSON、INI 只做少量覆盖。示例见
-> `FastTunnel.Server/config/appsettings.sample.ini` 与 `FastTunnel.Client/appsettings.sample.ini`。
+> `FastTunnel.Server/config/appsettings.sample.ini` 与 `FastTunnel.Client/ftc.ini`。
 
 ## 立即体验内网穿透
 官网：https://suidao.io  
@@ -98,7 +98,7 @@ Gitee: [FastTunnel](https://gitee.com/Hgui/FastTunnel)
 
 ## 快速搭建服务
 1. 在 [releases](https://github.com/FastTunnel/FastTunnel/releases) 页面下载对应的程序
-2. 根据自己的需求修改客户端以及服务端配置文件`appsettings.json`
+2. 根据需要修改客户端的 `ftc.ini` 和服务端配置文件。
 3. 服务端运行FastTunnel.Server
 4. 客户端运行FastTunnel.Cient
 
@@ -163,29 +163,36 @@ http {
 
 ### 2. 客户端配置（v3）
 
-v3 的配置根节点是 `FastTunnel`；v2 的 `ClientSettings` / `SSH` 结构已废弃。以「远程内网 Linux + 远程桌面 Windows」为例：
-appsettings.json
-```
-{
-  "FastTunnel": {
-    "Server": { "ServerAddr": "x.x.x.x", "ServerPort": 1270, "Protocol": "wss" },
-    "Token": "TOKEN_FOR_CLIENT_AUTHENTICATION",
-    "EnableMux": true,
-    "MuxTransport": "tcp",
-    "Webs": [
-      {
-        "LocalIp": "127.0.0.1",
-        "LocalPort": 8090,
-        "SubDomain": "test",
-        "WWW": [ "www.abc.com" ]
-      }
-    ],
-    "Forwards": [
-      { "LocalIp": "192.168.0.100", "LocalPort": 22, "RemotePort": 12701, "Protocol": "TCP" },
-      { "LocalIp": "192.168.0.101", "LocalPort": 3389, "RemotePort": 12702, "Protocol": "TCP" }
-    ]
-  }
-}
+新客户端配置写入 `ftc.ini`。下例同时配置了 HTTP、Linux SSH 和 Windows 远程桌面。
+
+```ini
+[FastTunnel]
+Token=TOKEN_FOR_CLIENT_AUTHENTICATION
+EnableMux=true
+MuxTransport=tcp
+
+[FastTunnel:Server]
+ServerAddr=node.example.net
+ServerPort=1270
+Protocol=wss
+
+[FastTunnel:Webs:0]
+LocalIp=127.0.0.1
+LocalPort=8090
+SubDomain=test
+WWW:0=www.abc.com
+
+[FastTunnel:Forwards:0]
+LocalIp=192.168.0.100
+LocalPort=22
+RemotePort=12701
+Protocol=TCP
+
+[FastTunnel:Forwards:1]
+LocalIp=192.168.0.101
+LocalPort=3389
+RemotePort=12702
+Protocol=TCP
 ```
 > `WWW` 自定义域名需先解析到服务端，且不能是服务端 `WebDomain` 的子域；服务端会校验域名格式，
 > 并拒绝覆盖其它客户端已登记的映射。DNS 所有权验证（TXT 挑战）尚未实现，

@@ -41,7 +41,16 @@ v2 旧版文档（存档）：[快速开始](https://github.com/SpringHgui/opent
 客户端发布包带有简称 `ftc`，原有的 `FastTunnel.Client` 仍可使用。在解压目录中，
 PowerShell 用 `.\ftc --help`，Linux 和 macOS 用 `./ftc --help`。把客户端目录加入
 `PATH` 后，就可以在任意目录使用 `ftc`。
+
+Windows x64 默认使用精简包 `ftc-win-x64.zip`，解压后 `ftc.exe`、`ftc.ini` 和 `wintun.dll`
+在同一目录。虚拟网卡组网请用管理员 PowerShell 运行 `.\ftc.exe mesh`。
+发布页也提供单文件 `ftc.exe`，适合开隧道和 P2P 端口直连。
+
 第一次先 `login` 保存接入凭据；之后每次只给本机端口即可。
+
+常驻隧道默认使用 [`ftc.ini`](FastTunnel.Client/ftc.ini)。按需取消注释并填写配置，
+在该文件所在目录运行 `ftc start`。已有 `appsettings.ini` 和 `appsettings.json` 仍可读取。
+`ftc.ini` 覆盖旧配置的同名键，环境专用的 `ftc.<环境名>.ini` 优先于 `ftc.ini`。
 
 ```powershell
 ftc login https://node.example.net:443 <接入令牌> [证书指纹]
@@ -49,7 +58,7 @@ ftc http 8080                  # 本机 8080 -> 公网域名；不给 --domain �
 ftc http 8080 --domain myapp   # 指定子域名标签（自带域名也可以）
 ftc tcp 2222:22                # 公网端口 2222 -> 本机 SSH；需先在工作空间预留 TCP 地址
 ftc udp 5353:53                # 同理走 UDP
-ftc start                      # 按 appsettings.json / 本机凭据常驻运行
+ftc start                      # 按 ftc.ini 和本机凭据常驻运行
 ftc config                     # 查看本机凭据状态（不显示令牌）
 ftc completion bash            # 生成 shell 补全，另有 zsh
 ftc version
@@ -166,7 +175,7 @@ FastTunnel 与 frp `type=tcp` 在 10 000 RPS 以内都零错误达成；frp 的 
 
 ### 设备入网：服务端维护一次，客户端装到哪都能用
 
-不想每台设备都发一份 `appsettings.json`，就让管理员在节点上签一枚一次性入网码，
+不想给每台设备分发客户端配置，就让管理员在节点上签一枚一次性入网码，
 设备自己兑换属于自己的长期凭据。入网后的主体与 `Clients` 里手写的条目完全等价。
 
 节点侧开启 `FastTunnel:EnableP2P` 与 `FastTunnel:P2PInviteKey`（`p2p-invite-key` 可生成），
@@ -189,8 +198,8 @@ FastTunnel 与 frp `type=tcp` 在 10 000 RPS 以内都零错误达成；frp 的 
 `p2p-enroll https://node.example.net:443 <入网码> [证书指纹]`。
 
 成功后客户端工作目录出现 `fasttunnel-peer.json`（权限 `0600`），此后直接启动
-`FastTunnel.Client` 即可接入，换网络、换机器都不用再改配置。该文件的优先级低于
-`appsettings.json`：显式写了 `FastTunnel:Token` 时仍以它为准。入网码默认有效 15 分钟
+`FastTunnel.Client` 即可接入，换网络、换机器都不用再改配置。客户端配置文件中显式填写的
+`FastTunnel:Token` 优先于入网凭据。入网码默认有效 15 分钟
 （`FastTunnel:P2PEnrollment:EnrollMinutes`，最长 60），**只能用一次**，泄露了也已被兑换。
 
 服务端在 `FastTunnel:P2PEnrollment:StateFile`（默认 `config/peers.json`）记录设备台账，
@@ -536,7 +545,7 @@ smbclient //100.64.0.2/视频
 * 成员只能冒充自己的地址：建流时校验 SYN 声明的虚拟 IP 在目录里，之后每个包的源地址也必须与该通道成员一致。
 
 **权限**：Linux 需要能读写 `/dev/net/tun` 并有 `CAP_NET_ADMIN`（`sudo` 运行即可）；Windows 需要
-管理员权限，并把 `wintun.dll`（0.14 及以上）放到客户端同目录。缺权限或缺 DLL 时只留一条 warning，
+管理员权限。Windows 精简包已经将 `wintun.dll` 放在客户端同目录。缺权限或缺 DLL 时只留一条 warning，
 不会拖垮其他 P2P 功能。
 
 **`.ft` 域名解析**：本端占住自己虚拟地址的 `:53`——目的地址是本机自己的包由内核就地投递，
