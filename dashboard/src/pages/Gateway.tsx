@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
-import { ArrowLeft, ArrowRight, Info, Pencil, Play, Plus, RefreshCw, Search, Square, Trash2 } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Copy, Info, MoreHorizontal, Pencil, Play, Plus, RefreshCw, Search, Square, Trash2 } from 'lucide-react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { clientExecutable, ControlError, gatewayApi, gatewayPreview, idempotencyKey, listOperations, webTunnelCommand } from '@/api/gateway'
 import type { AddressDetail, AddressRow, DomainDetail, DomainRow, GatewayBackend, GatewayKind, OperationRow, Quota, RegionInfo } from '@/api/gateway'
-import { CopyButton, CopyValue } from '@/components/CopyValue'
+import { copyText, CopyValue } from '@/components/CopyValue'
 import { Pager } from '@/components/Pager'
 import { toast } from '@/components/ui'
 import { Badge } from '@/components/ui/badge'
@@ -12,11 +12,12 @@ import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
-import { AccountBar, useAccount } from '@/components/ControlAccount'
+import { useAccount } from '@/components/ControlAccount'
 import { platformSuffix, previewApi } from './GatewayPreview'
 
 /**
@@ -24,7 +25,7 @@ import { platformSuffix, previewApi } from './GatewayPreview'
  * 资源状态（地址本身到哪一步）与使用状态（有没有端点在线）分开记录，规格要求页面同时显示两者。
  */
 
-const pageSize = 10
+const pageSizes = [10, 20, 50]
 type Action = 'create' | 'edit' | 'release'
 
 interface Draft {
@@ -276,6 +277,8 @@ export default function Gateway({ kind }: { kind: GatewayKind }) {
   const query = params.get('q') ?? ''
   const stateFilter = params.get('state') ?? ''
   const groupFilter = params.get('group') ?? ''
+  const requestedPageSize = Number(params.get('size'))
+  const pageSize = pageSizes.includes(requestedPageSize) ? requestedPageSize : pageSizes[0]
   const filtered = items.filter((item) =>
     (!stateFilter || item.state === stateFilter) &&
     (!groupFilter || item.groupKey === groupFilter) &&
@@ -286,18 +289,15 @@ export default function Gateway({ kind }: { kind: GatewayKind }) {
   const states = domains ? ['pendingVerification', 'pendingIssuance', 'available', 'needsAction', 'releasing'] : ['reserved', 'needsAction', 'releasing']
   const groups = domains ? Object.entries(kindLabels) : regions.map((region) => [region.region, `${region.region}（剩余 ${region.portsFree} 个端口）`] as [string, string])
 
-  return <section className="flex min-w-0 flex-col gap-5">
-    <div className="flex flex-wrap items-start justify-between gap-4">
-      <div className="min-w-0 space-y-1">
-        <h1 className="break-anywhere text-2xl font-semibold tracking-tight md:text-3xl">{selected?.address ?? title}</h1>
-        <p className="text-sm text-muted-foreground">{domains ? '为本地 Web 服务分配可长期使用的公网域名，并管理 DNS 和 HTTPS。' : '预留固定的公网主机名和端口，供 TCP 隧道重复使用。'}</p>
-        {selected && <div className="flex flex-wrap items-center gap-2 pt-1"><StateBadge state={selected.state} /><UsageBadge state={selected.usage} />{selected.needsAction && <span className="text-sm text-destructive">{selected.needsAction}</span>}</div>}
-      </div>
-      {!id && <Button disabled={loading || Boolean(notice) || !canManage} title={canManage ? undefined : '仅工作空间所有者与管理员可创建'} onClick={() => setAction('create')}><Plus />{domains ? '新建域名' : '预留 TCP 地址'}</Button>}
+  return <section className="flex min-w-0 flex-col gap-4">
+    <div className="mb-3 min-w-0 space-y-3 border-b pb-5 sm:pb-6">
+      <h1 className="break-anywhere text-2xl font-semibold tracking-tight md:text-3xl">{selected?.address ?? title}</h1>
+      <p className="max-w-2xl text-sm leading-relaxed text-muted-foreground">{domains ? '为本地 Web 服务分配可长期使用的公网域名，并管理 DNS 和 HTTPS。' : '预留固定的公网主机名和端口，供 TCP 隧道重复使用。'}</p>
+      {!id && quota && <p className="text-sm text-muted-foreground">配额 {quota.used}/{quota.limit}，还可新增 {quota.remaining} 个{quota.remaining === 0 ? '。释放不用的地址或联系运营提高配额。' : '。'}</p>}
+      {selected && <div className="flex flex-wrap items-center gap-2 pt-1"><StateBadge state={selected.state} /><UsageBadge state={selected.usage} />{selected.needsAction && <span className="text-sm text-destructive">{selected.needsAction}</span>}</div>}
     </div>
 
-    {!gatewayPreview && account.tenant && <AccountBar account={account} />}
-    {gatewayPreview && <Alert><Info /><AlertDescription>预览模式 · 变更仅保存在当前浏览器</AlertDescription></Alert>}
+    {!domains && account.tenant && !account.tenant.tcpEnabled && <Alert><Info /><AlertDescription>TCP 地址未开放。</AlertDescription></Alert>}
     {!canManage && <Alert><Info /><AlertDescription>你在该工作空间是成员角色，只能查看地址并用于启动端点；创建、编辑与释放需要所有者或管理员。</AlertDescription></Alert>}
     {loading && <p className="text-sm text-muted-foreground" role="status">正在加载{title}…</p>}
     {!loading && notice && <Alert variant="destructive"><Info /><AlertDescription><p>{notice.message}</p>{notice.hint && <p className="text-muted-foreground">{notice.hint}</p>}<Button variant="outline" onClick={() => setRefresh((value) => value + 1)}><RefreshCw />重试</Button></AlertDescription></Alert>}
@@ -317,8 +317,12 @@ export default function Gateway({ kind }: { kind: GatewayKind }) {
       onReload={() => setRefresh((value) => value + 1)}
     />}
     {!loading && !notice && !id && <>
-      <div className="flex flex-wrap gap-2">
-        <div className="relative min-w-0 flex-1 sm:max-w-sm"><Search className="pointer-events-none absolute top-2.5 left-3 size-4 text-muted-foreground" /><Input ref={search} className="pl-9" aria-label={`搜索${title}`} placeholder={`搜索${title}、说明或 ID`} value={query} onChange={(event) => filter('q', event.target.value)} /></div>
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="relative min-w-0 basis-full sm:flex-1">
+          <Search className="pointer-events-none absolute top-2.5 left-3 size-4 text-muted-foreground" />
+          <Input ref={search} className="pr-9 pl-9" aria-label={`搜索${title}`} aria-keyshortcuts="/" placeholder={`搜索${title}、说明或 ID`} value={query} onChange={(event) => filter('q', event.target.value)} />
+          <kbd aria-hidden className="pointer-events-none absolute inset-y-0 right-2 my-auto hidden h-5 min-w-5 place-items-center rounded bg-muted text-xs text-muted-foreground sm:grid">/</kbd>
+        </div>
         <Select value={groupFilter || 'all'} onValueChange={(value) => filter('group', value === 'all' ? '' : value)}>
           <SelectTrigger aria-label={`筛选${groupLabel}`}><SelectValue /></SelectTrigger>
           <SelectContent><SelectItem value="all">{domains ? '所有类型' : '所有区域'}</SelectItem>{groups.map(([value, label]) => <SelectItem key={value} value={value}>{label}</SelectItem>)}</SelectContent>
@@ -327,33 +331,46 @@ export default function Gateway({ kind }: { kind: GatewayKind }) {
           <SelectTrigger aria-label="筛选状态"><SelectValue /></SelectTrigger>
           <SelectContent><SelectItem value="all">所有状态</SelectItem>{states.map((value) => <SelectItem key={value} value={value}>{stateLabels[value]}</SelectItem>)}</SelectContent>
         </Select>
+        <Button className="ml-auto bg-indigo-600 text-white hover:bg-indigo-700 dark:bg-indigo-400 dark:text-indigo-950 dark:hover:bg-indigo-300" disabled={!canManage} title={canManage ? undefined : '仅工作空间所有者与管理员可创建'} onClick={() => setAction('create')}><Plus />{domains ? '新建域名' : '预留 TCP 地址'}</Button>
       </div>
-      {quota && <p className="text-sm text-muted-foreground">配额 {quota.used}/{quota.limit}，还可新增 {quota.remaining} 个{quota.remaining === 0 ? '；释放不用的地址或联系运营提高配额' : ''}。</p>}
       {!domains && !regions.some((region) => region.available) && items.length === 0 && <Alert><Info /><AlertDescription>{regions.length === 0
         ? '当前没有可承接固定地址的节点。单节点部署请在控制面启用 SingleNode 并配置端口池；多节点部署请先注册节点。'
         : '端口池已用尽。可释放不再使用的地址，或联系运营扩容。'}</AlertDescription></Alert>}
-      <div className="min-w-0 overflow-hidden rounded-md border"><Table>
-        <TableHeader><TableRow><TableHead>{title}</TableHead><TableHead>{groupLabel}</TableHead><TableHead>说明</TableHead><TableHead>资源状态</TableHead><TableHead>使用状态</TableHead><TableHead>创建日期</TableHead><TableHead><span className="sr-only">操作</span></TableHead></TableRow></TableHeader>
+      <div className="min-w-0 overflow-hidden rounded-xl border"><Table className="[&_td]:px-4 [&_th]:px-4">
+        <TableHeader className="bg-muted/60 [&_th]:h-11 [&_th]:text-muted-foreground"><TableRow><TableHead>{title}</TableHead><TableHead>{groupLabel}</TableHead><TableHead>说明</TableHead><TableHead>资源状态</TableHead><TableHead>使用状态</TableHead><TableHead>创建日期</TableHead><TableHead className="w-px"><span className="sr-only">操作</span></TableHead></TableRow></TableHeader>
         <TableBody>
           {filtered.slice((page - 1) * pageSize, page * pageSize).map((item) => <TableRow key={item.id}>
-            <TableCell><div className="flex items-center gap-2"><Link className="inline-flex items-center gap-1 font-mono text-xs hover:underline" to={`${root}/${item.id}`}>{item.address}<ArrowRight size={13} /></Link>{domains && item.groupKey === 'development' && <Badge variant="secondary">默认</Badge>}</div></TableCell>
+            <TableCell><div className="flex items-center gap-2"><Link className="inline-flex items-center gap-1 font-mono text-xs text-indigo-700 hover:underline dark:text-indigo-300" to={`${root}/${item.id}`}>{item.address}</Link>{domains && item.groupKey === 'development' && <Badge variant="secondary">默认</Badge>}</div></TableCell>
             <TableCell className="text-muted-foreground">{item.group}</TableCell>
             <TableCell className="text-muted-foreground">{item.description || '—'}</TableCell>
             <TableCell><div className="flex items-center gap-2"><StateBadge state={item.state} />{item.needsAction && <span className="text-xs text-destructive">{item.needsAction}</span>}</div></TableCell>
             <TableCell><UsageBadge state={item.usage} /></TableCell>
             <TableCell className="text-muted-foreground">{day(item.createdAt)}</TableCell>
-            <TableCell><div className="flex items-center gap-1">
-              <CopyButton label={`复制 ${item.address}`} value={item.address} />
-              {canManage && item.userManaged && <>
-                <Button variant="ghost" size="icon" aria-label="编辑说明" onClick={() => { navigate(`${root}/${item.id}`); setRowTarget(undefined); setAction('edit') }}><Pencil /></Button>
-                <Button variant="ghost" size="icon" aria-label={domains ? '释放域名' : '释放地址'} title={item.usage === 'online' || item.usage === 'starting' ? '仍有端点在使用，先停用端点才能释放' : undefined} disabled={item.usage === 'online' || item.usage === 'starting' || item.state === 'releasing' || item.state === 'released'} onClick={() => { setRowTarget(item); setAction('release') }}><Trash2 /></Button>
-              </>}
-            </div></TableCell>
+            <TableCell>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild><Button variant="outline" size="icon-sm" aria-label={`${item.address} 的操作`}><MoreHorizontal /></Button></DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  <DropdownMenuItem onSelect={() => void copyText(item.address)}><Copy />复制地址</DropdownMenuItem>
+                  {canManage && item.userManaged && <>
+                    <DropdownMenuItem onSelect={() => { navigate(`${root}/${item.id}`); setRowTarget(undefined); setAction('edit') }}><Pencil />编辑说明</DropdownMenuItem>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem variant="destructive" disabled={item.usage === 'online' || item.usage === 'starting' || item.state === 'releasing' || item.state === 'released'} onSelect={() => { setRowTarget(item); setAction('release') }}>
+                      <Trash2 />{domains ? '释放域名' : '释放地址'}{(item.usage === 'online' || item.usage === 'starting') && '（端点使用中）'}
+                    </DropdownMenuItem>
+                  </>}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </TableCell>
           </TableRow>)}
           {!filtered.length && <TableRow><TableCell colSpan={7} className="h-24 text-center text-muted-foreground">{items.length ? '没有符合筛选条件的资源。' : `还没有${title}。`}</TableCell></TableRow>}
         </TableBody>
       </Table></div>
-      <Pager page={page} pages={pages} shown={filtered.length} total={items.length} onPage={(value) => filter('page', String(value))} />
+      <Pager page={page} pages={pages} shown={filtered.length} total={items.length} onPage={(value) => filter('page', String(value))} controls={
+        <Select value={String(pageSize)} onValueChange={(value) => filter('size', value === String(pageSizes[0]) ? '' : value)}>
+          <SelectTrigger size="sm" aria-label="每页条数"><SelectValue /></SelectTrigger>
+          <SelectContent>{pageSizes.map((size) => <SelectItem key={size} value={String(size)}>每页 {size} 条</SelectItem>)}</SelectContent>
+        </Select>
+      } />
     </>}
     <Dialog open={Boolean(action)} onOpenChange={(open) => { if (!open) { setAction(undefined); setRowTarget(undefined) } }}>
       {action && <GatewayDialog key={`${action}:${rowTarget?.id ?? id ?? 'new'}`} domains={domains} type={action} item={rowTarget ?? selected} quota={quota} regions={regions} busy={busy === action} onSubmit={submit} onCancel={() => { setAction(undefined); setRowTarget(undefined) }} />}

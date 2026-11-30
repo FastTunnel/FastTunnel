@@ -124,7 +124,7 @@ export default function PortalOverview() {
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Button asChild><Link to="/client">快速上手</Link></Button>
-          <AccountBar account={account} />
+          <AccountBar account={account} showSignOut={false} />
         </div>
       </div>
 

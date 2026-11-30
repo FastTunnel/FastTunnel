@@ -1,14 +1,14 @@
 import { createContext, useCallback, useContext, useEffect, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
-import { Link } from 'react-router-dom'
-import { CloudOff, Info, LogIn, RefreshCw } from 'lucide-react'
+import { Link, NavLink } from 'react-router-dom'
+import { CloudOff, Info, RefreshCw } from 'lucide-react'
 import { BrandMark } from '@/components/BrandMark'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Field, FieldDescription, FieldGroup, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { ControlError, controlAuth, gatewayPreview, setControlUnauthorizedHandler } from '@/api/gateway'
 import type { Me, Workspace } from '@/api/gateway'
@@ -105,9 +105,11 @@ export function useGatewayAccount(enabled = true): GatewayAccount {
       }
     },
     async signOut() {
-      await controlAuth.logout().catch(() => undefined)
+      // 先本地落到未登录态：退出按钮必须立刻有反馈，不能等远端会话注销的往返；
+      // 通知服务端失败也只影响别的设备是否需要重新登录，本机已经不再带着会话。
       setMe(null)
       setPhase('anonymous')
+      await controlAuth.logout().catch(() => undefined)
     },
     selectTenant(id) {
       setSaved(id)
@@ -130,19 +132,36 @@ export function SignIn({ onSubmit }: { onSubmit: (email: string, password: strin
     setBusy(false)
   }
 
-  return <Card className="max-w-md">
-    <CardHeader><CardTitle>登录云控制面</CardTitle><CardDescription>域名与 TCP 地址由云端控制面按工作空间管理。这里用的是云端账号（注册邮箱），与本机管理台的管理员账号不是同一套。</CardDescription></CardHeader>
-    <CardContent><form className="grid gap-3" onSubmit={submit}>
-      <div className="grid gap-2"><Label htmlFor="control-email">邮箱</Label><Input id="control-email" type="email" autoComplete="email" placeholder="注册时填写的邮箱" value={email} onChange={(event) => setEmail(event.target.value)} required /></div>
-      <div className="grid gap-2"><Label htmlFor="control-password">密码</Label><Input id="control-password" type="password" autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} required /></div>
-      {error && <p className="text-sm text-destructive" role="alert">{error}</p>}
-      <Button type="submit" disabled={busy}>{busy ? '正在登录…' : <><LogIn />登录</>}</Button>
-      <p className="text-sm text-muted-foreground">还没有账号？<Link to="/register" className="underline underline-offset-4">注册</Link></p>
-    </form></CardContent>
+  return <Card className="w-full">
+    <CardHeader className="text-center">
+      <CardTitle className="text-xl">登录</CardTitle>
+      <CardDescription>在下方输入邮箱，登录你的账号</CardDescription>
+    </CardHeader>
+    <CardContent>
+      <form onSubmit={submit}>
+        <FieldGroup>
+          <Field>
+            <FieldLabel htmlFor="control-email">邮箱</FieldLabel>
+            <Input id="control-email" type="email" autoComplete="email" placeholder="you@example.com" value={email} onChange={(event) => setEmail(event.target.value)} required />
+          </Field>
+          <Field>
+            <FieldLabel htmlFor="control-password">密码</FieldLabel>
+            <Input id="control-password" type="password" autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} required />
+          </Field>
+          {error && <p className="text-sm text-destructive" role="alert">{error}</p>}
+          <Field>
+            <Button type="submit" disabled={busy}>{busy ? '正在登录…' : '登录'}</Button>
+            <FieldDescription className="text-center">
+              还没有账号？<Link to="/register" className="underline underline-offset-4">注册</Link>
+            </FieldDescription>
+          </Field>
+        </FieldGroup>
+      </form>
+    </CardContent>
   </Card>
 }
 
-export function AccountBar({ account }: { account: GatewayAccount }) {
+export function AccountBar({ account, showSignOut = true }: { account: GatewayAccount; showSignOut?: boolean }) {
   const { tenant, me } = account
   return <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
     {me && <span>{me.accountId ? `账号 ${me.accountId.slice(0, 8)}` : ''}</span>}
@@ -152,7 +171,7 @@ export function AccountBar({ account }: { account: GatewayAccount }) {
     </Select>}
     {tenant && <Badge variant="secondary">{tenant.name}</Badge>}
     {tenant && !tenant.tcpEnabled && <Badge variant="outline">TCP 地址未开放</Badge>}
-    <Button variant="ghost" size="sm" onClick={account.signOut}>退出</Button>
+    {showSignOut && <Button variant="ghost" size="sm" onClick={account.signOut}>退出</Button>}
   </div>
 }
 
@@ -195,14 +214,14 @@ export function SessionGate({ children }: { children: ReactNode }) {
     return <AccountContext.Provider value={account}>{children}</AccountContext.Provider>
   }
 
-  return <main className="mx-auto flex min-h-svh w-full max-w-md flex-col justify-center gap-4 p-4">
-    <div className="space-y-2">
-      <h1 className="flex items-center gap-2 text-xl font-semibold tracking-tight">
-        <BrandMark />
-        FastTunnel Cloud
-      </h1>
-      <p className="text-sm text-muted-foreground">登录云账号，管理你的公网域名与 TCP 地址。</p>
+  // login-03 模板：muted 背景、居中一列（品牌行 + 登录卡），不带门户外壳。
+  return <main className="flex min-h-svh flex-col items-center justify-center gap-6 bg-muted p-6 md:p-10">
+    <div className="flex w-full max-w-sm flex-col gap-6">
+      <NavLink to="/" className="flex items-center justify-center gap-2 self-center font-medium">
+        <BrandMark className="size-6 shrink-0 fill-black dark:fill-white" />
+        FastTunnel
+      </NavLink>
+      <AccountGate account={account} />
     </div>
-    <AccountGate account={account} />
   </main>
 }

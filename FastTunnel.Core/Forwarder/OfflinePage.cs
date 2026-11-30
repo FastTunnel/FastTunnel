@@ -32,32 +32,47 @@ public static class OfflinePage
 <style>
   :root {{ color-scheme: light; font-family: -apple-system, BlinkMacSystemFont, ""Segoe UI"", ""Microsoft YaHei"", sans-serif; }}
   * {{ box-sizing: border-box; }}
-  body {{ margin: 0; background: #f7f7f8; color: #1f2328; font-size: 14px; line-height: 1.7; }}
-  main {{ max-width: 760px; margin: 48px auto 80px; padding: 0 20px; }}
-  .card {{ background: #fff; border: 1px solid #e3e5e8; border-left: 4px solid #d1242f; border-radius: 8px; padding: 18px 20px; box-shadow: 0 1px 3px rgba(0,0,0,.04); }}
-  .code {{ margin: 0; font-weight: 700; font-size: 15px; letter-spacing: .2px; }}
-  .message {{ margin: 6px 0 0; color: #57606a; overflow-wrap: anywhere; }}
-  h2 {{ margin: 32px 0 8px; font-size: 15px; font-weight: 600; }}
-  p {{ margin: 0 0 8px; color: #57606a; }}
-  code {{ background: #f0f1f3; border-radius: 4px; padding: 1px 5px; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; color: #1f2328; }}
-  a {{ color: #0969da; }}
-  footer {{ max-width: 760px; margin: 0 auto 24px; padding: 16px 20px 0; border-top: 1px solid #e3e5e8; color: #8c959f; font-size: 12px; }}
+  body {{ margin: 0; min-height: 100svh; background: #f5f5f5; color: #171717; font-size: 14px; line-height: 1.7; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 48px 20px 24px; }}
+  .brand {{ display: flex; align-items: center; gap: 10px; margin-bottom: 28px; color: #171717; text-decoration: none; font-size: 19px; font-weight: 600; letter-spacing: -.3px; }}
+  .brand svg {{ width: 34px; height: 34px; flex: none; }}
+  .card {{ background: #fff; border: 1px solid #e5e5e5; border-radius: 14px; width: 100%; max-width: 400px; padding: 20px 22px; }}
+  .card + .card {{ margin-top: 16px; }}
+  .badge {{ display: inline-block; background: #fef2f2; color: #b91c1c; border-radius: 999px; padding: 1px 10px; font-size: 12px; font-weight: 500; letter-spacing: .2px; }}
+  .message {{ margin: 8px 0 0; color: #575757; overflow-wrap: anywhere; }}
+  h2 {{ margin: 0 0 6px; font-size: 13px; font-weight: 500; color: #171717; }}
+  p {{ margin: 0 0 6px; color: #737373; font-size: 13px; }}
+  p:last-child {{ margin-bottom: 0; }}
+  section + section {{ margin-top: 14px; padding-top: 14px; border-top: 1px solid #f0f0f0; }}
+  code {{ background: #f5f5f5; border: 1px solid #e5e5e5; border-radius: 5px; padding: 1px 5px; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 12px; color: #171717; }}
+  a {{ color: #171717; text-decoration: underline; text-underline-offset: 4px; }}
+  footer {{ margin-top: 32px; color: #a3a3a3; font-size: 12px; }}
+  footer a {{ color: inherit; text-decoration: underline; text-underline-offset: 3px; text-decoration-color: #d4d4d4; }}
+  footer a:hover {{ color: #171717; text-decoration-color: #171717; }}
 </style>
 </head>
 <body>
-<main>
-  <div class=""card"">
-    <p class=""code"">{ErrorCode}</p>
-    <p class=""message"">端点 <strong>{endpoint}</strong> 当前离线。</p>
-  </div>
+<a class=""brand"" href=""https://github.com/SpringHgui/FastTunnel"" target=""_blank"" rel=""noreferrer"">
+  <svg viewBox=""0 0 96 96"" aria-hidden=""true"" fill=""currentColor""><path d=""M6 73 39 21h51L79 38H48L26 73Zm33 0 15-24h24l-9 14H61l-6 10Z""/></svg>
+  FastTunnel
+</a>
 
-  <h2>如果你是站点所有者</h2>
-  <p>在电脑上启动客户端并运行 <code>ftp http &lt;本地端口&gt;</code>，看到公网地址后刷新本页。</p>
-  <p>命令未找到？先在终端粘贴门户「客户端」页给出的终端设置启用 <code>ftp</code>，再发布。</p>
+<div class=""card"">
+  <span class=""badge"">{ErrorCode}</span>
+  <p class=""message"">端点 <strong>{endpoint}</strong> 当前离线。</p>
+</div>
 
-  <h2>如果你是访客</h2>
-  <p>请稍后刷新重试；如果一直离线，请联系站点所有者。</p>
-</main>
+<div class=""card"">
+  <section>
+    <h2>如果你是站点所有者</h2>
+    <p>在电脑上启动客户端并运行 <code>ftp http &lt;本地端口&gt;</code>，看到公网地址后刷新本页。</p>
+    <p>命令未找到？先在终端粘贴门户「客户端」页给出的终端设置启用 <code>ftp</code>，再发布。</p>
+  </section>
+  <section>
+    <h2>如果你是访客</h2>
+    <p>请稍后刷新重试；如果一直离线，请联系站点所有者。</p>
+  </section>
+</div>
+
 <footer>Powered by <a href=""https://github.com/SpringHgui/FastTunnel"" target=""_blank"" rel=""noreferrer"">FastTunnel</a></footer>
 </body>
 </html>
