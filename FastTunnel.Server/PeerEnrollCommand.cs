@@ -61,13 +61,13 @@ internal static class PeerEnrollCommand
         if (endpoint == null)
         {
             Console.WriteLine("未探测到本机网卡地址，码里没带节点地址。请把下面命令里的地址换成浏览器打开管理台用的那个再发给设备：");
-            Console.WriteLine($"  FastTunnel.Client p2p-enroll https://<节点地址:端口> {issued.Code}{(fingerprint == null ? "" : " " + fingerprint)}");
+            Console.WriteLine($"  ftc p2p-enroll https://<节点地址:端口> {issued.Code}{(fingerprint == null ? "" : " " + fingerprint)}");
         }
         else
         {
             Console.WriteLine("把这条命令发给设备操作者，对方粘贴运行即可，不需要填任何地址：");
-            Console.WriteLine($"  FastTunnel.Client p2p-enroll {issued.Code}");
-            Console.WriteLine("也可以只发入网码本身，让对方运行 FastTunnel.Client p2p-enroll 后把码粘贴进去。");
+            Console.WriteLine($"  ftc p2p-enroll {issued.Code}");
+            Console.WriteLine("也可以只发入网码本身，让对方运行 ftc p2p-enroll 后把码粘贴进去。");
             var isPrivate = IsLanAddress(address);
             if (isPrivate)
             {

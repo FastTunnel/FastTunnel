@@ -18,7 +18,7 @@ export function Tickets() {
   const [issued, setIssued] = useState<IssuedTicket | null>(null)
 
   // 入网码自包含节点地址与证书指纹：设备端只需要运行 p2p-enroll 并粘贴这一串码。
-  const enrollCommand = (code: string) => `FastTunnel.Client p2p-enroll ${code}`
+  const enrollCommand = (code: string) => `ftc p2p-enroll ${code}`
 
   const create = async () => {
     const mins = Number(minutes)
@@ -91,7 +91,7 @@ export function Tickets() {
         >
           <CopyValue label="复制完整命令" value={enrollCommand(issued.code)} showLabel />
           <Hint>
-            在要入网的设备上运行上面这条命令（或只运行 <Mono>FastTunnel.Client p2p-enroll</Mono> 后粘贴这串码）就完成入网——
+            在要入网的设备上运行上面这条命令（或只运行 <Mono>ftc p2p-enroll</Mono> 后粘贴这串码）就完成入网——
             码里已带上节点地址和证书指纹，不需要填任何东西。这台设备是你自己的就直接照做，是别人的就把码发给对方。
             到期时间 {timeOf(issued.expires)}（{untilOf(issued.expires)}后失效）。关闭本面板后无法再次查看，只能重新签发。
           </Hint>

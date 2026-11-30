@@ -16,20 +16,21 @@ import { previewApi } from './GatewayPreview'
 const releases = 'https://github.com/FastTunnel/FastTunnel/releases/latest/download/'
 const platforms = {
   windows: {
-    label: 'Windows x64', asset: 'FastTunnel-Client-aot-win-x64.zip', command: '.\\FastTunnel.Client.exe',
-    hint: '解压后，在包含 FastTunnel.Client.exe 的文件夹里打开 PowerShell。',
+    label: 'Windows x64', asset: 'ftc-win-x64.zip', command: '.\\ftc.exe',
+    hint: '解压后，在包含 ftc.exe、ftc.ini 和 wintun.dll 的文件夹里打开 PowerShell。',
   },
   linux: {
-    label: 'Linux x64', asset: 'FastTunnel-Client-aot-linux-x64.tar.gz', command: './FastTunnel.Client',
-    hint: '解压后，用终端进入包含 FastTunnel.Client 的文件夹。',
+    label: 'Linux x64', asset: 'ftc-linux-x64.tar.gz', command: './ftc',
+    hint: '解压后，用终端进入包含 ftc 的文件夹。',
   },
   mac: {
-    label: 'macOS（Apple 芯片）', asset: 'FastTunnel-Client-aot-osx-arm64.tar.gz', command: './FastTunnel.Client',
-    hint: '解压后，用终端进入包含 FastTunnel.Client 的文件夹。',
+    label: 'macOS（Apple 芯片）', asset: 'ftc-osx-arm64.tar.gz', command: './ftc',
+    hint: '解压后，用终端进入包含 ftc 的文件夹。',
   },
   portable: {
-    label: '跨平台（含 Intel Mac）', asset: 'FastTunnel-Client-dependent-any.tar.gz', command: 'dotnet ./FastTunnel.Client.dll',
-    hint: '安装 .NET 11 ASP.NET Core Runtime，解压后用终端进入包含 FastTunnel.Client.dll 的文件夹。',
+    label: '跨平台（含 Intel Mac）', asset: 'ftc-portable.tar.gz',
+    command: /Windows/i.test(navigator.userAgent) ? '.\\ftc.cmd' : './ftc',
+    hint: '安装 .NET 11 ASP.NET Core Runtime，再用终端进入解压目录。',
   },
 } as const
 type Platform = keyof typeof platforms
@@ -269,7 +270,7 @@ function PeerSteps({ command }: { command: string }) {
 
 function MeshSteps({ command, platform }: { command: string; platform: Platform }) {
   const meshCommand = platform === 'linux'
-    ? 'sudo env XDG_DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}" ./FastTunnel.Client mesh'
+    ? 'sudo env XDG_DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}" ' + command + ' mesh'
     : `${command} mesh`
   return <>
     <Step number={4} title="准备虚拟网卡权限">

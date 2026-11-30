@@ -76,8 +76,8 @@ internal static class TunnelCommand
         }
 
         Console.WriteLine($"已保存到 {Path.GetFullPath(CredentialFileName)}（权限 0600），之后运行：");
-        Console.WriteLine("  FastTunnel.Client http 8080        把本机 8080 的 HTTP 服务开到公网");
-        Console.WriteLine("  FastTunnel.Client tcp 2222:22      把公网 2222 转到本机 SSH");
+        Console.WriteLine("  ftc http 8080        把本机 8080 的 HTTP 服务开到公网");
+        Console.WriteLine("  ftc tcp 2222:22      把公网 2222 转到本机 SSH");
         return 0;
     }
 
@@ -248,7 +248,7 @@ internal static class TunnelCommand
 
         var account = CloudPeerCommand.ReadTunnelSettings();
         if (account is null)
-            error = "还没有接入凭据。运行 FastTunnel.Client login 在浏览器登录。自托管节点可用 login <节点> <令牌>。";
+            error = "还没有接入凭据。运行 ftc login 在浏览器登录。自托管节点可用 login <节点> <令牌>。";
         return account;
     }
 

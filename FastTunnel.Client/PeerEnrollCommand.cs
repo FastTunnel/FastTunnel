@@ -143,7 +143,7 @@ internal static class PeerEnrollCommand
             WriteCredential(id, name, token, server);
             Console.WriteLine($"入网成功：主体 {id}（设备名 {name}）");
             Console.WriteLine($"凭据已写入 {Path.GetFullPath(CredentialFileName)}，权限 0600，请勿外传。");
-            Console.WriteLine("直接运行 FastTunnel.Client 即可接入；要共享本机服务再配置 FastTunnel:P2P:Share。");
+            Console.WriteLine("直接运行 ftc 即可接入；要共享本机服务再配置 FastTunnel:P2P:Share。");
             return 0;
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
@@ -345,6 +345,6 @@ internal static class PeerEnrollCommand
         Console.WriteLine("p2p-enroll                                       交互式：粘贴入网码即可，码里自带节点地址");
         Console.WriteLine("p2p-enroll <入网码>                              直接用自包含入网码（fte2. 开头）入网");
         Console.WriteLine("p2p-enroll <https://节点地址:端口> <入网码> [指纹]  老格式入网码（fte1. 开头）需要补地址");
-        Console.WriteLine("成功后生成 fasttunnel-peer.json，之后直接运行 FastTunnel.Client 即可。");
+        Console.WriteLine("成功后生成 fasttunnel-peer.json，之后直接运行 ftc 即可。");
     }
 }
