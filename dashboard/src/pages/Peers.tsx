@@ -129,8 +129,9 @@ export function Peers() {
         <StatusBar loading={peers.loading} error={peers.error} refreshedAt={peers.refreshedAt} busy={busy} />
         {rows.length === 0 ? (
           <Empty>
-            还没有设备入网。到<Link to="/admin/tickets"> 入网码</Link>页签发一个一次性码，在客户端执行
-            <code className="rounded bg-muted px-1 py-0.5 font-mono text-xs">FastTunnel.Client p2p-enroll wss://节点地址:端口 &lt;码&gt;</code>即可。
+            还没有设备入网。到<Link to="/admin/tickets"> 入网码</Link>页签发一个一次性码，
+            在要入网的设备上运行 <code className="rounded bg-muted px-1 py-0.5 font-mono text-xs">FastTunnel.Client p2p-enroll</code>
+            并粘贴这串码就完成入网——码里自带节点地址，不需要填任何东西。
           </Empty>
         ) : (
           <Table

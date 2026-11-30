@@ -18,7 +18,7 @@ internal static class PeerTun
     internal const string LinuxDefaultName = "ft0";
     internal const string WindowsDefaultName = "FastTunnel";
 
-    internal static ITunDevice? Open(PeerNetworkRoster roster, PeerOptions options, ILogger logger)
+    internal static ITunDevice? Open(PeerNetworkRoster roster, PeerOptions options, ILogger logger, bool memberRoutes = false)
     {
         var cidr = PeerNetworkCidr.Parse(roster.Cidr);
         var own = Array.Find(roster.Peers, peer => string.Equals(peer.Id, roster.Self, StringComparison.OrdinalIgnoreCase));
@@ -37,8 +37,11 @@ internal static class PeerTun
             return null;
         }
 
-        var setup = new TunSetup(requested, own.Ip, cidr.NetMask().ToString(), cidr.PrefixLength,
-            Mtu(options), options.L3Dns);
+        string[]? routes = memberRoutes
+            ? [.. roster.Peers.Where(peer => peer != own && cidr.TryAddress(peer.Ip, out _)).Select(peer => peer.Ip).Distinct()]
+            : null;
+        var setup = new TunSetup(requested, own.Ip, memberRoutes ? "255.255.255.255" : cidr.NetMask().ToString(),
+            memberRoutes ? 32 : cidr.PrefixLength, Mtu(options), options.L3Dns, routes);
         if (OperatingSystem.IsLinux())
         {
             return LinuxTun.TryCreate(setup, logger);

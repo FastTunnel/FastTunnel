@@ -209,7 +209,7 @@ public static class PeerManualPair
         }
     }
 
-    private static async Task AcceptAsync(Socket listener, MuxSession mux, CancellationToken token)
+    internal static async Task AcceptAsync(Socket listener, MuxSession mux, CancellationToken token)
     {
         var streams = new HashSet<Task>();
         try

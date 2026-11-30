@@ -48,10 +48,66 @@ public class PeerEnrollmentTests
         Assert.InRange(read.Value.Expires - now, TimeSpan.FromMinutes(14), TimeSpan.FromMinutes(16));
     }
 
+    [Fact]
+    public void 自包含码带出节点地址与证书指纹()
+    {
+        var ticket = Guid.NewGuid();
+        var fingerprint = new string('a', 64);
+        var code = PeerEnrollment.Create(Key, ticket, 15, "node.example.net:443", fingerprint);
+        Assert.StartsWith("fte2.", code, StringComparison.Ordinal);
+
+        var envelope = PeerEnrollment.ParseEnvelope(code);
+        Assert.NotNull(envelope);
+        Assert.Equal("node.example.net:443", envelope!.Value.Endpoint);
+        Assert.Equal(fingerprint, envelope.Value.Fingerprint);
+
+        var read = PeerEnrollment.Read(code, Key, DateTimeOffset.UtcNow);
+        Assert.NotNull(read);
+        Assert.Equal(ticket, read!.Value.Ticket);
+        Assert.Equal("node.example.net:443", read.Value.Endpoint);
+        Assert.Equal(fingerprint, read.Value.Fingerprint);
+    }
+
+    [Fact]
+    public void 没配指纹的自包含码解析出空指纹()
+    {
+        var code = PeerEnrollment.Create(Key, Guid.NewGuid(), 15, "192.168.1.10:1270", null);
+        var envelope = PeerEnrollment.ParseEnvelope(code);
+        Assert.NotNull(envelope);
+        Assert.Equal("192.168.1.10:1270", envelope!.Value.Endpoint);
+        Assert.Null(envelope.Value.Fingerprint);
+    }
+
+    [Fact]
+    public void 自包含码被换掉地址后签名验不过()
+    {
+        var code = PeerEnrollment.Create(Key, Guid.NewGuid(), 15, "node.example.net:443", null);
+        var fields = code.Split('.');
+        var tampered = $"{fields[0]}.{Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes("evil.example.net:443")).TrimEnd('=').Replace('+', '-').Replace('/', '_')}.{fields[2]}.{fields[3]}.{fields[4]}.{fields[5]}";
+        Assert.Null(PeerEnrollment.Read(tampered, Key, DateTimeOffset.UtcNow));
+    }
+
+    [Fact]
+    public void 老格式码解析不出节点地址()
+        => Assert.Null(PeerEnrollment.ParseEnvelope(PeerEnrollment.Create(Key, Guid.NewGuid(), 15)));
+
+    [Fact]
+    public void 自包含码同样能走台账兑换()
+    {
+        var registry = Registry();
+        var issued = registry.CreateTicket(Key, "car", 15, "node.example.net:443", new string('b', 64));
+        Assert.StartsWith("fte2.", issued.Code, StringComparison.Ordinal);
+
+        var credential = registry.Redeem(Key, issued.Code, "car-box");
+        Assert.NotNull(credential);
+        Assert.Equal("car", credential.Id);
+    }
+
     [Theory]
     [InlineData(null)]
     [InlineData("")]
     [InlineData("fte1.deadbeef")]
+    [InlineData("fte2.abc")]
     [InlineData("ftpi1.0f1e2d3c4b5a69788796a5b4c3d2e1f0.1700000000.AABB")]
     public void 非法入网码一律拒绝(string? code)
         => Assert.Null(PeerEnrollment.Read(code, Key, DateTimeOffset.UtcNow));

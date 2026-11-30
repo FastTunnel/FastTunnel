@@ -2,6 +2,8 @@ using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Sockets;
 using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using System.Text;
 using System.Threading.Channels;
 using FastTunnel.Core.Config;
 
@@ -11,7 +13,8 @@ internal static class PeerUdpConnection
 {
     internal static async Task RunAsync(PeerUdpHub hub, PeerDirectControl.Attempt attempt,
         PeerWebSocket relay, string[] stunServers, SuiDaoServer[] coordinators, PeerGatewayMapper? gateway, bool visitor,
-        PeerAttemptLog diagnostics, Func<PeerPipe, Task, Task> useTransport, CancellationToken token, CancellationToken directToken)
+        PeerAttemptLog diagnostics, Func<PeerPipe, Task, Task> useTransport, CancellationToken token, CancellationToken directToken,
+        PeerUdpAuthentication? authentication = null, Action<IPEndPoint>? onPath = null)
     {
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(token);
         using var wireLifetime = CancellationTokenSource.CreateLinkedTokenSource(directToken);
@@ -22,10 +25,10 @@ internal static class PeerUdpConnection
         try
         {
             using var ecdh = ECDiffieHellman.Create(ECCurve.NamedCurves.nistP256);
-            var hello = attempt.Prefix + "K" + local.ToString("N") + Convert.ToBase64String(ecdh.ExportSubjectPublicKeyInfo());
+            var hello = "K" + local.ToString("N") + Convert.ToBase64String(ecdh.ExportSubjectPublicKeyInfo());
             if (visitor)
                 await relay.SendSignalAsync(attempt.Prefix, deadline.Token);
-            await relay.SendSignalAsync(hello, deadline.Token);
+            await relay.SendSignalAsync(attempt.Prefix + hello, deadline.Token);
 
             var remoteHello = await attempt.Signals.Reader.ReadAsync(deadline.Token);
             if (remoteHello.Length is < 34 or > 256 || remoteHello[0] != 'K'
@@ -37,6 +40,15 @@ internal static class PeerUdpConnection
             remoteEcdh.ImportSubjectPublicKeyInfo(publicKey, out var consumed);
             if (consumed != publicKey.Length || remoteEcdh.KeySize != 256)
                 throw new IOException("Invalid P2P public key");
+
+            if (authentication is not null)
+            {
+                var localProof = authentication.Sign(attempt.Prefix + hello + "\n" + remoteHello);
+                await relay.SendSignalAsync(attempt.Prefix + localProof, deadline.Token);
+                var remoteProof = await attempt.Signals.Reader.ReadAsync(deadline.Token);
+                if (!authentication.Verify(attempt.Prefix + remoteHello + "\n" + hello, remoteProof))
+                    throw new IOException("对端设备身份证明无效");
+            }
 
             var secret = ecdh.DeriveKeyFromHash(remoteEcdh.PublicKey, HashAlgorithmName.SHA256);
             var salt = new byte[32];
@@ -56,6 +68,7 @@ internal static class PeerUdpConnection
             {
                 var endpoint = await FindPathAsync(hub, codec, incoming, candidates, visitor, deadline.Token, diagnostics);
                 deadline.Token.ThrowIfCancellationRequested();
+                onPath?.Invoke(endpoint);
                 var transport = new PeerUdpTransport(hub, endpoint, codec, incoming, visitor);
                 diagnostics.Stage = "udp_data";
                 var wire = transport.RunAsync(wireLifetime.Token);
@@ -81,7 +94,8 @@ internal static class PeerUdpConnection
                     {
                         if (candidates.Count >= 48 || message.Length is < 2 or > 128 || message[0] != 'C'
                             || !IPEndPoint.TryParse(message.AsSpan(1), out var endpoint)
-                            || endpoint.Port == 0 || !PeerUdpHub.IsCandidate(endpoint.Address) || !hub.Supports(endpoint.Address))
+                            || endpoint.Port == 0 || !PeerUdpHub.IsCandidate(endpoint.Address) || !hub.Supports(endpoint.Address)
+                            || endpoint.Address.Equals(authentication?.RemoteMeshAddress))
                             continue;
                         if (candidates.TryAdd(endpoint, 0))
                             diagnostics.Remote++;
@@ -99,7 +113,7 @@ internal static class PeerUdpConnection
             async Task AdvertiseAsync()
             {
                 var endpoints = new HashSet<IPEndPoint>();
-                foreach (var endpoint in hub.LocalCandidates())
+                foreach (var endpoint in hub.LocalCandidates(authentication is not null ? CloudMeshClient.InterfaceName : null))
                 {
                     endpoints.Add(endpoint);
                     diagnostics.Local++;
@@ -326,4 +340,31 @@ internal static class PeerUdpConnection
     }
 
     private sealed record Nomination(IPEndPoint Endpoint, ulong Number, long Expires);
+}
+
+internal sealed record PeerUdpAuthentication(X509Certificate2 LocalCertificate, string RemoteFingerprint, IPAddress? RemoteMeshAddress)
+{
+    internal string Sign(string transcript)
+    {
+        using var key = LocalCertificate.GetECDsaPrivateKey() ?? throw new IOException("设备证书缺少签名密钥");
+        return "A" + Convert.ToBase64String(LocalCertificate.RawData) + ":"
+            + Convert.ToBase64String(key.SignData(Encoding.ASCII.GetBytes(transcript), HashAlgorithmName.SHA256));
+    }
+
+    internal bool Verify(string transcript, string proof)
+    {
+        var split = proof.IndexOf(':');
+        if (proof.Length is < 3 or > 4096 || proof[0] != 'A' || split < 2)
+            return false;
+        try
+        {
+            using var certificate = X509CertificateLoader.LoadCertificate(Convert.FromBase64String(proof[1..split]));
+            if (!string.Equals(certificate.GetCertHashString(HashAlgorithmName.SHA256), RemoteFingerprint, StringComparison.OrdinalIgnoreCase))
+                return false;
+            using var key = certificate.GetECDsaPublicKey();
+            return key?.VerifyData(Encoding.ASCII.GetBytes(transcript), Convert.FromBase64String(proof[(split + 1)..]),
+                HashAlgorithmName.SHA256) == true;
+        }
+        catch (Exception error) when (error is FormatException or CryptographicException) { return false; }
+    }
 }

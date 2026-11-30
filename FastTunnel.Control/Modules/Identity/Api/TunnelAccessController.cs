@@ -1,6 +1,7 @@
 using System;
 using System.Linq;
 using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -30,6 +31,7 @@ public sealed class TunnelAccessController(
     DomainService domains) : ControllerBase
 {
     internal const string Scope = "tunnel:connect";
+    private const string MeshScope = "mesh:connect";
 
     /// <summary>配对码等待浏览器确认的窗口。超过就要在客户端重新发起，不给挂着不管的挑战续期。</summary>
     private static readonly TimeSpan PairingLifetime = TimeSpan.FromMinutes(5);
@@ -57,7 +59,7 @@ public sealed class TunnelAccessController(
     public async Task<IActionResult> ClientConfig([FromBody] AccessCredential request, CancellationToken token)
     {
         Response.Headers.CacheControl = "no-store";
-        if (!TrySettings(out _, out _))
+        if (!TrySettings(out var agentUrl, out _))
         {
             return NotFound(new { code = "tunnel_access_unavailable" });
         }
@@ -74,7 +76,9 @@ public sealed class TunnelAccessController(
         {
             return Unauthorized(new { code = "access_token_invalid", message = "接入令牌无效，请在客户端重新登录" });
         }
-        return Ok(await ProfileAsync(tenant, token));
+        var profile = await ProfileAsync(tenant, token);
+        return Ok(new { profile.Workspace, profile.Root, profile.Hosts, profile.Reserved,
+            agentUrl, mesh = key.Scopes.Contains(MeshScope) });
     }
 
 
@@ -162,8 +166,16 @@ public sealed class TunnelAccessController(
             ? await db.TcpAddresses.AsNoTracking().Where(a => a.TenantId == tenant.Id && a.State == TcpAddressState.Reserved)
                 .OrderBy(a => a.Port).Select(a => a.Port).ToArrayAsync(token)
             : [];
+        var fingerprint = key.Scopes.Contains(MeshScope)
+            ? await db.DeviceChallenges.AsNoTracking().Where(c => c.Id == key.UsedDeviceId
+                && c.ApprovedByAccountId == key.OwnerAccountId && c.State == ChallengeState.Consumed)
+                .Select(c => c.SessionPublicKey).SingleOrDefaultAsync(token)
+            : null;
         Response.Headers.CacheControl = "no-store";
         return Ok(new { tenantId = tenant.Id, hosts = hosts.Select(d => d.Hostname), ports, maxEndpoints = tenant.MaxEdges,
+            meshAccountId = fingerprint is null ? null : key.OwnerAccountId,
+            meshDeviceId = fingerprint is null ? null : key.Id,
+            meshFingerprint = fingerprint,
             defaultHost = hosts.FirstOrDefault(d => d.Kind == DomainKind.Development)?.Hostname,
             bandwidthLimit = tenant.MaxBandwidthMbps > 0 ? (long?)tenant.MaxBandwidthMbps * 125_000 : null });
     }
@@ -175,12 +187,18 @@ public sealed class TunnelAccessController(
     [AllowAnonymous]
     [HttpPost("v1/pairing/start")]
     [EnableRateLimiting(RatePolicies.Public)]
-    public async Task<IActionResult> StartPairing(CancellationToken token)
+    public async Task<IActionResult> StartPairing(
+        [FromBody(EmptyBodyBehavior = Microsoft.AspNetCore.Mvc.ModelBinding.EmptyBodyBehavior.Allow)] PairingStart? request,
+        CancellationToken token)
     {
         if (!TrySettings(out _, out _))
         {
             throw new ControlException("tunnel_access_unavailable", "平台尚未配置客户端接入节点", 503);
         }
+
+        var fingerprint = request?.Fingerprint;
+        if (fingerprint is not null && (fingerprint.Length != 64 || !fingerprint.All(Uri.IsHexDigit)))
+            return BadRequest();
 
         var now = clock.UtcNow;
         var pairing = Ids.Secret(32);
@@ -190,6 +208,7 @@ public sealed class TunnelAccessController(
             TokenDigest = CredentialDigests.Of(pairing),
             ExpiresAt = now + PairingLifetime,
             CreatedAt = now,
+            SessionPublicKey = fingerprint,
             ClientIp = HttpContext.Connection.RemoteIpAddress?.ToString(),
         });
         await db.SaveChangesAsync(token);
@@ -246,38 +265,132 @@ public sealed class TunnelAccessController(
             await db.SaveChangesAsync(token);
             return StatusCode(StatusCodes.Status410Gone, Expired);
         }
-        if (challenge.TenantId is null || !TrySettings(out var agentUrl, out _))
+        if (challenge.ExpiresAt <= now || challenge.TenantId is null || !TrySettings(out var agentUrl, out _))
         {
             return StatusCode(StatusCodes.Status410Gone, Expired);
         }
         var tenant = await db.Tenants.SingleOrDefaultAsync(t => t.Id == challenge.TenantId
             && t.Status == TenantStatus.Active && t.Owner!.Status == AccountStatus.Active, token);
-        if (tenant is null)
+        if (tenant is null || challenge.ApprovedByAccountId != tenant.OwnerAccountId)
         {
             return StatusCode(StatusCodes.Status410Gone, Expired);
         }
 
-        var secret = await MintAsync(tenant, token);
-        challenge.State = ChallengeState.Consumed;
-        challenge.ConsumedAt = clock.UtcNow;
-        audit.Record("tunnel_access.pairing_redeem", tenant.Id, "device_challenge", challenge.Id, null);
-        await db.SaveChangesAsync(token);
+        var mesh = challenge.SessionPublicKey is not null;
+        if (mesh && !VerifyDevice(challenge.SessionPublicKey!, request))
+            return Unauthorized();
+
+        string secret;
+        if (mesh)
+        {
+            var credential = await RedeemMeshAsync(challenge, tenant, token);
+            if (credential is null)
+                return StatusCode(StatusCodes.Status410Gone, Expired);
+            secret = credential;
+        }
+        else
+        {
+            secret = await MintAsync(tenant, token);
+            challenge.State = ChallengeState.Consumed;
+            challenge.ConsumedAt = clock.UtcNow;
+            audit.Record("tunnel_access.pairing_redeem", tenant.Id, "device_challenge", challenge.Id, null);
+            await db.SaveChangesAsync(token);
+        }
         // workspace 与令牌一起回：门户右上角显示的就是工作空间名，客户端不报身份的话，
         // 用户拿 A 账号的令牌配 B 账号的门户页面，只会把「离线」当成故障。
         // 域名列表一起回：不写 --domain 的发布落在开发域名上，客户端开多路隧道时也从这里挑标签。
         var profile = await ProfileAsync(tenant, token);
         return Ok(new
         {
-            token = secret, agentUrl, workspace = profile.Workspace,
+            token = secret, agentUrl, workspace = profile.Workspace, mesh,
             root = profile.Root, hosts = profile.Hosts, reserved = profile.Reserved,
         });
     }
 
     public sealed record ResolveRequest(string? Digest);
 
-    public sealed record PairingRequest(string? Pairing);
+    public sealed record PairingStart(string? Fingerprint);
+
+    public sealed record PairingRequest(string? Pairing, string? Certificate = null, string? Proof = null);
+
+    private async Task<string?> RedeemMeshAsync(DeviceChallenge challenge, Tenant tenant, CancellationToken token)
+    {
+        await domains.EnsureDevelopmentAsync(tenant, token);
+        var now = clock.UtcNow;
+        var secret = NewSecret();
+        // The key ID reserves an address offset for the lifetime of this credential.
+        string id;
+        do { id = $"mesh-{RandomNumberGenerator.GetInt32(1, 0x3fffff):x6}"; }
+        while (await db.AuthKeys.AnyAsync(k => k.Id == id, token));
+
+        await using var transaction = await db.Database.BeginTransactionAsync(token);
+        var claimed = await db.DeviceChallenges.Where(c => c.Id == challenge.Id && c.State == ChallengeState.Approved
+                && c.ConsumedAt == null && c.ExpiresAt > now)
+            .ExecuteUpdateAsync(change => change.SetProperty(c => c.State, ChallengeState.Consumed)
+                .SetProperty(c => c.ConsumedAt, now).SetProperty(c => c.DeviceId, id), token);
+        if (claimed == 0)
+            return null;
+
+        db.AuthKeys.Add(new AuthKey
+        {
+            Id = id, TenantId = tenant.Id, Kind = AuthKeyKind.Agent, Label = id,
+            SecretDigest = KeyFormats.Digest(secret), SecretHint = secret[..16],
+            Scopes = [Scope, MeshScope], SingleUse = false, CreatedAt = now,
+            OwnerAccountId = challenge.ApprovedByAccountId, CreatedByAccountId = challenge.ApprovedByAccountId,
+            UsedDeviceId = challenge.Id,
+        });
+        audit.Record("tunnel_access.pairing_redeem", tenant.Id, "device_challenge", challenge.Id, null);
+        try
+        {
+            await db.SaveChangesAsync(token);
+            await transaction.CommitAsync(token);
+        }
+        catch (DbUpdateException error) when (DbConflicts.IsUniqueViolation(error))
+        {
+            throw ControlException.Conflict("tunnel_access_changed", "接入令牌已被其他操作修改，请重试");
+        }
+        return secret;
+    }
+
+    private static bool VerifyDevice(string fingerprint, PairingRequest request)
+    {
+        if (request.Certificate is not { Length: > 0 and <= 4096 }
+            || request.Proof is not { Length: > 0 and <= 256 })
+            return false;
+
+        try
+        {
+            using var cert = X509CertificateLoader.LoadCertificate(Convert.FromBase64String(request.Certificate));
+            using var key = cert.GetECDsaPublicKey();
+            return string.Equals(cert.GetCertHashString(HashAlgorithmName.SHA256), fingerprint, StringComparison.OrdinalIgnoreCase)
+                && key?.VerifyData(Encoding.UTF8.GetBytes(request.Pairing!), Convert.FromBase64String(request.Proof),
+                    HashAlgorithmName.SHA256) == true;
+        }
+        catch (Exception error) when (error is FormatException or CryptographicException)
+        {
+            return false;
+        }
+    }
+
+    private static string NewSecret() =>
+        KeyFormats.AgentPrefix + "tunnel_" + Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(24));
 
     public sealed record AccessCredential(string? Token);
+
+    [AllowAnonymous]
+    [HttpPost("v1/pairing/logout")]
+    [EnableRateLimiting(RatePolicies.Public)]
+    public async Task<IActionResult> Logout([FromBody] AccessCredential request, CancellationToken token)
+    {
+        var digest = CredentialDigests.Of(request.Token ?? string.Empty);
+        var key = await db.AuthKeys.SingleOrDefaultAsync(k => k.SecretDigest == digest, token);
+        if (key is { RevokedAt: null } && key.Scopes.Contains(MeshScope))
+        {
+            key.Revoke("Agent 退出登录", clock.UtcNow);
+            await db.SaveChangesAsync(token);
+        }
+        return NoContent();
+    }
 
     private static readonly object Expired = new { code = "pairing_expired", message = "配对已失效，请在客户端重新登录" };
 
@@ -289,7 +402,7 @@ public sealed class TunnelAccessController(
         var id = KeyId(tenant.Id);
         var key = await db.AuthKeys.FindAsync([id], token);
         var now = clock.UtcNow;
-        var secret = KeyFormats.AgentPrefix + "tunnel_" + Convert.ToHexString(RandomNumberGenerator.GetBytes(24)).ToLowerInvariant();
+        var secret = NewSecret();
         if (key is null)
         {
             key = new AuthKey

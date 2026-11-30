@@ -1,11 +1,17 @@
 using System.IO.Pipelines;
 using System.Net;
 using System.Net.Http;
+using System.Net.Security;
 using System.Net.Sockets;
 using System.Net.WebSockets;
+using System.Security.Authentication;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using FastTunnel.Core.Config;
+using FastTunnel.Core.Forwarder.Streams;
 using FastTunnel.Core.Mux;
 using FastTunnel.Core.Protocol;
+using FastTunnel.Core.Refs;
 using FastTunnel.Core.Sockets;
 using FastTunnel.Core.Tls;
 using FastTunnel.Core.Utilitys;
@@ -41,6 +47,12 @@ internal sealed class PeerClient(IOptionsMonitor<DefaultClientConfig> options, I
 
     /// <summary>策略驱动的 SOCKS5 默认端口；用户显式配置 <c>P2P:Socks5</c> 时以配置为准。</summary>
     private const int DefaultSocks5Port = 1080;
+
+    internal Task RunCloudAsync(X509Certificate2 certificate, Action<PeerNetworkRoster?, string?> status, CancellationToken token)
+    {
+        var config = options.CurrentValue;
+        return RunL3Async(config, [config.Server], false, token, certificate, status);
+    }
 
     protected override async Task ExecuteAsync(CancellationToken token)
     {
@@ -429,7 +441,8 @@ internal sealed class PeerClient(IOptionsMonitor<DefaultClientConfig> options, I
     /// 只要客户端还在跑，本任务就不结束——其他任务结束即停止整个 PeerClient，
     /// 而 L3 建不起来不应该影响已经在用的 Web / TCP 穿透。
     /// </summary>
-    private async Task RunL3Async(DefaultClientConfig config, SuiDaoServer[] servers, bool direct, CancellationToken token)
+    private async Task RunL3Async(DefaultClientConfig config, SuiDaoServer[] servers, bool direct, CancellationToken token,
+        X509Certificate2? certificate = null, Action<PeerNetworkRoster?, string?>? status = null)
     {
         // 网段和台账是服务端的全局状态，只向主节点领取
         using var directory = new PeerNetworkDirectory(servers[0], config.Token, logger);
@@ -441,43 +454,56 @@ internal sealed class PeerClient(IOptionsMonitor<DefaultClientConfig> options, I
             if (roster is null)
             {
                 // 服务端没开组网时按刻钟轮询，管理员打开后本端能自动跟上；网络故障则退避到分钟级
-                await Task.Delay(directory.Blocked ? BlockedRetry : retry, token);
+                status?.Invoke(null, "暂时无法获取私网成员，正在重试。");
+                await Task.Delay(certificate is not null ? TimeSpan.FromSeconds(10) : directory.Blocked ? BlockedRetry : retry, token);
                 if (!directory.Blocked)
                     retry = TimeSpan.FromSeconds(Math.Min(retry.TotalSeconds * 2, MaxRetrySeconds));
                 continue;
             }
 
             retry = TimeSpan.FromSeconds(1);
-            (roster, retry) = await RunNetworkAsync(config, servers, direct, roster, directory, token);
+            (roster, retry) = await RunNetworkAsync(config, servers, direct, roster, directory, token, certificate, status);
+            if (roster is null && certificate is not null)
+                await Task.Delay(TimeSpan.FromSeconds(10), token);
         }
     }
 
     /// <summary>跑一套组网，直到成员表变化或本端停用；返回下一份目录（为 null 时重新领取）和下次尝试前的等待。</summary>
     private async Task<(PeerNetworkRoster? Roster, TimeSpan Delay)> RunNetworkAsync(DefaultClientConfig config,
-        SuiDaoServer[] servers, bool direct, PeerNetworkRoster roster, PeerNetworkDirectory directory, CancellationToken token)
+        SuiDaoServer[] servers, bool direct, PeerNetworkRoster roster, PeerNetworkDirectory directory, CancellationToken token,
+        X509Certificate2? certificate, Action<PeerNetworkRoster?, string?>? status)
     {
         // 默认隔离：成员表里只有自己时不建网卡，免得这台机器凭空多出网段路由。
         // 台账里加上授权后，下一轮领取目录就会带上成员。
-        if (!roster.Peers.Any(x => !string.Equals(x.Id, roster.Self, StringComparison.OrdinalIgnoreCase)))
+        if (certificate is null && !roster.Peers.Any(x => !string.Equals(x.Id, roster.Self, StringComparison.OrdinalIgnoreCase)))
         {
             logger.LogDebug("台账尚未授权本机访问任何组网成员，暂不创建虚拟网卡");
             return (null, DeviceRetry);
         }
 
-        var device = PeerTun.Open(roster, config.P2P, logger);
+        var device = PeerTun.Open(roster, config.P2P, logger, memberRoutes: certificate is not null);
         if (device is null)
+        {
+            status?.Invoke(roster, "无法启用虚拟网卡。Windows 需要 Wintun 和管理员权限，Linux 需要 TUN 网络权限。");
             return (null, DeviceRetry);
+        }
 
         await using var tun = device;
         await using var network = new PeerNetwork(roster, device, logger);
         // 网卡上已有本端地址才占得住它的 53 端口；关掉 L3Dns 时网卡只搬 IP 包，完全不碰解析
         await using var dns = config.P2P.L3Dns ? PeerDns.Start(roster, network.VirtualIp, logger) : null;
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(token);
-        var changed = new TaskCompletionSource<PeerNetworkRoster>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var changed = new TaskCompletionSource<PeerNetworkRoster?>(TaskCreationOptions.RunContinuationsAsynchronously);
         var members = network.Peers;
         var links = new List<Task>();
         foreach (var peer in members)
         {
+            if (certificate is not null)
+            {
+                var entry = Array.Find(roster.Peers, item => item.Id == peer)!;
+                links.Add(MaintainCloudLinkAsync(config, servers[0], entry, certificate, network, lifetime.Token));
+                continue;
+            }
             if (IsDialer(roster.Self, peer))
             {
                 // 每对成员只由编号较小的一侧开流：两侧都开时后到的一条会被当成重复通道丢弃，
@@ -494,10 +520,11 @@ internal sealed class PeerClient(IOptionsMonitor<DefaultClientConfig> options, I
             }
         }
 
-        links.Add(WatchDirectoryAsync(directory, roster, changed, lifetime.Token));
+        links.Add(WatchDirectoryAsync(directory, roster, changed, lifetime.Token, certificate is not null));
         var pump = network.RunAsync(lifetime.Token);
         try
         {
+            status?.Invoke(roster, null);
             logger.LogInformation("P2P 组网已启用：{Device} = {Address}（{Cidr}），成员 {Peers}",
                 device.Name, network.VirtualIp, roster.Cidr, members.Length == 0 ? "无" : string.Join(", ", members));
             if (await Task.WhenAny(pump, changed.Task) != changed.Task)
@@ -519,16 +546,107 @@ internal sealed class PeerClient(IOptionsMonitor<DefaultClientConfig> options, I
 
     /// <summary>按服务端给出的新鲜度刷新目录，成员表变了就通知上层重建组网。</summary>
     private async Task WatchDirectoryAsync(PeerNetworkDirectory directory, PeerNetworkRoster current,
-        TaskCompletionSource<PeerNetworkRoster> changed, CancellationToken token)
+        TaskCompletionSource<PeerNetworkRoster?> changed, CancellationToken token, bool cloud)
     {
         while (!token.IsCancellationRequested)
         {
             await Task.Delay(directory.RefreshAfter, token);
             var roster = await directory.FetchAsync(token);
+            if (cloud && roster is null)
+            {
+                changed.TrySetResult(null);
+                return;
+            }
             if (roster != null && !SameRoster(current, roster))
+            {
                 changed.TrySetResult(roster);
+                return;
+            }
         }
     }
+
+    private async Task MaintainCloudLinkAsync(DefaultClientConfig config, SuiDaoServer server, PeerNetworkEntry peer,
+        X509Certificate2 certificate, PeerNetwork network, CancellationToken token)
+    {
+        var dialer = IsDialer(network.SelfId, peer.Id);
+        while (!token.IsCancellationRequested)
+        {
+            try
+            {
+                using var socket = await ConnectAsync(server, config.Token, PeerProtocol.MeshService,
+                    dialer ? peer.Id : null, dialer ? null : [peer.Id], false, token);
+                using var registration = CancellationTokenSource.CreateLinkedTokenSource(token);
+                if (dialer)
+                    registration.CancelAfter(TimeSpan.FromSeconds(5));
+                if (await PeerProtocol.ReceiveTextAsync(socket, registration.Token) == "relay")
+                    await RunCloudLinkAsync(socket, dialer, peer, certificate, network, token);
+            }
+            catch (Exception error) when (error is IOException or WebSocketException or AuthenticationException or OperationCanceledException)
+            {
+                logger.LogDebug(error, "个人私网到 {Peer} 的连接已断开", peer.Id);
+            }
+            await Task.Delay(TimeSpan.FromMilliseconds(Random.Shared.Next(750, 1500)), token);
+        }
+    }
+
+    internal async Task RunCloudLinkAsync(ClientWebSocket socket, bool dialer, PeerNetworkEntry peer,
+        X509Certificate2 certificate, PeerNetwork network, CancellationToken token)
+    {
+        await using var wire = new WebSocketDuplexPipe(socket);
+        using var bytes = new DuplexPipeStream(wire.Input, wire.Output, throwOnCancelled: true);
+        await using var tls = new SslStream(bytes, leaveInnerStreamOpen: true, (_, remote, _, _) =>
+            remote is not null && peer.CertificateFingerprint is not null
+            && string.Equals(remote.GetCertHashString(HashAlgorithmName.SHA256), peer.CertificateFingerprint,
+                StringComparison.OrdinalIgnoreCase));
+        using var handshake = CancellationTokenSource.CreateLinkedTokenSource(token);
+        handshake.CancelAfter(TimeSpan.FromSeconds(10));
+        if (dialer)
+        {
+            await tls.AuthenticateAsClientAsync(new SslClientAuthenticationOptions
+            {
+                TargetHost = peer.Id, ClientCertificates = new X509CertificateCollection { certificate },
+                LocalCertificateSelectionCallback = (_, _, _, _, _) => certificate,
+                EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13, AllowTlsResume = false,
+            }, handshake.Token);
+        }
+        else
+        {
+            await tls.AuthenticateAsServerAsync(new SslServerAuthenticationOptions
+            {
+                ServerCertificate = certificate, ClientCertificateRequired = true,
+                EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13, AllowTlsResume = false,
+            }, handshake.Token);
+        }
+
+        var transport = new TlsDuplexPipe(PipeReader.Create(tls, new StreamPipeReaderOptions(leaveOpen: true)),
+            PipeWriter.Create(tls, new StreamPipeWriterOptions(leaveOpen: true)));
+        await using var mux = new MuxSession(transport, isServer: dialer, logger, dialer ? null : async (stream, target) =>
+        {
+            await using var incoming = stream;
+            if (network.TryAdmit(target, out var source) && source == peer.Id)
+                await network.ServeAsync(peer.Id, incoming, incoming.ConnectionClosed);
+        });
+        var run = mux.RunAsync();
+        try
+        {
+            if (dialer)
+            {
+                await using var stream = await mux.OpenStreamAsync(network.NewTarget(), token);
+                await network.ServeAsync(peer.Id, stream, token);
+            }
+            else
+            {
+                await run.WaitAsync(token);
+            }
+        }
+        finally
+        {
+            await mux.DisposeAsync();
+            await run.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        }
+    }
+
+    private sealed record TlsDuplexPipe(PipeReader Input, PipeWriter Output) : IDuplexPipe;
 
     /// <summary>为主动连进来的成员占一个席位：一个席位只服务一个访客，断开后重新排队。</summary>
     private async Task PublishIpSlotAsync(DefaultClientConfig config, SuiDaoServer server, string peerId,
@@ -614,9 +732,10 @@ internal sealed class PeerClient(IOptionsMonitor<DefaultClientConfig> options, I
         => string.Equals(left.Cidr, right.Cidr, StringComparison.OrdinalIgnoreCase)
             && string.Equals(left.Self, right.Self, StringComparison.OrdinalIgnoreCase)
             && left.Peers.Length == right.Peers.Length
-            && left.Peers.All(entry => string.Equals(Array.Find(right.Peers,
-                other => string.Equals(other.Id, entry.Id, StringComparison.OrdinalIgnoreCase))?.Ip,
-                entry.Ip, StringComparison.OrdinalIgnoreCase));
+            && left.Peers.All(entry => Array.Find(right.Peers,
+                other => string.Equals(other.Id, entry.Id, StringComparison.OrdinalIgnoreCase)) is { } match
+                && string.Equals(match.Ip, entry.Ip, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(match.CertificateFingerprint, entry.CertificateFingerprint, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>每对成员固定由编号较小的一侧负责拨组网速流，另一侧只占席位。</summary>
     internal static bool IsDialer(string self, string peer)
@@ -720,8 +839,12 @@ internal sealed class PeerClient(IOptionsMonitor<DefaultClientConfig> options, I
         }
     }
 
-    private async Task<ClientWebSocket> ConnectAsync(SuiDaoServer server, string credential, string service,
+    internal async Task<ClientWebSocket> ConnectAsync(SuiDaoServer server, string credential, string service,
         string? provider, string[]? visitors, bool direct, CancellationToken token)
+        => await OpenPeerSocketAsync(server, credential, service, provider, visitors, direct, logger, token);
+
+    internal static async Task<ClientWebSocket> OpenPeerSocketAsync(SuiDaoServer server, string credential, string service,
+        string? provider, string[]? visitors, bool direct, ILogger logger, CancellationToken token)
     {
         var socket = new ClientWebSocket();
         try
@@ -729,13 +852,15 @@ internal sealed class PeerClient(IOptionsMonitor<DefaultClientConfig> options, I
             socket.Options.KeepAliveInterval = TimeSpan.FromSeconds(15);
             socket.Options.KeepAliveTimeout = TimeSpan.FromSeconds(15);
             socket.Options.RemoteCertificateValidationCallback = TunnelCertificate.CreateCallback(server, logger);
-            socket.Options.SetRequestHeader(ProtocolConst.FASTTUNNEL_VERSION, AssemblyUtility.GetVersion().ToString());
-            socket.Options.SetRequestHeader(ProtocolConst.FASTTUNNEL_TOKEN, credential);
-            socket.Options.SetRequestHeader(PeerProtocol.Service, service);
+            var mesh = PeerProtocol.IsCloudService(service);
+            socket.Options.SetRequestHeader(mesh ? ProtocolConst.TunnelVersionHeader : ProtocolConst.FASTTUNNEL_VERSION,
+                AssemblyUtility.GetVersion().ToString());
+            socket.Options.SetRequestHeader(mesh ? ProtocolConst.TunnelTokenHeader : ProtocolConst.FASTTUNNEL_TOKEN, credential);
+            socket.Options.SetRequestHeader(mesh ? PeerProtocol.MeshServiceHeader : PeerProtocol.Service, service);
             if (provider != null)
-                socket.Options.SetRequestHeader(PeerProtocol.Provider, provider);
+                socket.Options.SetRequestHeader(mesh ? PeerProtocol.MeshProviderHeader : PeerProtocol.Provider, provider);
             if (visitors != null)
-                socket.Options.SetRequestHeader(PeerProtocol.Visitors, string.Join(',', visitors));
+                socket.Options.SetRequestHeader(mesh ? PeerProtocol.MeshVisitorsHeader : PeerProtocol.Visitors, string.Join(',', visitors));
             if (direct)
                 socket.Options.SetRequestHeader(PeerProtocol.Direct, PeerProtocol.DirectVersion);
 

@@ -5,6 +5,9 @@ using System.Net;
 using System.Net.Http;
 using System.Net.Http.Json;
 using System.Net.Sockets;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using System.Security.Principal;
 using System.Text;
 using System.Text.Json;
 using Avalonia;
@@ -15,6 +18,8 @@ using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Threading;
 using FastTunnel.Core.Config;
+using FastTunnel.Core.P2P;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace FastTunnel.Desktop;
 
@@ -34,10 +39,14 @@ public sealed partial class MainWindow : Window
     private TunnelSession? session;
     private bool stopping;
     private bool closeOnStop;
+    private bool closing;
+    private bool waitingForMeshExit;
     private string? failure;
     private string? pairingLink;
     private string? pairingMessage;
     private CancellationTokenSource? pairingLoop;
+    private CancellationTokenSource? meshLifetime;
+    private Task meshTask = Task.CompletedTask;
     private HostOption[] hosts = [];
     private string? rootDomain;
     private string? reservedLabel;
@@ -75,18 +84,27 @@ public sealed partial class MainWindow : Window
         if (savedToken is not { Length: > 0 } token)
             return;
 
-        var profile = await ReadProfileAsync(token);
-        if (profile is null)
+        while (!closing && savedToken == token)
         {
-            // 门户没答上来（离线、版本旧、令牌被撤销）只是少一行域名落点，本机端口照样能发布。
-            SetStatus("未启动", "没能连上门户，读不到预留域名。填好本机端口点「启动」仍然可以试。");
-            UpdateControls();
-            return;
+            var (profile, unauthorized) = await ReadProfileAsync(token);
+            if (closing || savedToken != token)
+                return;
+            if (profile is not null)
+            {
+                ApplyProfile(profile);
+                StartMesh(token, profile);
+                return;
+            }
+            MeshStatus.IsVisible = true;
+            MeshStatus.Text = unauthorized ? "登录已失效，请重新登录。" : "暂时无法连接门户，正在重试加入个人私网。";
+            if (unauthorized)
+                return;
+            await Task.Delay(TimeSpan.FromSeconds(10));
         }
-        ApplyProfile(profile);
     }
 
-    private sealed record TunnelProfile(string? Workspace, string? Root, string[] Hosts, string? Reserved);
+    private sealed record TunnelProfile(string? Workspace, string? Root, string[] Hosts, string? Reserved,
+        string? AgentUrl = null, bool Mesh = false);
 
     /// <summary>公网下拉项：<see cref="Display"/> 给人看，<see cref="Label"/> 才是发给节点的子域名标签。</summary>
     private sealed record HostOption(string Label, string? Root)
@@ -114,31 +132,39 @@ public sealed partial class MainWindow : Window
             labels = [legacy];
             reserved ??= legacy;
         }
-        return new TunnelProfile(workspace, platformRoot, labels, reserved);
+        return new TunnelProfile(workspace, platformRoot, labels, reserved, ReadString(root, "agentUrl"),
+            root.TryGetProperty("mesh", out var mesh) && mesh.ValueKind == JsonValueKind.True);
     }
 
     private static string? ReadString(JsonElement root, string name) =>
         root.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
 
-    private static async Task<TunnelProfile?> ReadProfileAsync(string token)
+    private static async Task<(TunnelProfile? Profile, bool Unauthorized)> ReadProfileAsync(string token)
     {
         try
         {
-            using var response = await Api.PostAsJsonAsync($"{ApiOrigin}/v1/tunnel-access/config", new { token });
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            using var response = await Api.PostAsJsonAsync($"{ApiOrigin}/v1/tunnel-access/config", new { token }, timeout.Token);
             if (!response.IsSuccessStatusCode)
-                return null;
-            using var payload = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
-            return ReadProfile(payload.RootElement);
+                return (null, response.StatusCode == HttpStatusCode.Unauthorized);
+            using var payload = JsonDocument.Parse(await response.Content.ReadAsStringAsync(timeout.Token));
+            return (ReadProfile(payload.RootElement), false);
         }
-        catch (Exception error) when (error is HttpRequestException or JsonException or NotSupportedException)
+        catch (Exception error) when (error is HttpRequestException or JsonException or NotSupportedException or OperationCanceledException)
         {
-            return null;
+            return (null, false);
         }
     }
 
     /// <summary>配对兑换与打开时的配置读取共用这一条：身份与可选域名都写进界面。</summary>
     private void ApplyProfile(TunnelProfile profile)
     {
+        if (Uri.TryCreate(profile.AgentUrl, UriKind.Absolute, out var address) && address.Scheme == Uri.UriSchemeHttps
+            && address.UserInfo.Length == 0 && address.PathAndQuery == "/" && address.Fragment.Length == 0)
+        {
+            agent.ServerAddr = address.IdnHost;
+            agent.ServerPort = address.Port;
+        }
         var name = profile.Workspace?.Trim();
         if (!string.Equals(name, savedAccount, StringComparison.Ordinal))
         {
@@ -292,6 +318,9 @@ public sealed partial class MainWindow : Window
         var pairing = pairingLoop is not null;
         SignInButton.Content = savedToken is null ? "登录" : "重新登录";
         SignInButton.IsEnabled = !pairing && !running;
+        SignOutButton.IsVisible = savedToken is not null;
+        SignOutButton.IsEnabled = !pairing && !running;
+        MeshPermissionButton.IsEnabled = !pairing && !running;
         AccountHint.Text = savedToken is null
             ? "用浏览器登录门户，接入令牌会自动保存到这台电脑。"
             : string.IsNullOrWhiteSpace(savedAccount)
@@ -347,7 +376,9 @@ public sealed partial class MainWindow : Window
         int expiresIn;
         try
         {
-            using var response = await Api.PostAsync($"{ApiOrigin}/v1/pairing/start", new StringContent("{}", Encoding.UTF8, "application/json"));
+            using var certificate = CredentialStore.MeshCertificate();
+            using var response = await Api.PostAsJsonAsync($"{ApiOrigin}/v1/pairing/start",
+                new { fingerprint = certificate.GetCertHashString(HashAlgorithmName.SHA256) });
             response.EnsureSuccessStatusCode();
             using var payload = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
             pairing = payload.RootElement.GetProperty("pairing").GetString() ?? string.Empty;
@@ -363,7 +394,8 @@ public sealed partial class MainWindow : Window
             UpdateControls();
             return;
         }
-        catch (Exception error) when (error is HttpRequestException or JsonException or NotSupportedException)
+        catch (Exception error) when (error is HttpRequestException or JsonException or NotSupportedException
+            or IOException or UnauthorizedAccessException or CryptographicException)
         {
             pairingMessage = "无法连接门户，请稍后重新点登录。";
             UpdateControls();
@@ -392,11 +424,18 @@ public sealed partial class MainWindow : Window
         var outcome = "expired";
         try
         {
+            using var certificate = CredentialStore.MeshCertificate();
+            using var key = certificate.GetECDsaPrivateKey()!;
+            var request = new
+            {
+                pairing, certificate = Convert.ToBase64String(certificate.RawData),
+                proof = Convert.ToBase64String(key.SignData(Encoding.UTF8.GetBytes(pairing), HashAlgorithmName.SHA256)),
+            };
             while (DateTime.UtcNow < deadline)
             {
                 await Task.Delay(TimeSpan.FromSeconds(2), cancellation.Token);
-                using var response = await Api.PostAsJsonAsync($"{ApiOrigin}/v1/pairing/poll", new { pairing }, cancellation.Token);
-                if (response.StatusCode == HttpStatusCode.Accepted)
+                using var response = await Api.PostAsJsonAsync($"{ApiOrigin}/v1/pairing/poll", request, cancellation.Token);
+                if (response.StatusCode is HttpStatusCode.Accepted or HttpStatusCode.Conflict)
                     continue;
                 if (!response.IsSuccessStatusCode)
                     break;
@@ -412,7 +451,8 @@ public sealed partial class MainWindow : Window
         {
             outcome = "cancelled";
         }
-        catch (Exception error) when (error is HttpRequestException or JsonException or NotSupportedException)
+        catch (Exception error) when (error is HttpRequestException or JsonException or NotSupportedException
+            or IOException or UnauthorizedAccessException or CryptographicException)
         {
             outcome = "network";
         }
@@ -430,6 +470,7 @@ public sealed partial class MainWindow : Window
     {
         if (outcome == "approved" && token is not null)
         {
+            var previous = savedToken;
             savedToken = token;
             pairingMessage = null;
             try
@@ -441,7 +482,11 @@ public sealed partial class MainWindow : Window
                 pairingMessage = "登录成功，但无法保存到这台电脑，下次还要重新登录。";
             }
             UpdateControls();
-            ApplyProfile(profile ?? new TunnelProfile(null, null, [], null));
+            profile ??= new TunnelProfile(null, null, [], null);
+            ApplyProfile(profile);
+            StartMesh(token, profile);
+            if (previous is not null && previous != token)
+                _ = RevokeDeviceAsync(previous);
             return;
         }
         if (outcome == "cancelled")
@@ -456,6 +501,144 @@ public sealed partial class MainWindow : Window
             _ => "配对已超时，请重新点登录。",
         };
         UpdateControls();
+    }
+
+    private void StartMesh(string token, TunnelProfile profile)
+    {
+        StartPeerPorts(token, profile.Mesh);
+        meshLifetime?.Cancel();
+        var previous = meshTask;
+        meshLifetime = profile.Mesh ? new CancellationTokenSource() : null;
+        MeshPermissionButton.IsVisible = false;
+        MeshStatus.IsVisible = true;
+        MeshStatus.Text = profile.Mesh ? "正在加入个人私网…" : "此登录凭据未开通个人私网，可重新登录升级凭据。";
+        if (meshLifetime is { } lifetime)
+        {
+            var config = new DefaultClientConfig
+            {
+                Server = new SuiDaoServer { ServerAddr = agent.ServerAddr, ServerPort = agent.ServerPort },
+                Token = token,
+                P2P = new PeerOptions { EnableL3 = true, L3Dns = true, L3Interface = CloudMeshClient.InterfaceName },
+            };
+            meshTask = RunMeshAsync(previous, config, lifetime);
+        }
+    }
+
+    private async Task RunMeshAsync(Task previous, DefaultClientConfig config, CancellationTokenSource lifetime)
+    {
+        void Report(string message, bool needsPermission = false) => Dispatcher.UIThread.Post(() =>
+        {
+            if (ReferenceEquals(meshLifetime, lifetime))
+            {
+                MeshStatus.Text = message;
+                MeshPermissionButton.IsVisible = needsPermission && CanElevateMesh();
+            }
+        });
+
+        try
+        {
+            await previous;
+            lifetime.Token.ThrowIfCancellationRequested();
+            await Task.Run(async () =>
+            {
+                using var certificate = CredentialStore.MeshCertificate();
+                await CloudMeshClient.RunAsync(new TunnelSession.ClientOptions(config), certificate, (roster, error) =>
+                {
+                    if (error is not null)
+                    {
+                        Report(error, needsPermission: roster is not null);
+                        return;
+                    }
+                    var own = Array.Find(roster!.Peers, entry => entry.Id == roster.Self)!;
+                    var peers = roster.Peers.Where(entry => entry.Id != roster.Self)
+                        .Select(entry => $"{entry.Name}.ft  {entry.Ip}").ToArray();
+                    Report($"本机 {own.Name}.ft  {own.Ip}\n" + (peers.Length == 0 ? "暂无其他在线设备" : string.Join('\n', peers)));
+                }, NullLoggerFactory.Instance, lifetime.Token);
+            }, lifetime.Token);
+        }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        catch (Exception error)
+        {
+            Debug.WriteLine(error);
+            Report("个人私网暂时无法启动。");
+        }
+        finally
+        {
+            // Cancellation and disposal are both serialized by the UI dispatcher.
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (ReferenceEquals(meshLifetime, lifetime))
+                    meshLifetime = null;
+                lifetime.Dispose();
+            });
+        }
+    }
+
+    private async void SignOut(object? sender, RoutedEventArgs e)
+    {
+        if (savedToken is not { } token || session is not null)
+            return;
+        try
+        {
+            CredentialStore.ForgetToken();
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            MeshStatus.IsVisible = true;
+            MeshStatus.Text = "无法清除本机登录凭据，请重试。";
+            return;
+        }
+        savedToken = null;
+        StopPeerPorts();
+        meshLifetime?.Cancel();
+        meshLifetime = null;
+        MeshStatus.IsVisible = false;
+        MeshPermissionButton.IsVisible = false;
+        ApplyProfile(new TunnelProfile(null, null, [], null));
+        UpdateControls();
+        if (!await RevokeDeviceAsync(token) && savedToken is null)
+        {
+            MeshStatus.IsVisible = true;
+            MeshStatus.Text = "已退出本机。暂时无法连接门户撤销设备令牌。";
+        }
+    }
+
+    private static bool CanElevateMesh()
+    {
+        if (!OperatingSystem.IsWindows() || Environment.ProcessPath is null
+            || !File.Exists(Path.Combine(AppContext.BaseDirectory, "wintun.dll")))
+            return false;
+        using var identity = WindowsIdentity.GetCurrent();
+        return !new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator);
+    }
+
+    private void GrantMeshPermission(object? sender, RoutedEventArgs e)
+    {
+        if (session is not null || !CanElevateMesh())
+            return;
+        try
+        {
+            Process.Start(new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = true, Verb = "runas" });
+            Close();
+        }
+        catch (Win32Exception)
+        {
+            MeshStatus.Text = "未取得管理员权限。允许创建虚拟网卡后即可加入个人私网。";
+        }
+    }
+
+    private static async Task<bool> RevokeDeviceAsync(string token)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        try
+        {
+            using var response = await Api.PostAsJsonAsync($"{ApiOrigin}/v1/pairing/logout", new { token }, timeout.Token);
+            return response.IsSuccessStatusCode;
+        }
+        catch (Exception error) when (error is HttpRequestException or OperationCanceledException)
+        {
+            return false;
+        }
     }
 
     private async void CopySignInLink(object? sender, RoutedEventArgs e)
@@ -676,13 +859,35 @@ public sealed partial class MainWindow : Window
     protected override void OnClosing(WindowClosingEventArgs e)
     {
         base.OnClosing(e);
+        if (e.Cancel)
+            return;
+
+        closing = true;
         pairingLoop?.Cancel();
-        if (!e.Cancel && session is not null)
+        meshLifetime?.Cancel();
+        var portsStopped = StopPeerPorts();
+        if (session is not null)
         {
             e.Cancel = true;
             closeOnStop = true;
             StopSession();
+            return;
         }
+        if (!meshTask.IsCompleted || !portsStopped.IsCompleted)
+        {
+            e.Cancel = true;
+            if (!waitingForMeshExit)
+            {
+                waitingForMeshExit = true;
+                _ = CloseAfterMeshAsync(portsStopped);
+            }
+        }
+    }
+
+    private async Task CloseAfterMeshAsync(Task portsStopped)
+    {
+        await Task.WhenAll(meshTask, portsStopped);
+        Close();
     }
 
     private async void CopyUrl(object? sender, RoutedEventArgs e)

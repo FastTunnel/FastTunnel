@@ -18,6 +18,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
+using FastTunnel.Core.Tls;
 
 namespace FastTunnel.Api.Controllers
 {
@@ -60,7 +61,7 @@ namespace FastTunnel.Api.Controllers
                 return Fail("Code 不能为空");
             }
 
-            if (request.Code.Length > 200 || (request.Hostname?.Length ?? 0) > 253)
+            if (request.Code.Length > PeerEnrollment.MaxCodeLength || (request.Hostname?.Length ?? 0) > 253)
             {
                 return Fail("入网码或主机名过长");
             }
@@ -99,7 +100,11 @@ namespace FastTunnel.Api.Controllers
             try
             {
                 peers.RefreshFromDisk();
-                issued = peers.CreateTicket(config.P2PInviteKey, request?.Name, minutes);
+                // 入网码自带节点地址与证书指纹（fte2）：地址取管理台浏览器访问用的 Host，
+                // 设备操作者只需要粘贴这一串码，不需要再填任何东西。
+                var endpoint = HttpContext.Request.Host.Value is { Length: > 0 and <= 255 } host ? host : null;
+                issued = peers.CreateTicket(config.P2PInviteKey, request?.Name, minutes,
+                    endpoint, TryFingerprint(HttpContext.RequestServices));
             }
             catch (InvalidOperationException ex)
             {
@@ -109,6 +114,21 @@ namespace FastTunnel.Api.Controllers
             WriteAudit("peer.ticket_create", issued.Id.ToString("N"), ResolveClientIp(), $"截止 {issued.Expires:O}");
             ApiResponse.data = new PeerTicketView(issued.Id, issued.Code, issued.Expires);
             return ApiResponse;
+        }
+
+        /// <summary>取当前服务端 TLS 证书指纹写进入网码；公共 CA 证书或取不到时为 null（码里记 0）。</summary>
+        private static string? TryFingerprint(IServiceProvider services)
+        {
+            try
+            {
+                var provider = services.GetRequiredService<ServerCertificateProvider>();
+                return provider.Options.Enabled ? TunnelCertificate.GetFingerprint(provider.GetCertificate()) : null;
+            }
+            catch (Exception)
+            {
+                // 证书还没准备好不影响入网码签发，客户端会走常规证书校验
+                return null;
+            }
         }
 
         /// <summary>已入网设备列表（只含指纹，不含任何明文凭据）。</summary>

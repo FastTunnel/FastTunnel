@@ -100,4 +100,5 @@ internal readonly record struct PeerInvite(Guid Pair, string Service, DateTimeOf
     internal string Id => Provider ? ProviderId : VisitorId;
 }
 
-internal sealed record PeerIdentity(string Id, string Token, PeerInvite? Invite = null);
+internal sealed record PeerIdentity(string Id, string Token, PeerInvite? Invite = null, string? MeshAccountId = null,
+    string? MeshFingerprint = null);

@@ -70,18 +70,25 @@ export function P2PGuide() {
           <span aria-hidden className="flex size-8 items-center justify-center rounded-full border bg-muted font-mono text-sm font-semibold">1</span>
           <div className="grid min-w-0 gap-2">
             <h2 className="text-sm font-semibold">签发一次性入网码</h2>
-            <Hint>在节点管理台「入网码」页签发，明文只显示一次。入网码有效期默认 15 分钟且只能用一次，签好后发给对应设备的操作者。</Hint>
+            <Hint>
+              入网码在<strong>节点管理台「入网码」页</strong>签发（<Mono>/admin</Mono> 前缀，登录节点管理员账号），明文只显示一次，
+              有效期默认 15 分钟且只能用一次。节点是你自己部署的，这一步就由你自己完成；节点是别人提供给你的，直接向对方索要一枚码。
+            </Hint>
           </div>
         </li>
         <li className="grid grid-cols-[2rem_minmax(0,1fr)] gap-x-3 border-b pb-4 last:border-b-0 last:pb-0">
           <span aria-hidden className="flex size-8 items-center justify-center rounded-full border bg-muted font-mono text-sm font-semibold">2</span>
           <div className="grid min-w-0 gap-2">
-            <h2 className="text-sm font-semibold">设备兑换凭据并入网</h2>
+            <h2 className="text-sm font-semibold">在设备上运行一条命令、粘贴一串码</h2>
             <div className="flex w-fit max-w-full items-center gap-2 rounded-md border bg-muted/25 px-3 py-2">
               <Terminal className="size-4 shrink-0 text-muted-foreground" />
-              <Mono>FastTunnel.Client p2p-enroll wss://节点地址:端口 &lt;入网码&gt;</Mono>
+              <Mono>FastTunnel.Client p2p-enroll</Mono>
             </div>
-            <Hint>自签证书再追加服务端 SHA-256 指纹。成功后本地生成 <Mono>fasttunnel-peer.json</Mono>，以后直接启动客户端就会自动入网，不再需要复制配置。</Hint>
+            <Hint>
+              设备操作者只需要做这两步：运行上面的命令，把第 1 步得到的入网码粘贴后回车。
+              入网码里已带上节点地址和证书指纹，<strong>不需要填任何地址、端口或指纹</strong>。
+              成功后本地生成 <Mono>fasttunnel-peer.json</Mono>，以后直接启动客户端就会自动入网，不再需要复制配置。
+            </Hint>
           </div>
         </li>
         <li className="grid grid-cols-[2rem_minmax(0,1fr)] gap-x-3 border-b pb-4 last:border-b-0 last:pb-0">
@@ -95,7 +102,13 @@ export function P2PGuide() {
           <span aria-hidden className="flex size-8 items-center justify-center rounded-full border bg-muted font-mono text-sm font-semibold">4</span>
           <div className="grid min-w-0 gap-2">
             <h2 className="text-sm font-semibold">从访客设备发起访问</h2>
-            <p className="break-all text-sm text-muted-foreground">把应用代理指向访客客户端的 SOCKS5 出口 <Mono>127.0.0.1:1080</Mono>，目标写 <Mono>提供端ID.ft:端口</Mono>（例如 <Mono>dev.home.ft:22</Mono>）。开启了 L3 后可直接用虚拟 IP 或 <Mono>成员ID.ft</Mono>。</p>
+            <p className="text-sm text-muted-foreground">
+              访客客户端运行后自带一个 SOCKS5 出口（默认 <Mono>127.0.0.1:1080</Mono>）。在访客设备上启动客户端，
+              再把应用（浏览器、SSH 客户端、数据库工具等支持 SOCKS5 代理的软件）的代理指到这个地址，
+              目标地址写 <Mono>提供端ID.ft:端口</Mono>。例如提供端叫 <Mono>home</Mono>，想连它的 SSH 就是 <Mono>home.ft:22</Mono>，
+              想连远程桌面就是 <Mono>home.ft:3389</Mono>——客户端会按云端授权自动放行对应端口。
+              开启了 L3 组网的设备更简单：直接 <Mono>ping</Mono> 或按 <Mono>成员ID.ft</Mono> 访问，任何应用都不用配代理。
+            </p>
           </div>
         </li>
       </ol>

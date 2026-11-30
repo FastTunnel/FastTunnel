@@ -33,8 +33,6 @@ internal static class TunnelCommand
     internal const string CredentialFileName = "fasttunnel.json";
 
     /// <summary>凭据文件的绝对路径，用于日志与提示。</summary>
-    internal static string CredentialFilePath => System.IO.Path.GetFullPath(CredentialFileName);
-
     private const string DefaultLocalIp = "127.0.0.1";
 
     /// <summary><c>login &lt;https://节点:端口&gt; &lt;token&gt; [证书 SHA-256 指纹]</c>。</summary>
@@ -231,8 +229,7 @@ internal static class TunnelCommand
     }
 
     /// <summary>
-    /// 读取已存凭据摊成配置键。优先 fasttunnel.json（login 写的），其次 fasttunnel-peer.json（enroll 写的）。
-    /// 都没有时返回 null，由调用方提示先 login。
+    /// 读取已存凭据摊成配置键。优先使用现有节点令牌和入网凭据，其次使用浏览器登录凭据。
     /// </summary>
     internal static Dictionary<string, string?>? LoadCredentialOrNull(out string error)
     {
@@ -249,15 +246,17 @@ internal static class TunnelCommand
             return fromPeer;
         }
 
-        error = "还没有接入凭据。先运行：FastTunnel.Client login <https://节点:端口> <接入令牌> [证书指纹]";
-        return null;
+        var account = CloudPeerCommand.ReadTunnelSettings();
+        if (account is null)
+            error = "还没有接入凭据。运行 FastTunnel.Client login 在浏览器登录。自托管节点可用 login <节点> <令牌>。";
+        return account;
     }
 
-    /// <summary>无参数运行时也认 login 写的 fasttunnel.json，作为低优先级配置源垫底，让 appsettings 仍可覆盖。</summary>
+    /// <summary>常驻运行也会加载登录凭据，appsettings 可以覆盖它。</summary>
     internal static IReadOnlyDictionary<string, string?>? TryReadForStartup()
     {
         var values = ReadFlattened(CredentialFileName);
-        return values != null && HasServerAndToken(values) ? values : null;
+        return values != null && HasServerAndToken(values) ? values : CloudPeerCommand.ReadTunnelSettings();
     }
 
     private static bool HasServerAndToken(Dictionary<string, string?> values)
@@ -439,9 +438,11 @@ internal static class TunnelCommand
 
     internal static void PrintLoginHelp()
     {
-        Console.WriteLine("一次性保存接入凭据（仿 ngrok config add-authtoken）。");
+        Console.WriteLine("登录 FastTunnel 账号，或保存节点的接入凭据。");
+        Console.WriteLine("  login [--portal <HTTPS 门户地址>]");
         Console.WriteLine("  login <https://节点:端口> <接入令牌> [证书 SHA-256 指纹]");
-        Console.WriteLine($"成功后写入 {CredentialFileName}，之后直接 http / tcp 开隧道即可。");
+        Console.WriteLine("浏览器登录可用于 p2p 和公网隧道。运行 logout 退出账号。");
+        Console.WriteLine($"节点令牌方式将凭据保存到 {CredentialFileName}。");
     }
 
     internal static void PrintHttpHelp()
@@ -462,12 +463,14 @@ internal static class TunnelCommand
     /// <summary>config 命令：只显示本机凭据状态，绝不回显令牌或入网码。</summary>
     internal static int Config()
     {
+        var signedIn = CloudPeerCommand.ReadTunnelSettings() is not null;
+        Console.WriteLine(signedIn ? "账号登录：已配置" : "账号登录：未配置");
         var found = PrintCredential(CredentialFileName, "login")
             | PrintCredential(PeerEnrollCommand.CredentialFileName, "p2p-enroll");
         Console.WriteLine($"配置文件：appsettings.json（{Path.GetFullPath("appsettings.json")}）");
-        Console.WriteLine(found
-            ? "优先级：appsettings.json > 凭据文件。删除对应凭据文件即可撤销本机登录。"
-            : "还没有本机凭据。先运行 login <节点> <令牌> 或 p2p-enroll <节点> <入网码>。");
+        Console.WriteLine(found || signedIn
+            ? "账号登录可用 logout 退出。节点令牌和手动入网凭据可从各自的本地文件移除。"
+            : "先运行 login 登录账号，也可用 login <节点> <令牌> 或 p2p-enroll。");
         return 0;
     }
 

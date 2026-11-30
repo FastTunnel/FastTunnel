@@ -39,6 +39,7 @@ public class FastTunnelClientHandler
     private readonly ClientTokenDirectory? directory;
     private readonly PeerRegistry? registry;
     private readonly PeerBroker peers = new();
+    private readonly CloudMeshDirectory cloudMesh = new();
 
     public FastTunnelClientHandler(
         ILogger<FastTunnelClientHandler> logger, FastTunnelServer fastTunnelServer,
@@ -65,6 +66,12 @@ public class FastTunnelClientHandler
                 return;
             }
 
+            if (context.Request.Path == PeerProtocol.CloudPortsPath)
+            {
+                await WriteCloudPortsAsync(context);
+                return;
+            }
+
             if (context.Request.Path == PeerProtocol.PolicyPath)
             {
                 await WritePeerPolicyAsync(context);
@@ -78,7 +85,7 @@ public class FastTunnelClientHandler
             }
 
             if (context.Request.Path == PeerProtocol.Path && context.WebSockets.IsWebSocketRequest
-                && context.Request.Headers.ContainsKey(ProtocolConst.FASTTUNNEL_VERSION))
+                && ProtocolConst.TryGetTunnelVersion(context.Request.Headers, out _))
             {
                 if (!fastTunnelServer.ServerOption.CurrentValue.EnableP2P)
                 {
@@ -92,9 +99,20 @@ public class FastTunnelClientHandler
                     return;
                 }
 
-                var supplied = context.Request.Headers[ProtocolConst.FASTTUNNEL_TOKEN].ToString();
+                var supplied = ProtocolConst.GetTunnelToken(context.Request.Headers);
                 PeerIdentity? identity = null;
-                if (PeerInvites.IsInvite(supplied))
+                var mesh = PeerProtocol.IsCloudService(PeerProtocol.GetService(context.Request.Headers));
+                if (mesh)
+                {
+                    var (_, _, cloud) = await ResolveTunnelCredentialAsync(context);
+                    if (cloud?.CloudGrant is { MeshAccountId: { } account, MeshDeviceId: { } device, MeshFingerprint: { } fingerprint } grant)
+                    {
+                        if (PeerProtocol.TryCloudPort(PeerProtocol.GetService(context.Request.Headers), out _))
+                            cloudMesh.Refresh(grant);
+                        identity = new PeerIdentity(device, supplied, MeshAccountId: account, MeshFingerprint: fingerprint);
+                    }
+                }
+                else if (PeerInvites.IsInvite(supplied))
                 {
                     var key = fastTunnelServer.ServerOption.CurrentValue.P2PInviteKey;
                     if (PeerInvites.Verify(supplied, key, DateTimeOffset.UtcNow) is { } invite)
@@ -301,6 +319,7 @@ public class FastTunnelClientHandler
 
         var grant = await access.ResolveAsync(token, context.RequestAborted);
         return grant is null || bans?.IsAccountBanned(grant.TenantId) == true
+            || grant.MeshAccountId is { } account && bans?.IsAccountBanned(account) == true
             ? (false, null, null)
             : (true, token, ClientCredential.FromCloud(token, grant));
     }
@@ -327,6 +346,8 @@ public class FastTunnelClientHandler
         var options = fastTunnelServer.ServerOption.CurrentValue;
         if (!options.EnableP2P || bans?.IsTokenBanned(identity.Token) == true || bans?.IsAccountBanned(identity.Id) == true)
             return false;
+        if (identity.MeshAccountId is { } account)
+            return bans?.IsAccountBanned(account) != true && cloudMesh.Contains(identity);
         if (identity.Invite is { } invite)
             return PeerInvites.Verify(identity.Token, options.P2PInviteKey, DateTimeOffset.UtcNow) == invite;
         return directory?.TryFind(identity.Token, out var current) == true
@@ -342,6 +363,10 @@ public class FastTunnelClientHandler
     /// </summary>
     private bool IsPairGranted(PeerIdentity provider, PeerIdentity visitor, string service)
     {
+        if (PeerProtocol.IsCloudService(service) || provider.MeshAccountId != null || visitor.MeshAccountId != null)
+            return PeerProtocol.IsCloudService(service) && provider.MeshAccountId is { } account
+                && account == visitor.MeshAccountId && provider.Id != visitor.Id;
+
         // 一次性测试邀请在签发时就双边绑定了主体，不占用台账
         if (provider.Invite is not null || visitor.Invite is not null)
             return true;
@@ -357,6 +382,34 @@ public class FastTunnelClientHandler
         return string.Equals(service, PeerProtocol.IpService, StringComparison.OrdinalIgnoreCase)
             ? registry.AllowsNetwork(provider.Id, visitor.Id)
             : registry.HasGrant(provider.Id, visitor.Id);
+    }
+
+    private async Task WriteCloudPortsAsync(HttpContext context)
+    {
+        if (!fastTunnelServer.ServerOption.CurrentValue.EnableP2P || !HttpMethods.IsGet(context.Request.Method))
+        {
+            context.Response.StatusCode = StatusCodes.Status404NotFound;
+            return;
+        }
+        if (!context.Request.IsHttps && context.Features.Get<TunnelTlsFeature>() is null)
+        {
+            context.Response.StatusCode = StatusCodes.Status400BadRequest;
+            return;
+        }
+
+        var (_, _, credential) = await ResolveTunnelCredentialAsync(context);
+        if (credential?.CloudGrant is not { MeshAccountId: { } account, MeshDeviceId: { } device } grant
+            || cloudMesh.Refresh(grant) is null)
+        {
+            context.Response.StatusCode = credential is null ? StatusCodes.Status401Unauthorized : StatusCodes.Status403Forbidden;
+            return;
+        }
+
+        var ports = peers.CloudPorts(account, device, IsPeerAuthorized);
+        context.Response.ContentType = "application/json; charset=utf-8";
+        context.Response.Headers.CacheControl = "no-store";
+        await System.Text.Json.JsonSerializer.SerializeAsync(context.Response.Body, ports,
+            AppJsonContext.Default.CloudPeerPortArray, context.RequestAborted);
     }
 
     /// <summary>
@@ -452,7 +505,7 @@ public class FastTunnelClientHandler
     {
         var options = fastTunnelServer.ServerOption.CurrentValue;
         var network = options.P2PNetwork;
-        if (!options.EnableP2P || network is not { Enabled: true } || registry == null)
+        if (!options.EnableP2P)
         {
             context.Response.StatusCode = StatusCodes.Status404NotFound;
             return;
@@ -462,6 +515,28 @@ public class FastTunnelClientHandler
         if (!context.Request.IsHttps && context.Features.Get<TunnelTlsFeature>() == null)
         {
             context.Response.StatusCode = StatusCodes.Status400BadRequest;
+            return;
+        }
+
+        if (ProtocolConst.GetTunnelToken(context.Request.Headers).StartsWith(ICloudTunnelAccess.TokenPrefix, StringComparison.Ordinal))
+        {
+            var (_, _, cloud) = await ResolveTunnelCredentialAsync(context);
+            if (cloud?.CloudGrant is not { } grant || cloudMesh.Refresh(grant) is not { } meshRoster)
+            {
+                context.Response.StatusCode = cloud is null ? StatusCodes.Status401Unauthorized : StatusCodes.Status403Forbidden;
+                return;
+            }
+
+            context.Response.ContentType = "application/json; charset=utf-8";
+            context.Response.Headers.CacheControl = $"private, max-age={CloudMeshDirectory.RefreshSeconds}";
+            await System.Text.Json.JsonSerializer.SerializeAsync(context.Response.Body, meshRoster,
+                AppJsonContext.Default.PeerNetworkRoster, context.RequestAborted);
+            return;
+        }
+
+        if (network is not { Enabled: true } || registry == null)
+        {
+            context.Response.StatusCode = StatusCodes.Status404NotFound;
             return;
         }
 

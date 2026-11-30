@@ -14,4 +14,5 @@ public interface ICloudTunnelAccess
     Task<CloudTunnelGrant?> ResolveAsync(string token, CancellationToken cancellationToken);
 }
 
-public sealed record CloudTunnelGrant(string TenantId, string[] Hosts, int[] Ports, int MaxEndpoints, long? BandwidthLimit, string? DefaultHost);
+public sealed record CloudTunnelGrant(string TenantId, string[] Hosts, int[] Ports, int MaxEndpoints, long? BandwidthLimit,
+    string? DefaultHost, string? MeshAccountId = null, string? MeshDeviceId = null, string? MeshFingerprint = null);

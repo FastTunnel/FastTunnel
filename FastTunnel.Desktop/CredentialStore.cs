@@ -1,4 +1,6 @@
 using System.Text.RegularExpressions;
+using System.Security.Cryptography.X509Certificates;
+using FastTunnel.Core.P2P;
 
 namespace FastTunnel.Desktop;
 
@@ -16,29 +18,11 @@ internal static partial class CredentialStore
 
     internal static string? Read() => File.Exists(TokenPath) ? ExtractToken(File.ReadAllText(TokenPath)) : null;
 
-    internal static void Save(string token)
-    {
-        if (OperatingSystem.IsWindows())
-            Directory.CreateDirectory(DirectoryPath);
-        else
-            Directory.CreateDirectory(DirectoryPath, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+    internal static void Save(string token) => CloudDeviceFiles.WritePrivate(TokenPath, System.Text.Encoding.UTF8.GetBytes(token));
 
-        var temporary = Path.Combine(DirectoryPath, $"{Guid.NewGuid():N}.tmp");
-        var options = new FileStreamOptions { Access = FileAccess.Write, Mode = FileMode.CreateNew };
-        if (!OperatingSystem.IsWindows())
-            options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+    internal static void ForgetToken() => File.Delete(TokenPath);
 
-        try
-        {
-            using (var writer = new StreamWriter(new FileStream(temporary, options)))
-                writer.Write(token);
-            File.Move(temporary, TokenPath, overwrite: true);
-        }
-        finally
-        {
-            File.Delete(temporary);
-        }
-    }
+    internal static X509Certificate2 MeshCertificate() => CloudDeviceFiles.OpenCertificate(DirectoryPath);
 
     [GeneratedRegex(@"(?<![A-Za-z0-9_])ftk_tunnel_[0-9a-f]{48}(?![A-Za-z0-9_])")]
     private static partial Regex CloudTokenPattern();

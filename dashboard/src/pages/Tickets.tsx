@@ -17,6 +17,9 @@ export function Tickets() {
   const [minutes, setMinutes] = useState('60')
   const [issued, setIssued] = useState<IssuedTicket | null>(null)
 
+  // 入网码自包含节点地址与证书指纹：设备端只需要运行 p2p-enroll 并粘贴这一串码。
+  const enrollCommand = (code: string) => `FastTunnel.Client p2p-enroll ${code}`
+
   const create = async () => {
     const mins = Number(minutes)
     if (!Number.isFinite(mins) || mins < 1 || mins > 10080) {
@@ -78,7 +81,7 @@ export function Tickets() {
           action={
             <div className="flex items-center gap-2">
               <Button variant="outline" size="sm" onClick={() => void copyText(issued.code)}>
-                复制
+                只复制码
               </Button>
               <Button variant="link" size="sm" onClick={() => setIssued(null)}>
                 我已保存
@@ -86,11 +89,11 @@ export function Tickets() {
             </div>
           }
         >
-          <CopyValue label="复制入网码" value={issued.code} />
+          <CopyValue label="复制完整命令" value={enrollCommand(issued.code)} showLabel />
           <Hint>
-            在客户端执行 <Mono>FastTunnel.Client p2p-enroll wss://节点地址:端口 {issued.code}</Mono>
-            （服务端用自签证书时，再追加启动日志里的 SHA-256 指纹），或把它发给对方；到期时间 {timeOf(issued.expires)}（
-            {untilOf(issued.expires)}后失效）。关闭本面板后无法再次查看，只能重新签发。
+            在要入网的设备上运行上面这条命令（或只运行 <Mono>FastTunnel.Client p2p-enroll</Mono> 后粘贴这串码）就完成入网——
+            码里已带上节点地址和证书指纹，不需要填任何东西。这台设备是你自己的就直接照做，是别人的就把码发给对方。
+            到期时间 {timeOf(issued.expires)}（{untilOf(issued.expires)}后失效）。关闭本面板后无法再次查看，只能重新签发。
           </Hint>
         </Panel>
       )}

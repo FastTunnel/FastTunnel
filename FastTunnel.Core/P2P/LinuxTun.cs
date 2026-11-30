@@ -101,6 +101,16 @@ internal sealed class LinuxTun : ITunDevice
             }
         }
 
+        foreach (var route in setup.MemberRoutes ?? [])
+        {
+            var (code, error) = TunProcess.Run(ip, ["route", "add", route + "/32", "dev", setup.Name, "src", setup.Address]);
+            if (code != 0)
+            {
+                logger.LogWarning("无法添加虚拟地址 {Address} 的路由：{Error}", route, error);
+                return false;
+            }
+        }
+
         if (setup.Dns)
         {
             ConfigureResolved(setup, logger);

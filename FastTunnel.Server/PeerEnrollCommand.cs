@@ -1,4 +1,7 @@
 using System.Globalization;
+using System.Net;
+using System.Net.NetworkInformation;
+using System.Net.Sockets;
 using FastTunnel.Core.Config;
 using FastTunnel.Core.P2P;
 using FastTunnel.Core.Security;
@@ -45,18 +48,31 @@ internal static class PeerEnrollCommand
         }
 
         registry.RefreshFromDisk();
-        var issued = registry.CreateTicket(config.P2PInviteKey, args[1], minutes);
+        // fte2 自包含码：节点地址与证书指纹签进码里，设备端不需要填任何东西。
+        // 地址取本机第一块在线网卡的 IPv4 + 配置的 BinPort；取不到时退回 fte1 老格式。
+        var address = TryLocalAddress();
+        var endpoint = address == null ? null : $"{address}:{config.BinPort}";
         var fingerprint = TryFingerprint(host.Services);
+        var issued = registry.CreateTicket(config.P2PInviteKey, args[1], minutes, endpoint, fingerprint);
 
         Console.WriteLine($"设备名   {args[1]}");
         Console.WriteLine($"入网码   {issued.Code}");
         Console.WriteLine($"失效时间 {issued.Expires:yyyy-MM-dd HH:mm:ss} UTC（单次使用）");
-        Console.WriteLine("把上面两行交给设备侧执行：");
-        Console.WriteLine($"  FastTunnel.Client p2p-enroll https://<节点地址:端口> {issued.Code}{(fingerprint == null ? "" : " " + fingerprint)}");
-        Console.WriteLine("「节点地址:端口」是服务端对外 HTTPS 地址，与浏览器访问的同一个端口。");
-        if (fingerprint == null)
+        if (endpoint == null)
         {
-            Console.WriteLine("未取到服务端 TLS 证书指纹，可在服务端启动日志里找到并追加为最后一个参数。");
+            Console.WriteLine("未探测到本机网卡地址，码里没带节点地址。请把下面命令里的地址换成浏览器打开管理台用的那个再发给设备：");
+            Console.WriteLine($"  FastTunnel.Client p2p-enroll https://<节点地址:端口> {issued.Code}{(fingerprint == null ? "" : " " + fingerprint)}");
+        }
+        else
+        {
+            Console.WriteLine("把这条命令发给设备操作者，对方粘贴运行即可，不需要填任何地址：");
+            Console.WriteLine($"  FastTunnel.Client p2p-enroll {issued.Code}");
+            Console.WriteLine("也可以只发入网码本身，让对方运行 FastTunnel.Client p2p-enroll 后把码粘贴进去。");
+            var isPrivate = IsLanAddress(address);
+            if (isPrivate)
+            {
+                Console.WriteLine($"注意：码里的地址 {endpoint} 是内网地址，公网设备连不上。请改在管理台「入网码」页签发（码里会带上你浏览器访问管理台的公网地址），或确认对方与节点在同一内网。");
+            }
         }
 
         if (registry.StateFilePath != null)
@@ -65,6 +81,39 @@ internal static class PeerEnrollCommand
         }
 
         return 0;
+    }
+
+    /// <summary>私网段（10.x / 172.16-31.x / 192.168.x）判定，用于提醒码里地址公网设备可能连不上。</summary>
+    private static bool IsLanAddress(string address)
+    {
+        if (!IPAddress.TryParse(address, out var ip) || ip.AddressFamily != AddressFamily.InterNetwork)
+            return false;
+        var bytes = ip.GetAddressBytes();
+        return bytes[0] == 10
+            || (bytes[0] == 172 && bytes[1] >= 16 && bytes[1] <= 31)
+            || (bytes[0] == 192 && bytes[1] == 168);
+    }
+
+    /// <summary>
+    /// 探测一个能写进入网命令的本机地址：取第一块在线、非回环网卡上的 IPv4。
+    /// 探测失败（例如容器里没有可用网卡）返回 null，签发退回 fte1 老格式而不是瞎猜。
+    /// </summary>
+    private static string? TryLocalAddress()
+    {
+        try
+        {
+            var address = System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces()
+                .Where(n => n.OperationalStatus == OperationalStatus.Up
+                            && n.NetworkInterfaceType is not NetworkInterfaceType.Loopback)
+                .SelectMany(n => n.GetIPProperties().UnicastAddresses)
+                .Select(a => a.Address)
+                .FirstOrDefault(a => a.AddressFamily == AddressFamily.InterNetwork && !IPAddress.IsLoopback(a));
+            return address?.ToString();
+        }
+        catch (Exception)
+        {
+            return null;
+        }
     }
 
     private static string? TryFingerprint(IServiceProvider services)

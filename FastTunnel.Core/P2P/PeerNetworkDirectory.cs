@@ -33,6 +33,7 @@ internal sealed class PeerNetworkDirectory(SuiDaoServer server, string credentia
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, address);
         request.Headers.Add(ProtocolConst.FASTTUNNEL_TOKEN, credential);
+        request.Headers.Add(ProtocolConst.TunnelTokenHeader, credential);
         try
         {
             using var answer = await http.SendAsync(request, cancellation);

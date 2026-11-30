@@ -28,15 +28,16 @@ internal sealed class PeerUdpHub : IAsyncDisposable
 
     internal int Port => ((IPEndPoint)udp.Client.LocalEndPoint!).Port;
 
-    internal IEnumerable<IPEndPoint> LocalCandidates()
+    internal IEnumerable<IPEndPoint> LocalCandidates(string? excludedInterface = null)
     {
         var port = Port;
-        return InterfaceAddresses().Where(Supports).Take(24).Select(address => new IPEndPoint(address, port));
+        return InterfaceAddresses(excludedInterface).Where(Supports).Take(24).Select(address => new IPEndPoint(address, port));
     }
 
-    internal static IEnumerable<IPAddress> InterfaceAddresses()
+    internal static IEnumerable<IPAddress> InterfaceAddresses(string? excludedInterface = null)
         => NetworkInterface.GetAllNetworkInterfaces()
-            .Where(nic => nic.OperationalStatus == OperationalStatus.Up)
+            .Where(nic => nic.OperationalStatus == OperationalStatus.Up
+                && !string.Equals(nic.Name, excludedInterface, StringComparison.OrdinalIgnoreCase))
             .SelectMany(nic => nic.GetIPProperties().UnicastAddresses)
             .Select(unicast => unicast.Address)
             .Where(IsCandidate)

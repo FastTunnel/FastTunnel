@@ -24,4 +24,6 @@ public sealed class PeerNetworkEntry
     public string Name { get; set; } = "";
 
     public string Ip { get; set; } = "";
+
+    public string? CertificateFingerprint { get; set; }
 }

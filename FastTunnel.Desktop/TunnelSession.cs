@@ -106,7 +106,7 @@ internal sealed class TunnelSession : IDisposable
             && int.TryParse(text["127.0.0.1:".Length..], NumberStyles.None, CultureInfo.InvariantCulture, out port);
     }
 
-    private sealed class ClientOptions(DefaultClientConfig configuration) : IOptionsMonitor<DefaultClientConfig>
+    internal sealed class ClientOptions(DefaultClientConfig configuration) : IOptionsMonitor<DefaultClientConfig>
     {
         public DefaultClientConfig CurrentValue => configuration;
         public DefaultClientConfig Get(string? name) => configuration;

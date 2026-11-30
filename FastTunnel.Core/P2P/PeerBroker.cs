@@ -9,7 +9,19 @@ internal sealed class PeerBroker
     private readonly object gate = new();
     private readonly Dictionary<(string Owner, string Service, bool Test), List<Slot>> waiting = new();
     private readonly Dictionary<(string Id, bool Test), int> open = new();
+    private readonly Dictionary<Slot, int> cloudPorts = new();
     private int total;
+
+    internal CloudPeerPort[] CloudPorts(string account, string device, Func<PeerIdentity, bool> authorized)
+    {
+        lock (gate)
+        {
+            return [.. cloudPorts.Where(item => item.Key.Credential.MeshAccountId == account
+                    && item.Key.Credential.Id != device && authorized(item.Key.Credential))
+                .Select(item => new CloudPeerPort(item.Key.Credential.Id, item.Value)).Distinct()
+                .OrderBy(item => item.DeviceId, StringComparer.Ordinal).ThenBy(item => item.Port)];
+        }
+    }
 
     /// <summary>
     /// 一条 P2P 通道的服务端中继。
@@ -20,14 +32,23 @@ internal sealed class PeerBroker
     internal async Task RunAsync(HttpContext context, PeerIdentity credential, Func<PeerIdentity, bool> authorized,
         Func<PeerIdentity, PeerIdentity, string, bool> granted)
     {
-        var service = context.Request.Headers[PeerProtocol.Service].ToString();
-        var provider = context.Request.Headers[PeerProtocol.Provider].ToString();
-        var visitors = context.Request.Headers[PeerProtocol.Visitors].ToString();
-        var direct = context.Request.Headers[PeerProtocol.Direct].ToString();
+        var service = PeerProtocol.GetService(context.Request.Headers);
+        var cloudPort = PeerProtocol.TryCloudPort(service, out var port);
+        var mesh = cloudPort || service == PeerProtocol.MeshService;
+        var provider = context.Request.Headers[mesh ? PeerProtocol.MeshProviderHeader : PeerProtocol.Provider].ToString();
+        var visitors = context.Request.Headers[mesh ? PeerProtocol.MeshVisitorsHeader : PeerProtocol.Visitors].ToString();
+        var direct = cloudPort ? PeerProtocol.DirectVersion : mesh ? string.Empty : context.Request.Headers[PeerProtocol.Direct].ToString();
         if (!PeerProtocol.IsName(service) || !PeerProtocol.IsName(credential.Id)
             || (provider.Length == 0 ? visitors.Length > 4096 : !PeerProtocol.IsName(provider) || visitors.Length != 0))
         {
             context.Response.StatusCode = StatusCodes.Status400BadRequest;
+            return;
+        }
+
+        if (cloudPort && (credential.MeshAccountId is null || credential.MeshFingerprint is not { Length: 64 }
+            || visitors.Length != 0))
+        {
+            context.Response.StatusCode = StatusCodes.Status403Forbidden;
             return;
         }
 
@@ -59,15 +80,16 @@ internal sealed class PeerBroker
             using var socket = await context.WebSockets.AcceptWebSocketAsync();
             if (provider.Length == 0)
             {
-                if (allowed.Length == 0 || !allowed.All(PeerProtocol.IsName))
+                if (!cloudPort && (allowed.Length == 0 || !allowed.All(PeerProtocol.IsName)))
                     return;
 
-                await PublishAsync((owner.Id, service, owner.Test), new Slot(socket, credential, allowed, direct), context.RequestAborted);
+                await PublishAsync((owner.Id, service, owner.Test), new Slot(socket, credential, allowed, direct),
+                    cloudPort ? port : null, context.RequestAborted);
             }
             else
             {
                 await VisitAsync((provider.ToUpperInvariant(), service, owner.Test), socket, credential, direct,
-                    authorized, granted, context.RequestAborted);
+                    authorized, granted, cloudPort, context.RequestAborted);
             }
         }
         catch (WebSocketException)
@@ -90,7 +112,7 @@ internal sealed class PeerBroker
 
     private static bool Matches(string left, string right) => string.Equals(left, right, StringComparison.OrdinalIgnoreCase);
 
-    private async Task PublishAsync((string, string, bool) key, Slot slot, CancellationToken token)
+    private async Task PublishAsync((string, string, bool) key, Slot slot, int? cloudPort, CancellationToken token)
     {
         // The provider sends nothing until it is paired. Start reading now so a dead
         // socket is removed immediately. The visitor handler takes over this read.
@@ -100,12 +122,19 @@ internal sealed class PeerBroker
         slot.FirstRead = slot.Socket.ReceiveAsync(first.AsMemory(), lifetime.Token).AsTask();
         lock (gate)
         {
+            if (cloudPort is { } port)
+                cloudPorts.Add(slot, port);
             if (!waiting.TryGetValue(key, out var slots))
                 waiting.Add(key, slots = []);
             slots.Add(slot);
         }
         try
         {
+            if (cloudPort is not null)
+            {
+                await PeerProtocol.SendTextAsync(slot.Socket, "published", token);
+                slot.Ready.TrySetResult(true);
+            }
             var idle = Task.Delay(CheckInterval(slot.Credential, TimeSpan.FromMinutes(3)), lifetime.Token);
             var next = await Task.WhenAny(slot.Claimed.Task, slot.FirstRead, idle);
             lock (gate)
@@ -124,6 +153,13 @@ internal sealed class PeerBroker
         }
         finally
         {
+            slot.Ready.TrySetResult(false);
+            lock (gate)
+            {
+                cloudPorts.Remove(slot);
+                if (waiting.TryGetValue(key, out var slots) && slots.Remove(slot) && slots.Count == 0)
+                    waiting.Remove(key);
+            }
             lifetime.Cancel();
             try { await slot.FirstRead; }
             catch (Exception ex) when (ex is OperationCanceledException or WebSocketException or IOException) { }
@@ -132,7 +168,7 @@ internal sealed class PeerBroker
 
     private async Task VisitAsync((string, string, bool) key, WebSocket visitor, PeerIdentity credential,
         string direct, Func<PeerIdentity, bool> authorized,
-        Func<PeerIdentity, PeerIdentity, string, bool> granted, CancellationToken token)
+        Func<PeerIdentity, PeerIdentity, string, bool> granted, bool cloudPort, CancellationToken token)
     {
         Slot? slot;
         lock (gate)
@@ -140,7 +176,7 @@ internal sealed class PeerBroker
             slot = waiting.GetValueOrDefault(key)?.FirstOrDefault(candidate =>
                 !candidate.Claimed.Task.IsCompleted
                 && candidate.FirstRead?.IsCompleted != true
-                && candidate.Allowed.Contains(credential.Id, StringComparer.OrdinalIgnoreCase)
+                && (cloudPort || candidate.Allowed.Contains(credential.Id, StringComparer.OrdinalIgnoreCase))
                 && authorized(candidate.Credential)
                 && granted(candidate.Credential, credential, key.Item2));
             slot?.Claimed.TrySetResult();
@@ -155,14 +191,16 @@ internal sealed class PeerBroker
         try
         {
             using var session = CancellationTokenSource.CreateLinkedTokenSource(token);
+            if (cloudPort && !await slot.Ready.Task.WaitAsync(session.Token))
+                return;
             var paired = direct is PeerProtocol.DirectVersion or "3" or "2" && direct == slot.Direct ? "direct" : "relay";
-            await Task.WhenAll(PeerProtocol.SendTextAsync(slot.Socket, paired, session.Token),
-                PeerProtocol.SendTextAsync(visitor, paired, session.Token));
+            await Task.WhenAll(PeerProtocol.SendTextAsync(slot.Socket, cloudPort ? Introduction(credential) : paired, session.Token),
+                PeerProtocol.SendTextAsync(visitor, cloudPort ? Introduction(slot.Credential) : paired, session.Token));
 
             using var providerWrite = new SemaphoreSlim(1);
             using var visitorWrite = new SemaphoreSlim(1);
-            var uplink = CopyAsync(visitor, slot.Socket, providerWrite, session.Token);
-            var downlink = CopyAsync(slot.Socket, visitor, visitorWrite, session.Token, slot);
+            var uplink = CopyAsync(visitor, slot.Socket, providerWrite, session.Token, signalsOnly: cloudPort);
+            var downlink = CopyAsync(slot.Socket, visitor, visitorWrite, session.Token, slot, signalsOnly: cloudPort);
             var authorization = MonitorAsync(slot.Credential, credential, key.Item2, authorized, granted, session.Token);
             try
             {
@@ -189,6 +227,8 @@ internal sealed class PeerBroker
         }
         finally { slot.Finished.TrySetResult(); }
     }
+
+    private static string Introduction(PeerIdentity identity) => $"direct\n{identity.Id}\n{identity.MeshFingerprint}";
 
     private static async Task CloseRevokedAsync(WebSocket socket, SemaphoreSlim sendGate, CancellationToken token)
     {
@@ -217,7 +257,7 @@ internal sealed class PeerBroker
     }
 
     private static async Task CopyAsync(WebSocket from, WebSocket to, SemaphoreSlim sendGate,
-        CancellationToken token, Slot? provider = null)
+        CancellationToken token, Slot? provider = null, bool signalsOnly = false)
     {
         var buffer = ArrayPool<byte>.Shared.Rent(PeerProtocol.ChunkSize);
         try
@@ -233,7 +273,7 @@ internal sealed class PeerBroker
 
         async ValueTask<bool> Forward(ValueWebSocketReceiveResult frame, byte[] bytes)
         {
-            if (frame.MessageType == WebSocketMessageType.Close)
+            if (frame.MessageType == WebSocketMessageType.Close || signalsOnly && frame.MessageType != WebSocketMessageType.Text)
                 return false;
             await sendGate.WaitAsync(token);
             try { await to.SendAsync(bytes.AsMemory(0, frame.Count), frame.MessageType, frame.EndOfMessage, token); }
@@ -249,6 +289,7 @@ internal sealed class PeerBroker
         internal string[] Allowed { get; } = allowed;
         internal string Direct { get; } = direct;
         internal TaskCompletionSource Claimed { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal TaskCompletionSource<bool> Ready { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal TaskCompletionSource Finished { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal byte[]? FirstBuffer { get; set; }
         internal Task<ValueWebSocketReceiveResult>? FirstRead { get; set; }

@@ -67,8 +67,10 @@ public sealed class PeerRegistry
 
     private int MaxPeers => maxPeersOverride > 0 ? maxPeersOverride : options?.CurrentValue?.P2PEnrollment?.MaxPeers ?? 512;
 
-    /// <summary>签发一次性入网码，顺带清掉过期票据。</summary>
-    public IssuedTicket CreateTicket(string? key, string? name, int minutes)
+    /// <summary>签发一次性入网码，顺带清掉过期票据。
+    /// 传入 <paramref name="endpoint"/> / <paramref name="fingerprint"/> 时签发自包含的
+    /// fte2 码，设备端不需要再填节点地址或证书指纹。</summary>
+    public IssuedTicket CreateTicket(string? key, string? name, int minutes, string? endpoint = null, string? fingerprint = null)
     {
         if (string.IsNullOrWhiteSpace(key))
             throw new InvalidOperationException("未配置 FastTunnel:P2PInviteKey，无法签加入网码");
@@ -80,7 +82,7 @@ public sealed class PeerRegistry
             CreatedAt = DateTimeOffset.UtcNow,
             Expires = DateTimeOffset.UtcNow.AddMinutes(minutes),
         };
-        var code = PeerEnrollment.Create(key!, ticket.Id, minutes);
+        var code = PeerEnrollment.Create(key!, ticket.Id, minutes, endpoint, fingerprint);
         ticket.CodeFingerprint = PeerEnrollment.Fingerprint(code);
 
         lock (gate)
@@ -111,8 +113,7 @@ public sealed class PeerRegistry
         if (issued == null)
             return null;
 
-        var lookup = issued.Value.Ticket.ToString("N");
-        lock (gate)
+        var lookup = issued.Value.Ticket.ToString("N");        lock (gate)
         {
             if (!tickets.TryGetValue(lookup, out var ticket) || ticket.UsedBy != null
                 || ticket.Expires <= DateTimeOffset.UtcNow

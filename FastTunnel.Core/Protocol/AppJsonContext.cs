@@ -40,6 +40,7 @@ namespace FastTunnel.Core.Protocol;
 [JsonSerializable(typeof(PeerNetworkRoster))]
 [JsonSerializable(typeof(PeerNetworkEntry))]
 [JsonSerializable(typeof(PeerNetworkEntry[]))]
+[JsonSerializable(typeof(CloudPeerPort[]))]
 [JsonSerializable(typeof(List<PeerRecord>))]
 [JsonSerializable(typeof(List<EnrollTicket>))]
 [JsonSerializable(typeof(List<BanRecord>))]

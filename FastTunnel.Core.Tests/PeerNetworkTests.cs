@@ -282,7 +282,8 @@ public class PeerNetworkTests
         /// <summary>Kestrel 用的自签证书必须活到服务停止，否则握手会拿到已释放的句柄。</summary>
         private X509Certificate2 Certificate { get; }
 
-        internal static async Task<RosterServer> StartAsync(bool enableL3 = true, string cidr = "100.64.0.0/16")
+        internal static async Task<RosterServer> StartAsync(bool enableL3 = true, string cidr = "100.64.0.0/16",
+            FastTunnel.Core.Security.ICloudTunnelAccess? cloud = null)
         {
             using var certificateDirectory = new TempDirectory();
             var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions { ContentRootPath = certificateDirectory.Path });
@@ -305,6 +306,8 @@ public class PeerNetworkTests
                 listen => listen.UseHttps(certificate)));
             builder.Services.AddFastTunnelServer(builder.Configuration.GetSection("FastTunnel"));
             builder.Services.AddSingleton<IOptionsMonitor<DefaultServerConfig>>(monitor);
+            if (cloud is not null)
+                builder.Services.AddSingleton(cloud);
             var app = builder.Build();
             app.UseFastTunnelServer();
             using (var start = new CancellationTokenSource(TimeSpan.FromSeconds(30)))

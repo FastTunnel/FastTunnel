@@ -43,3 +43,6 @@ spec:
           - path: /tunnel/v1/roster
             pathType: Exact
             backend: *agent
+          - path: /p2p/v1
+            pathType: Prefix
+            backend: *agent

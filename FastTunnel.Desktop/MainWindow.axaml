@@ -42,10 +42,38 @@
             <Button x:Name="SignInButton" Grid.Column="1" Classes="action" Click="SignIn" Content="登录" MinWidth="86" HorizontalContentAlignment="Center" />
           </Grid>
           <TextBlock x:Name="AccountHint" Classes="hint" Text="用浏览器登录门户，接入令牌会自动保存到这台电脑。" />
+          <TextBlock x:Name="MeshStatus" Classes="hint" TextWrapping="Wrap" IsVisible="False" />
+          <Button x:Name="MeshPermissionButton" Classes="action" Click="GrantMeshPermission" Content="授权创建虚拟网卡" HorizontalAlignment="Left" IsVisible="False" />
+          <Button x:Name="SignOutButton" Classes="action" Click="SignOut" Content="退出登录" HorizontalAlignment="Left" IsVisible="False" />
           <StackPanel x:Name="PairingWait" IsVisible="False" Spacing="7">
             <TextBlock x:Name="PairingStatus" Classes="hint" Text="在浏览器里点「确认登录」，这里会自动完成。" />
             <Button x:Name="CopyLinkButton" Classes="action" Click="CopySignInLink" Content="复制登录链接" HorizontalAlignment="Left" />
           </StackPanel>
+        </StackPanel>
+      </Border>
+
+      <Border x:Name="PeerPortsPanel" Classes="card" IsVisible="False">
+        <StackPanel Spacing="10">
+          <TextBlock Text="P2P 端口" FontSize="17" FontWeight="SemiBold" />
+          <TextBlock Classes="hint" Text="共享本机的 TCP 服务给同账号设备，或选择对端端口发起 UDP 打洞。" />
+          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+            <TextBox x:Name="PeerPublishPort" Watermark="本机 TCP 端口" AutomationProperties.Name="本机 TCP 端口" />
+            <Button Grid.Column="1" Classes="action" Click="PublishPeerPort" Content="共享端口" />
+          </Grid>
+          <StackPanel x:Name="PeerLocalPorts" Spacing="5" />
+          <TextBlock x:Name="PeerPublishStatus" Classes="hint" IsVisible="False" />
+          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+            <ComboBox x:Name="PeerRemotePorts" PlaceholderText="选择同账号设备的端口"
+                      AutomationProperties.Name="同账号设备的端口" HorizontalAlignment="Stretch"
+                      SelectionChanged="PeerPortSelectionChanged" />
+            <Button Grid.Column="1" Classes="action" Click="RefreshPeerPorts" Content="刷新" />
+          </Grid>
+          <TextBlock x:Name="PeerListStatus" Classes="hint" />
+          <StackPanel Orientation="Horizontal" Spacing="8">
+            <Button x:Name="PeerConnectButton" Classes="action" Click="ConnectPeerPort" Content="打洞连接" IsEnabled="False" />
+            <Button x:Name="PeerCopyAddress" Classes="action" Click="CopyPeerAddress" Content="复制本机入口" IsVisible="False" />
+          </StackPanel>
+          <TextBlock x:Name="PeerConnectionStatus" Classes="hint" />
         </StackPanel>
       </Border>
 

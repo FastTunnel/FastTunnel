@@ -22,12 +22,15 @@ internal static class Cli
         Console.WriteLine("  FastTunnel.Client [command] [flags]");
         Console.WriteLine();
         Console.WriteLine("COMMANDS:");
-        Console.WriteLine("  login       一次性保存接入凭据到本机（首次使用）");
+        Console.WriteLine("  login       在浏览器登录账号，或保存节点接入令牌");
+        Console.WriteLine("  logout      退出浏览器登录的账号");
         Console.WriteLine("  http        开一条 HTTP 隧道：公网域名 -> 本机端口");
         Console.WriteLine("  tcp         开一条 TCP 隧道：公网端口:本机端口");
         Console.WriteLine("  udp         开一条 UDP 隧道：公网端口:本机端口");
-        Console.WriteLine("  p2p-enroll  用管理员签发的入网码注册到 P2P 台账");
+        Console.WriteLine("  p2p-enroll  用一次性入网码注册到 P2P 台账（码在服务端管理台签发）");
         Console.WriteLine("  p2p-pair    无服务端的 P2P 手动配对向导");
+        Console.WriteLine("  p2p         同账号端口共享、查询和打洞连接");
+        Console.WriteLine("  mesh        加入同账号 L3 私网，显示成员虚拟 IP");
         Console.WriteLine("  start       按 appsettings.json 启动常驻客户端");
         Console.WriteLine("  config      查看本机接入凭据与配置文件状态");
         Console.WriteLine("  completion  生成 bash / zsh 补全脚本");
@@ -39,8 +42,9 @@ internal static class Cli
         Console.WriteLine("  FastTunnel.Client http 8080 --domain myapp        指定子域名标签");
         Console.WriteLine("  FastTunnel.Client tcp 2222:22                    公网 2222 转到本机 SSH");
         Console.WriteLine("  FastTunnel.Client udp 5353:53                    公网 5353 转到本机 DNS");
-        Console.WriteLine("  FastTunnel.Client p2p-enroll https://node.example.net:443 fte1.xxxx");
+        Console.WriteLine("  FastTunnel.Client p2p-enroll                      交互式粘贴入网码，接入 P2P 私网");
         Console.WriteLine("  FastTunnel.Client p2p-pair share 3389             无服务端共享远程桌面");
+        Console.WriteLine("  FastTunnel.Client p2p share 3389                  向同账号设备共享 TCP 3389");
         Console.WriteLine("  FastTunnel.Client start                           常驻运行配置里的隧道");
         Console.WriteLine();
         Console.WriteLine("FLAGS:");
@@ -56,10 +60,23 @@ internal static class Cli
     internal static bool PrintCommandHelp(string command) => command switch
     {
         "login" => Print(TunnelCommand.PrintLoginHelp),
+        "logout" => Print(() =>
+        {
+            Console.WriteLine("  FastTunnel.Client logout");
+            Console.WriteLine("退出浏览器登录的账号，撤销本机账号会话。");
+        }),
         "http" => Print(TunnelCommand.PrintHttpHelp),
         "tcp" => Print(() => TunnelCommand.PrintPortHelp(false)),
         "udp" => Print(() => TunnelCommand.PrintPortHelp(true)),
         "p2p-enroll" => Print(PeerEnrollCommand.PrintHelp),
+        "p2p" => Print(CloudPeerCommand.PrintHelp),
+        "mesh" => Print(() =>
+        {
+            Console.WriteLine("先在各台设备运行 login 登录同一账号，然后运行 mesh。");
+            Console.WriteLine("支持 Windows 和 Linux，需要创建虚拟网卡的权限。按 Ctrl+C 退出。");
+            Console.WriteLine("Windows：在管理员 PowerShell 里运行 .\\FastTunnel.Client.exe mesh。");
+            Console.WriteLine("Linux：sudo env XDG_DATA_HOME=\"${XDG_DATA_HOME:-$HOME/.local/share}\" ./FastTunnel.Client mesh");
+        }),
         "start" => Print(() =>
         {
             Console.WriteLine("按 appsettings.json（以及本机凭据）启动常驻客户端。");
@@ -70,7 +87,7 @@ internal static class Cli
         {
             Console.WriteLine("查看本机接入凭据与配置文件状态，不输出令牌明文。");
             Console.WriteLine("  FastTunnel.Client config");
-            Console.WriteLine("首次接入用 login <节点> <令牌> 或 p2p-enroll <节点> <入网码> 生成凭据。");
+            Console.WriteLine("首次接入用 login 登录账号，或运行 p2p-enroll 使用入网码。");
         }),
         "completion" => Print(() =>
         {
@@ -125,17 +142,19 @@ internal static class Cli
         _fasttunnel_client() {
           local cur="${COMP_WORDS[COMP_CWORD]}"
           local cmd="${COMP_WORDS[1]}"
-          local commands="login http tcp udp p2p-enroll p2p-pair start config completion version help"
+          local commands="login logout http tcp udp p2p-enroll p2p-pair p2p mesh start config completion version help"
           local flags="-h --help -v --version"
           case "$cmd" in
             http) flags="--domain -d --addr -a --remote -r --udp -h --help" ;;
             tcp|udp) flags="--addr -a -h --help" ;;
-            login|p2p-enroll) flags="-h --help" ;;
+            login) flags="--portal -h --help" ;;
+            logout|p2p-enroll|mesh) flags="-h --help" ;;
+            p2p) flags="share list connect -h --help" ;;
             completion) commands="bash zsh" ;;
             help) flags="" ;;
             *) flags="" ;;
           esac
-          if [[ "$cmd" == "help" ]]; then
+          if (( COMP_CWORD == 1 )) || [[ "$cmd" == "help" ]]; then
             COMPREPLY=( $(compgen -W "$commands" -- "$cur") )
           else
             COMPREPLY=( $(compgen -W "$flags" -- "$cur") )
@@ -147,13 +166,15 @@ internal static class Cli
     private const string ZshCompletion = """
         #compdef FastTunnel.Client
         local commands
-        commands=(login http tcp udp p2p-enroll p2p-pair start config completion version help)
-        _arguments '1:command:((login http tcp udp p2p-enroll p2p-pair start config completion version help))' '*::arg:->args'
+        commands=(login logout http tcp udp p2p-enroll p2p-pair p2p mesh start config completion version help)
+        _arguments '1:command:((login logout http tcp udp p2p-enroll p2p-pair p2p mesh start config completion version help))' '*::arg:->args'
         case "$state" in
           args)
             case "$words[1]" in
               http) _arguments '--domain=[子域名标签]:domain:' '--addr=[本机 IP]:addr:' '--remote=[远端端口]:port:' '--udp[使用 UDP]' ;;
               tcp|udp) _arguments '--addr=[本机 IP]:addr:' ;;
+              login) _arguments '--portal=[HTTPS 门户地址]:url:' ;;
+              p2p) _arguments '1:operation:(share list connect)' ;;
               completion) _arguments '1:shell:(bash zsh)' ;;
               help) _arguments "1:command:(${commands})" ;;
             esac

@@ -28,6 +28,36 @@ class Program
         {
             if (args[0] == "p2p-pair")
                 return RunManualPair(args);
+            if (args[0] == "p2p")
+                return CloudPeerCommand.RunAsync(args).GetAwaiter().GetResult();
+            if (args[0] == "mesh")
+            {
+                if (args.Length == 1)
+                    return CloudPeerCommand.RunMeshAsync().GetAwaiter().GetResult();
+                Cli.PrintCommandHelp("mesh");
+                return args is ["mesh", "--help" or "-h"] ? 0 : 2;
+            }
+            if (args is ["login", "--help" or "-h"])
+            {
+                TunnelCommand.PrintLoginHelp();
+                return 0;
+            }
+            if (args is ["login"])
+                return CloudPeerCommand.RunLoginAsync(null).GetAwaiter().GetResult();
+            if (args is ["login", "--portal", ..])
+            {
+                if (args.Length == 3)
+                    return CloudPeerCommand.RunLoginAsync(args[2]).GetAwaiter().GetResult();
+                TunnelCommand.PrintLoginHelp();
+                return 2;
+            }
+            if (args is ["logout", ..])
+            {
+                if (args.Length == 1)
+                    return CloudPeerCommand.RunLogoutAsync().GetAwaiter().GetResult();
+                Cli.PrintCommandHelp("logout");
+                return args is ["logout", "--help" or "-h"] ? 0 : 2;
+            }
             if (args[0] is "help" or "--help" or "-h")
             {
                 if (args.Length > 1 && args[0] == "help")
@@ -290,8 +320,7 @@ class Program
                     Log.Information("已载入入网凭据：{File}", credentialFile);
                 }
 
-                // login 命令保存的 fasttunnel.json 同样是本机状态，优先级最低，
-                // 让裸跑（不带参数）能复用最近一次 login 的节点与令牌。
+                // 登录凭据放在底层，appsettings 仍可覆盖节点和令牌。
                 var stored = TunnelCommand.TryReadForStartup();
                 if (stored != null)
                 {
@@ -300,7 +329,7 @@ class Program
                     var source = config.Sources[added];
                     config.Sources.RemoveAt(added);
                     config.Sources.Insert(0, source);
-                    Log.Information("已载入登录凭据：{File}", TunnelCommand.CredentialFilePath);
+                    Log.Information("已载入登录凭据");
                 }
             })
             .UseSerilog((context, configuration) =>

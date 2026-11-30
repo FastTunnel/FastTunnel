@@ -28,6 +28,12 @@ internal sealed class WindowsTun : ITunDevice
     private nint session;
     private nint readEvent;
     private volatile bool stopped;
+    private readonly List<string> memberRoutes = [];
+    private bool hasMeshDnsRule;
+
+    private const string MeshDnsLabel = "FastTunnel personal mesh";
+    private const string RemoveMeshDns = "Get-DnsClientNrptRule | Where-Object DisplayName -eq '" + MeshDnsLabel
+        + "' | ForEach-Object { Remove-DnsClientNrptRule -Name $_.Name -Force }";
 
     private WindowsTun(string name)
     {
@@ -73,52 +79,35 @@ internal sealed class WindowsTun : ITunDevice
 
     private static WindowsTun? Create(TunSetup setup, ILogger logger)
     {
-        var wintun = Native.CreateSession("FastTunnel", setup.Name, null);
-        if (wintun == 0)
+        // Reuse an existing adapter if another run left it behind.
+        var adapter = Native.OpenAdapter(setup.Name);
+        if (adapter == 0)
+            adapter = Native.CreateAdapter(setup.Name, "FastTunnel", 0);
+        if (adapter == 0)
         {
-            logger.LogWarning("WintunCreateSession 失败（Win32 错误 {Code}），L3 组网未启用", Marshal.GetLastPInvokeError());
+            logger.LogWarning("创建虚拟网卡 {Name} 失败（Win32 错误 {Code}）。L3 组网需要管理员权限，请以管理员身份运行客户端",
+                setup.Name, Marshal.GetLastPInvokeError());
             return null;
         }
 
-        try
+        var tun = new WindowsTun(setup.Name) { adapter = adapter };
+        tun.session = Native.StartSession(adapter, RingCapacity);
+        if (tun.session == 0)
         {
-            // 上次留下的适配器直接复用，否则新建；两条路都需要管理员权限
-            var adapter = Native.OpenAdapter(setup.Name);
-            if (adapter == 0)
-            {
-                adapter = Native.CreateAdapter(wintun, setup.Name, setup.Name, 0);
-            }
-
-            if (adapter == 0)
-            {
-                logger.LogWarning("创建虚拟网卡 {Name} 失败（Win32 错误 {Code}）。L3 组网需要管理员权限，请以管理员身份运行客户端",
-                    setup.Name, Marshal.GetLastPInvokeError());
-                return null;
-            }
-
-            var tun = new WindowsTun(setup.Name) { adapter = adapter };
-            tun.session = Native.StartSession(adapter, RingCapacity);
-            if (tun.session == 0)
-            {
-                logger.LogWarning("启动 wintun 会话失败（Win32 错误 {Code}）", Marshal.GetLastPInvokeError());
-                tun.Dispose();
-                return null;
-            }
-
-            tun.readEvent = Native.GetReadWaitEvent(tun.session);
-            if (tun.readEvent == 0)
-            {
-                logger.LogWarning("获取 wintun 读事件失败（Win32 错误 {Code}）", Marshal.GetLastPInvokeError());
-                tun.Dispose();
-                return null;
-            }
-
-            return tun;
+            logger.LogWarning("启动 wintun 会话失败（Win32 错误 {Code}）", Marshal.GetLastPInvokeError());
+            tun.Dispose();
+            return null;
         }
-        finally
+
+        tun.readEvent = Native.GetReadWaitEvent(tun.session);
+        if (tun.readEvent == 0)
         {
-            Native.CloseWintun(wintun);
+            logger.LogWarning("获取 wintun 读事件失败（Win32 错误 {Code}）", Marshal.GetLastPInvokeError());
+            tun.Dispose();
+            return null;
         }
+
+        return tun;
     }
 
     /// <summary>写地址、MTU 并接通接口；netsh 失败通常是没有以管理员运行。</summary>
@@ -128,7 +117,6 @@ internal sealed class WindowsTun : ITunDevice
         {
             new[] { "interface", "ip", "set", "address", $"interface={setup.Name}", "static", setup.Address, "mask", setup.NetMask, "store=active" },
             new[] { "interface", "ip", "set", "subinterface", setup.Name, $"mtu={setup.Mtu}", "store=active" },
-            new[] { "interface", "set", "interface", setup.Name, "connect" },
         })
         {
             var (code, error) = TunProcess.Run("netsh", args);
@@ -140,13 +128,46 @@ internal sealed class WindowsTun : ITunDevice
             }
         }
 
+        foreach (var route in setup.MemberRoutes ?? [])
+        {
+            var (code, error) = TunProcess.Run("netsh",
+                ["interface", "ipv4", "add", "route", route + "/32", $"interface={setup.Name}", "store=active"]);
+            if (code != 0)
+            {
+                logger.LogWarning("无法添加虚拟地址 {Address} 的路由：{Error}", route, error);
+                return false;
+            }
+            memberRoutes.Add(route);
+        }
+
         if (setup.Dns)
         {
-            ConfigureDns(setup, logger);
+            if (setup.MemberRoutes is not null)
+                ConfigureMeshDns(setup, logger);
+            else
+                ConfigureDns(setup, logger);
         }
 
         return true;
     }
+
+    private void ConfigureMeshDns(TunSetup setup, ILogger logger)
+    {
+        if (!System.Net.IPAddress.TryParse(setup.Address, out var address))
+            return;
+
+        // Scope Windows DNS policy to the private suffix. Leave the system's default resolvers alone.
+        var command = $"$ErrorActionPreference = 'Stop'; {RemoveMeshDns}; "
+            + $"Add-DnsClientNrptRule -Namespace '.ft' -NameServers '{address}' -DisplayName '{MeshDnsLabel}'";
+        var (code, error) = RunDnsPolicy(command);
+        hasMeshDnsRule = code == 0;
+        if (!hasMeshDnsRule)
+            logger.LogWarning("未能设置个人私网 DNS：{Error}。仍可使用虚拟 IP", error);
+    }
+
+    private static (int Code, string Error) RunDnsPolicy(string command) =>
+        TunProcess.Run(Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe"),
+            ["-NoProfile", "-NonInteractive", "-Command", command]);
 
     /// <summary>
     /// 把这块网卡的解析指向本端虚拟地址，并声明它只负责 <c>.ft</c> 后缀，其余域名照旧走原来的网卡；
@@ -262,9 +283,19 @@ internal sealed class WindowsTun : ITunDevice
     {
         stopped = true;
         packets.Writer.TryComplete();
+        if (reader.IsAlive)
+            reader.Join();
+        foreach (var route in memberRoutes)
+            TunProcess.Run("netsh", ["interface", "ipv4", "delete", "route", route + "/32", $"interface={Name}", "store=active"]);
+        memberRoutes.Clear();
+        if (hasMeshDnsRule)
+        {
+            RunDnsPolicy(RemoveMeshDns);
+            hasMeshDnsRule = false;
+        }
         if (session != 0)
         {
-            Native.CloseSession(session);
+            Native.EndSession(session);
             session = 0;
         }
 
@@ -277,13 +308,10 @@ internal sealed class WindowsTun : ITunDevice
 
     private static class Native
     {
-        [DllImport(Library, EntryPoint = "WintunCreateSession", CharSet = CharSet.Unicode, SetLastError = true)]
-        internal static extern nint CreateSession(string name, string description, string? area);
+        [DllImport(Library, EntryPoint = "WintunCreateAdapter", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+        internal static extern nint CreateAdapter(string name, string tunnel, nint requestedGuid);
 
-        [DllImport(Library, EntryPoint = "WintunCreateAdapter", CharSet = CharSet.Unicode, SetLastError = true)]
-        internal static extern nint CreateAdapter(nint wintun, string name, string tunnel, nint proposedLuid);
-
-        [DllImport(Library, EntryPoint = "WintunOpenAdapter", CharSet = CharSet.Unicode, SetLastError = true)]
+        [DllImport(Library, EntryPoint = "WintunOpenAdapter", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
         internal static extern nint OpenAdapter(string name);
 
         [DllImport(Library, EntryPoint = "WintunStartSession", SetLastError = true)]
@@ -304,14 +332,11 @@ internal sealed class WindowsTun : ITunDevice
         [DllImport(Library, EntryPoint = "WintunSendPacket")]
         internal static extern void SendPacket(nint session, nint packet);
 
-        [DllImport(Library, EntryPoint = "WintunCloseSession")]
-        internal static extern void CloseSession(nint session);
+        [DllImport(Library, EntryPoint = "WintunEndSession")]
+        internal static extern void EndSession(nint session);
 
         [DllImport(Library, EntryPoint = "WintunCloseAdapter")]
         internal static extern void CloseAdapter(nint adapter);
-
-        [DllImport(Library, EntryPoint = "WintunCloseWintun")]
-        internal static extern void CloseWintun(nint wintun);
 
         [DllImport("kernel32", EntryPoint = "WaitForSingleObject")]
         internal static extern uint WaitForSingleObject(nint handle, uint milliseconds);

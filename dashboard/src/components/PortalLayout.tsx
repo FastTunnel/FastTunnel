@@ -1,5 +1,5 @@
 import { NavLink, useLocation } from 'react-router-dom'
-import { Cable, Cloud, Download, Globe2, LayoutDashboard, Network, Route, ShieldCheck } from 'lucide-react'
+import { Cable, Cloud, Download, Globe2, LayoutDashboard, ShieldCheck } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { gatewayPreview } from '../api/gateway'
 import { Toaster, PromptHost, useBrowserTitle } from './ui'
@@ -21,14 +21,12 @@ interface NavItem { to: string; label: string; icon: typeof Cloud }
 const groups: { label: string; items: NavItem[] }[] = [
   { label: '门户', items: [{ to: '/', label: '概览', icon: LayoutDashboard }] },
   { label: '公网接入', items: [{ to: '/domains', label: '域名', icon: Globe2 }, { to: '/tcp-addresses', label: 'TCP 地址', icon: Cable }] },
-  { label: '账户与帮助', items: [{ to: '/account', label: '账号与安全', icon: ShieldCheck }, { to: '/client', label: '客户端', icon: Download }, { to: '/p2p', label: 'P2P 使用指南', icon: Network }, { to: '/p2p/l3', label: 'L3 虚拟网卡组网', icon: Route }] },
+  { label: '账户与帮助', items: [{ to: '/client', label: '快速上手', icon: Download }, { to: '/account', label: '账号与安全', icon: ShieldCheck }] },
 ]
 
 // 概览独占根路径，其余按其路径段前缀匹配（详情页 /domains/:id 仍高亮「域名」）。
-// /p2p/l3 有独立导航项，所以 /p2p 只精确匹配，避免两项同时高亮、面包屑指回父页。
 function isActive(path: string, target: string) {
   if (target === '/') return path === '/'
-  if (target === '/p2p') return path === target
   return path === target || path.startsWith(`${target}/`)
 }
 

@@ -1,9 +1,15 @@
 using System.Net;
+using System.Net.Http.Json;
+using System.Net.Sockets;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using System.Threading.Channels;
+using FastTunnel.Core.Config;
 using FastTunnel.Core.Forwarder.Streams;
 using FastTunnel.Core.Mux;
 using FastTunnel.Core.P2P;
 using FastTunnel.Core.Protocol;
+using FastTunnel.Core.Security;
 using FastTunnel.Core.Tests.Support;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
@@ -22,6 +28,166 @@ public class PeerNetworkPumpTests
     private const string NasIp = "100.64.0.2";
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan Quiet = TimeSpan.FromMilliseconds(300);
+
+    [Fact]
+    public async Task CloudAgentCanDiscoverAndPunchThroughToASharedTcpPort()
+    {
+        const string providerId = "mesh-000001";
+        using var providerCertificate = MakeDeviceCertificate();
+        using var visitorCertificate = MakeDeviceCertificate();
+        using var otherCertificate = MakeDeviceCertificate();
+        var grants = new TestCloudGrants();
+        var providerToken = grants.Add('a', "tenant-a", "account-a", providerId, providerCertificate);
+        var visitorToken = grants.Add('b', "tenant-b", "account-a", "mesh-000002", visitorCertificate);
+        var otherToken = grants.Add('c', "tenant-a", "account-b", "mesh-000003", otherCertificate);
+        using var server = await PeerNetworkTests.RosterServer.StartAsync(enableL3: false, cloud: grants);
+        var node = server.Node();
+        node.P2PDiscoveryPort = 0;
+        using var provider = new CloudPeerPorts(node, providerToken, providerCertificate, NullLogger.Instance, []);
+        using var visitor = new CloudPeerPorts(node, visitorToken, visitorCertificate, NullLogger.Instance, []);
+        using var outsider = new CloudPeerPorts(node, otherToken, otherCertificate, NullLogger.Instance, []);
+        using var target = new TcpListener(IPAddress.Loopback, 0);
+        target.Start();
+        var port = ((IPEndPoint)target.LocalEndpoint).Port;
+        var token = server.Timeout.Token;
+        using var sharing = CancellationTokenSource.CreateLinkedTokenSource(token);
+        using var connecting = CancellationTokenSource.CreateLinkedTokenSource(token);
+        var registered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var publication = provider.PublishAsync(port, online => { if (online) registered.TrySetResult(); }, sharing.Token);
+        Task connection = Task.CompletedTask;
+        try
+        {
+            await registered.Task.WaitAsync(token);
+            var entry = Assert.Single(await visitor.ListAsync(token));
+            Assert.Equal(new CloudPeerPort(providerId, port), entry);
+            Assert.Empty(await provider.ListAsync(token));
+            Assert.Empty(await outsider.ListAsync(token));
+            await Assert.ThrowsAsync<IOException>(() => outsider.ConnectAsync(entry, _ => Assert.Fail("Cross-account direct path"), token));
+
+            var established = new TaskCompletionSource<CloudPeerConnection>(TaskCreationOptions.RunContinuationsAsynchronously);
+            connection = visitor.ConnectAsync(entry, result => established.TrySetResult(result), connecting.Token);
+            var result = await established.Task.WaitAsync(token);
+            Assert.True(IPAddress.IsLoopback(result.LocalAddress.Address));
+            Assert.NotEqual(0, result.RemoteUdpAddress.Port);
+            using var local = new TcpClient();
+            await local.ConnectAsync(result.LocalAddress, token);
+            using var upstream = await target.AcceptTcpClientAsync(token);
+            var sent = new byte[] { 2, 4, 6, 8 };
+            var received = new byte[sent.Length];
+            await local.GetStream().WriteAsync(sent, token);
+            await upstream.GetStream().ReadExactlyAsync(received, token);
+            Assert.Equal(sent, received);
+            await upstream.GetStream().WriteAsync(new byte[] { 8, 6, 4, 2 }, token);
+            await local.GetStream().ReadExactlyAsync(received, token);
+            Assert.Equal(new byte[] { 8, 6, 4, 2 }, received);
+
+            sharing.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => publication);
+            for (var attempt = 0; attempt < 50; attempt++)
+            {
+                if ((await visitor.ListAsync(token)).Length == 0)
+                    return;
+                await Task.Delay(50, token);
+            }
+            Assert.Fail("Unshared port remained discoverable");
+        }
+        finally
+        {
+            sharing.Cancel();
+            connecting.Cancel();
+            await Task.WhenAll(publication, connection).WaitAsync(Timeout)
+                .ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        }
+    }
+
+    [Fact]
+    public async Task CloudAgentsAutomaticallyExchangePacketsWithTheSameAccountOverTheRelay()
+    {
+        const string first = "mesh-000001";
+        const string second = "mesh-000002";
+        const string outsider = "mesh-000003";
+        using var firstCert = MakeDeviceCertificate();
+        using var secondCert = MakeDeviceCertificate();
+        var cloud = new TestCloudGrants();
+        var firstToken = cloud.Add('a', "tenant-a", "account-a", first, firstCert);
+        var secondToken = cloud.Add('b', "tenant-b", "account-a", second, secondCert);
+        var outsiderToken = cloud.Add('c', "tenant-a", "account-b", outsider, secondCert);
+        var legacyToken = cloud.Add('d', "tenant-a");
+        using var server = await PeerNetworkTests.RosterServer.StartAsync(enableL3: false, cloud: cloud);
+        var token = server.Timeout.Token;
+        Assert.Single((await FetchRosterAsync(outsiderToken)).Peers);
+        Assert.Single((await FetchRosterAsync(firstToken)).Peers);
+        var roster2 = await FetchRosterAsync(secondToken);
+        var roster1 = await FetchRosterAsync(firstToken);
+        Assert.Equal(new[] { first, second }, roster1.Peers.Select(p => p.Id));
+        Assert.Equal(new[] { first, second }, roster2.Peers.Select(p => p.Id));
+        using var legacy = await server.SendAsync(legacyToken);
+        Assert.Equal(HttpStatusCode.Forbidden, legacy.StatusCode);
+
+        using var peer = new PeerClient(new TestOptionsMonitor<DefaultClientConfig>(new()), NullLogger<PeerClient>.Instance);
+        using var provider = await peer.ConnectAsync(server.Node(), secondToken, PeerProtocol.MeshService, null, [first, outsider], false, token);
+        using (var untrusted = await peer.ConnectAsync(server.Node(), outsiderToken, PeerProtocol.MeshService, second, null, false, token))
+            Assert.Null(await PeerProtocol.ReceiveTextAsync(untrusted, token));
+        using var visitor = await peer.ConnectAsync(server.Node(), firstToken, PeerProtocol.MeshService, second, null, false, token);
+        Assert.Equal("relay", await PeerProtocol.ReceiveTextAsync(visitor, token));
+        Assert.Equal("relay", await PeerProtocol.ReceiveTextAsync(provider, token));
+
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(token);
+        await using var left = new FakeTun();
+        await using var right = new FakeTun();
+        await using var a = new PeerNetwork(roster1, left, NullLogger.Instance);
+        await using var b = new PeerNetwork(roster2, right, NullLogger.Instance);
+        var work = Task.WhenAll(a.RunAsync(lifetime.Token), b.RunAsync(lifetime.Token),
+            peer.RunCloudLinkAsync(visitor, true, roster1.Peers[1], firstCert, a, lifetime.Token),
+            peer.RunCloudLinkAsync(provider, false, roster2.Peers[0], secondCert, b, lifetime.Token));
+        try
+        {
+            Assert.True(await PumpFixture.WaitUntilAsync(() => a.HasChannel(second) && b.HasChannel(first)));
+            var outbound = TestPackets.Ipv4(PeerIpPacket.ProtocolUdp, a.VirtualIp, b.VirtualIp, [0x04, 0xb0, 0x00, 0x35]);
+            var inbound = TestPackets.Ipv4(PeerIpPacket.ProtocolTcp, b.VirtualIp, a.VirtualIp, [0x00, 0x35, 0x04, 0xb0]);
+            await left.SendFromKernelAsync(outbound);
+            await right.SendFromKernelAsync(inbound);
+            Assert.Equal(outbound, await right.ReceiveFromNetworkAsync(Timeout));
+            Assert.Equal(inbound, await left.ReceiveFromNetworkAsync(Timeout));
+        }
+        finally
+        {
+            lifetime.Cancel();
+            await work.WaitAsync(Timeout).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        }
+
+        async Task<PeerNetworkRoster> FetchRosterAsync(string credential)
+        {
+            using var response = await server.SendAsync(credential);
+            response.EnsureSuccessStatusCode();
+            return (await response.Content.ReadFromJsonAsync(AppJsonContext.Default.PeerNetworkRoster, token))!;
+        }
+    }
+
+    private static X509Certificate2 MakeDeviceCertificate()
+    {
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var request = new CertificateRequest("CN=FastTunnel test device", key, HashAlgorithmName.SHA256);
+        using var certificate = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-1), DateTimeOffset.UtcNow.AddHours(1));
+        return X509CertificateLoader.LoadPkcs12(certificate.Export(X509ContentType.Pkcs12), null);
+    }
+
+    private sealed class TestCloudGrants : ICloudTunnelAccess
+    {
+        private readonly Dictionary<string, CloudTunnelGrant> grants = [];
+        public bool RequiresAuthentication => false;
+
+        internal string Add(char secret, string tenant, string? account = null, string? device = null, X509Certificate2? certificate = null)
+        {
+            var token = ICloudTunnelAccess.TokenPrefix + new string(secret, 48);
+            grants.Add(token, new CloudTunnelGrant(tenant, [], [], 1, null, null, account, device,
+                certificate?.GetCertHashString(HashAlgorithmName.SHA256)));
+            return token;
+        }
+
+        public Task<CloudTunnelGrant?> ResolveAsync(string token, CancellationToken cancellationToken) =>
+            Task.FromResult(grants.GetValueOrDefault(token));
+    }
 
     private static PeerNetworkRoster Roster() => new()
     {

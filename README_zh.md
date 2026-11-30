@@ -54,7 +54,7 @@ FastTunnel.Client version
 服务端回显的 Forwarding 映射、连接数与最近日志。输出被重定向（CI/服务/管道）时自动退回普通日志流。
 Latency 由心跳回显计算，需服务端一起升级；旧服务端会显示 `-`，不影响隧道。
 
-P2P 相关命令：`p2p-enroll <节点> <入网码> [指纹]` 用入网码注册设备，
+P2P 相关命令：`p2p-enroll` 粘贴入网码注册设备（码自带节点地址与指纹，无需再填），
 `p2p-pair share|connect <端口> [stun:主机:端口]` 在没有服务端时手动配对。
 按工作空间签发的一次性入网码入网后，直接运行客户端即可接入私网，详见
 [私有 TCP P2P](#私有-tcp-p2p)。
@@ -171,11 +171,17 @@ FastTunnel 与 frp `type=tcp` 在 10 000 RPS 以内都零错误达成；frp 的 
 .\FastTunnel.Server.exe p2p-enroll laptop 30
 ```
 
-命令打印入网码、服务端证书指纹和对应的客户端命令。设备侧执行：
+命令打印入网码——**节点地址与证书指纹已经签在码里（`fte2.` 自包含格式）**，设备端不需要再填任何东西。
+地址取节点本机网卡、端口用配置的 `BinPort`；节点在 NAT 或反向代理之后时，建议改在管理台「入网码」页签发
+（那里签出的码带的是你浏览器访问管理台用的公网地址）。设备侧把码交给客户端即可：
 
 ```powershell
-.\FastTunnel.Client.exe p2p-enroll https://node.example.net:443 fte1.xxxx.1780000000.AABB <证书指纹>
+.\FastTunnel.Client.exe p2p-enroll fte2.xxxx.xxxx.xxxx.xxxx.xxxx
 ```
+
+也可以不带参数运行 `FastTunnel.Client p2p-enroll`，把管理员发来的码粘贴后回车。
+老格式入网码（`fte1.` 开头，不带地址）仍然支持，但需要补地址与指纹：
+`p2p-enroll https://node.example.net:443 <入网码> [证书指纹]`。
 
 成功后客户端工作目录出现 `fasttunnel-peer.json`（权限 `0600`），此后直接启动
 `FastTunnel.Client` 即可接入，换网络、换机器都不用再改配置。该文件的优先级低于
@@ -244,7 +250,7 @@ L3 组网目录也不会把彼此列进成员表。管理员只需要在节点�
 | 概览 | 在线客户端、设备数、授权数与流量一屏看完 |
 | 设备台账 | 启用/吊销/删除设备，就地阻断或解封某台设备的外网访问，看最近活跃与凭据指纹 |
 | P2P 授权 | 等价于 `p2p-allow` / `p2p-disallow` / `p2p-policy`，含每台设备的可见性视图 |
-| 入网码 | 签发一次性码（等价 `p2p-enroll`），明文码只显示一次并附客户端命令 |
+| 入网码 | 签发一次性码（等价 `p2p-enroll`），明文码只显示一次；码自带节点地址与指纹，对方粘贴即可入网 |
 | 隧道映射 | 只读展示 `WebList` / `ForwardList` 与在线状态 |
 | 接入配置 | 读写服务端准入闸门（`EnableForward` / `WebDomain` / `AllowPorts` / `MaxPortsPerClient` / 域名黑名单 / 访客 IP 白名单 / 可信代理），保存即热生效 |
 | 流量 | 累计计数与按通道明细，另给 `/metrics` 入口 |

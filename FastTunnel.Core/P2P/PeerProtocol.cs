@@ -1,5 +1,6 @@
 using System.Net.WebSockets;
 using System.Text;
+using Microsoft.AspNetCore.Http;
 
 namespace FastTunnel.Core.P2P;
 
@@ -19,6 +20,9 @@ internal static class PeerProtocol
 
     /// <summary>承载虚拟网卡流量的保留服务名，成员之间不用为它写配置。</summary>
     internal const string IpService = "ip";
+    internal const string MeshService = "mesh-ip";
+    internal const string CloudPortsPath = "/p2p/v1/ports";
+    private const string CloudPortPrefix = "mesh-tcp-";
 
     /// <summary>私有通道上 MUX 流的保留标识，访客与提供端都靠它区分普通转发与 P2P。
     /// </summary>
@@ -28,6 +32,9 @@ internal static class PeerProtocol
     internal const string Provider = "FT_P2P_PROVIDER";
     internal const string Visitors = "FT_P2P_VISITORS";
     internal const string Direct = "FT_P2P_DIRECT";
+    internal const string MeshServiceHeader = "X-FastTunnel-Peer-Service";
+    internal const string MeshProviderHeader = "X-FastTunnel-Peer-Provider";
+    internal const string MeshVisitorsHeader = "X-FastTunnel-Peer-Visitors";
     internal const string DirectVersion = "4";
     internal const int ChunkSize = 16 * 1024;
     internal const int MaxSignalSize = 48 * 1024;
@@ -37,6 +44,23 @@ internal static class PeerProtocol
             && value.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.');
 
     internal static bool IsPort(int port) => port is > 0 and <= 65535;
+
+    internal static string CloudPortService(int port) =>
+        CloudPortPrefix + port.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+    internal static bool TryCloudPort(string service, out int port)
+    {
+        port = 0;
+        return service.StartsWith(CloudPortPrefix, StringComparison.Ordinal)
+            && int.TryParse(service.AsSpan(CloudPortPrefix.Length), System.Globalization.NumberStyles.None,
+                System.Globalization.CultureInfo.InvariantCulture, out port)
+            && IsPort(port) && service == CloudPortService(port);
+    }
+
+    internal static bool IsCloudService(string service) => service == MeshService || TryCloudPort(service, out _);
+
+    internal static string GetService(IHeaderDictionary headers) =>
+        (headers.TryGetValue(MeshServiceHeader, out var value) ? value : headers[Service]).ToString();
 
     internal static async Task SendTextAsync(WebSocket socket, string value, CancellationToken token)
         => await socket.SendAsync(Encoding.UTF8.GetBytes(value).AsMemory(), WebSocketMessageType.Text, true, token);

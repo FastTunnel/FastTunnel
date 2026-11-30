@@ -123,7 +123,7 @@ export default function PortalOverview() {
           <Hint>{account.tenant ? `${account.tenant.name} · 你在这里的公网入口、地址与作业的整体状态。` : '你在这里的公网入口、地址与作业的整体状态。'}</Hint>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {account.tenant?.role === 'owner' && <Button asChild><Link to="/client">发布公网服务</Link></Button>}
+          <Button asChild><Link to="/client">快速上手</Link></Button>
           <AccountBar account={account} />
         </div>
       </div>
@@ -146,19 +146,8 @@ export default function PortalOverview() {
         <Stats items={stats} />
       )}
 
-      <Panel title="P2P 私网" action={<span className="flex flex-wrap gap-1"><Button variant="ghost" size="sm" asChild><Link to="/p2p">使用指南 <ArrowUpRight /></Link></Button><Button variant="ghost" size="sm" asChild><Link to="/p2p/l3">L3 组网 <ArrowUpRight /></Link></Button></span>}>
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="grid min-w-0 gap-2">
-            <Hint>
-              <Network className="mr-1 inline-block size-3.5 align-text-bottom" />
-              公网入口把网站分享给外人；P2P 把自己的两台设备直接连通（SSH、远程桌面、NAS），不占域名和公网端口。默认隔离，授权后才可达。
-            </Hint>
-            <p className="text-xs text-muted-foreground">签发入网码 → 客户端入网 → 服务端授权 → 访客访问；另有可选 L3 虚拟网卡组网，按虚拟 IP / <span className="font-mono">.ft</span> 域名直达。</p>
-          </div>
-          <Badge tone={gatewayPreview || account.tenant?.p2pEnabled ? 'ok' : 'warn'}>
-            {gatewayPreview || account.tenant?.p2pEnabled ? '已开通' : '未开通'}
-          </Badge>
-        </div>
+      <Panel title="同账号设备互联" action={<span className="flex flex-wrap gap-1"><Button variant="ghost" size="sm" asChild><Link to="/client?scenario=p2p">P2P 端口直连 <ArrowUpRight /></Link></Button><Button variant="ghost" size="sm" asChild><Link to="/client?scenario=l3">L3 组网 <ArrowUpRight /></Link></Button></span>}>
+        <Hint><Network className="mr-1 inline-block size-3.5 align-text-bottom" />在两台设备上用 CLI 登录同一账号。可以共享指定的 TCP 端口，也可以加入个人私网后按虚拟 IP 访问。</Hint>
       </Panel>
 
       <div className="grid gap-6 lg:grid-cols-2">
