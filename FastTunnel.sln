@@ -35,6 +35,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "FastTunnel.Control", "FastT
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "FastTunnel.Desktop", "FastTunnel.Desktop\FastTunnel.Desktop.csproj", "{4681E3E7-EBFE-4781-831B-BE17AFE42953}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "FastTunnel.WindowsService", "FastTunnel.WindowsService\FastTunnel.WindowsService.csproj", "{AF119A05-3E4C-432E-9641-B34370D4D15F}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -153,6 +155,18 @@ Global
 		{4681E3E7-EBFE-4781-831B-BE17AFE42953}.Release|x64.Build.0 = Release|Any CPU
 		{4681E3E7-EBFE-4781-831B-BE17AFE42953}.Release|x86.ActiveCfg = Release|Any CPU
 		{4681E3E7-EBFE-4781-831B-BE17AFE42953}.Release|x86.Build.0 = Release|Any CPU
+		{AF119A05-3E4C-432E-9641-B34370D4D15F}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{AF119A05-3E4C-432E-9641-B34370D4D15F}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{AF119A05-3E4C-432E-9641-B34370D4D15F}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{AF119A05-3E4C-432E-9641-B34370D4D15F}.Debug|x64.Build.0 = Debug|Any CPU
+		{AF119A05-3E4C-432E-9641-B34370D4D15F}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{AF119A05-3E4C-432E-9641-B34370D4D15F}.Debug|x86.Build.0 = Debug|Any CPU
+		{AF119A05-3E4C-432E-9641-B34370D4D15F}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{AF119A05-3E4C-432E-9641-B34370D4D15F}.Release|Any CPU.Build.0 = Release|Any CPU
+		{AF119A05-3E4C-432E-9641-B34370D4D15F}.Release|x64.ActiveCfg = Release|Any CPU
+		{AF119A05-3E4C-432E-9641-B34370D4D15F}.Release|x64.Build.0 = Release|Any CPU
+		{AF119A05-3E4C-432E-9641-B34370D4D15F}.Release|x86.ActiveCfg = Release|Any CPU
+		{AF119A05-3E4C-432E-9641-B34370D4D15F}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

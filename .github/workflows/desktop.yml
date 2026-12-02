@@ -1,0 +1,65 @@
+name: Windows desktop packages
+
+on:
+  workflow_call:
+    inputs:
+      release-tag:
+        type: string
+        description: '发布 tag，例如 v3.10.11。普通 CI 使用项目默认的 MSI 版本。'
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_NOLOGO: 'true'
+  DOTNET_CLI_TELEMETRY_OPTOUT: 'true'
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '11.0.x'
+
+      - name: Resolve release version
+        shell: pwsh
+        if: inputs.release-tag != ''
+        env:
+          RELEASE_TAG: ${{ inputs.release-tag }}
+        run: |
+          if ($env:RELEASE_TAG -notmatch '\Av?(?<version>[0-9]+\.[0-9]+\.[0-9]+)(?:[-+][0-9A-Za-z.+-]+)?\z') {
+            throw "Cannot derive the desktop version from tag: $env:RELEASE_TAG"
+          }
+          "FT_DESKTOP_PACKAGE_VERSION=$($Matches.version)" >> $env:GITHUB_ENV
+
+      - name: Build and test offline MSI
+        shell: pwsh
+        run: |
+          $buildArgs = @{ OutputDirectory = 'dist/desktop' }
+          if ($env:FT_DESKTOP_PACKAGE_VERSION) { $buildArgs.MsiVersion = $env:FT_DESKTOP_PACKAGE_VERSION }
+          ./FastTunnel.WindowsInstaller/build-msi.ps1 @buildArgs
+          $msi = @(Get-ChildItem -LiteralPath dist/desktop -Filter 'FastTunnel-Setup-*-win-x64-unsigned.msi' -File)
+          if ($msi.Count -ne 1) { throw 'Expected exactly one Windows MSI.' }
+          ./FastTunnel.WindowsInstaller/test-msi.ps1 -Msi $msi[0].FullName
+          # GitHub 的 latest/download 链接在每个版本下都使用同一个附件名。
+          Rename-Item -LiteralPath $msi[0].FullName -NewName 'FastTunnel-Setup-win-x64-unsigned.msi'
+
+      - name: Package Windows portable client
+        shell: pwsh
+        run: |
+          $buildArgs = @{ OutputDirectory = 'dist/desktop' }
+          if ($env:FT_DESKTOP_PACKAGE_VERSION) { $buildArgs.ClientVersion = $env:FT_DESKTOP_PACKAGE_VERSION }
+          ./FastTunnel.Desktop/publish-win.ps1 @buildArgs
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-win-x64
+          path: |
+            dist/desktop/FastTunnel-Setup-win-x64-unsigned.msi
+            dist/desktop/FastTunnel-Desktop-win-x64.zip
+          if-no-files-found: error
+          compression-level: 0

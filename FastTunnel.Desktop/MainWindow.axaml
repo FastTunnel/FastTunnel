@@ -1,114 +1,849 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         x:Class="FastTunnel.Desktop.MainWindow"
-        Title="FastTunnel" Width="560" Height="660" MinWidth="440" MinHeight="520"
-        WindowStartupLocation="CenterScreen" Background="#F3F6FB" Foreground="#17243B">
+        Title="FastTunnel" Icon="avares://FastTunnel.Desktop/Assets/FastTunnel.ico"
+        Width="860" Height="610" MinWidth="690" MinHeight="530"
+        WindowStartupLocation="CenterScreen" Background="#FFFFFF" Foreground="#172236"
+        FontFamily="Segoe UI, Microsoft YaHei UI" FontSize="14">
   <Window.Styles>
-    <Style Selector="Border.card">
-      <Setter Property="Background" Value="White" />
-      <Setter Property="BorderBrush" Value="#DEE6F1" />
+    <Style Selector="Border.inset">
+      <Setter Property="Background" Value="#F5F7FB" />
+      <Setter Property="BorderBrush" Value="#E6EAF2" />
       <Setter Property="BorderThickness" Value="1" />
-      <Setter Property="CornerRadius" Value="14" />
-      <Setter Property="Padding" Value="19" />
+      <Setter Property="CornerRadius" Value="8" />
+      <Setter Property="Padding" Value="12" />
+    </Style>
+    <Style Selector="TextBlock.pageTitle">
+      <Setter Property="FontSize" Value="28" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+    </Style>
+    <Style Selector="TextBlock.sectionTitle">
+      <Setter Property="FontSize" Value="17" />
+      <Setter Property="FontWeight" Value="SemiBold" />
     </Style>
     <Style Selector="TextBlock.hint">
-      <Setter Property="Foreground" Value="#4C5E75" />
+      <Setter Property="Foreground" Value="#5F6C83" />
       <Setter Property="FontSize" Value="13" />
       <Setter Property="TextWrapping" Value="Wrap" />
     </Style>
+    <Style Selector="TextBlock.label">
+      <Setter Property="FontSize" Value="12" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+      <Setter Property="Foreground" Value="#526075" />
+    </Style>
+    <Style Selector="ToggleSwitch">
+      <Setter Property="OnContent" Value="开" />
+      <Setter Property="OffContent" Value="关" />
+    </Style>
     <Style Selector="Button.action">
       <Setter Property="MinHeight" Value="36" />
-      <Setter Property="Padding" Value="14,6" />
+      <Setter Property="Padding" Value="13,6" />
+      <Setter Property="CornerRadius" Value="7" />
     </Style>
-    <Style Selector="Button.row">
-      <Setter Property="MinHeight" Value="34" />
-      <Setter Property="Padding" Value="9,4" />
+    <Style Selector="Button.nav, Button.settingNav">
       <Setter Property="Background" Value="Transparent" />
-      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="BorderBrush" Value="Transparent" />
+      <Setter Property="Foreground" Value="#526075" />
+      <Setter Property="CornerRadius" Value="9" />
+      <Setter Property="Padding" Value="6,10" />
+      <Setter Property="HorizontalAlignment" Value="Stretch" />
+      <Setter Property="HorizontalContentAlignment" Value="Center" />
+    </Style>
+    <Style Selector="Button.nav">
+      <Setter Property="Padding" Value="3,8" />
+      <Setter Property="MinHeight" Value="58" />
+      <Setter Property="VerticalContentAlignment" Value="Center" />
+    </Style>
+    <Style Selector="Button.settingNav">
+      <Setter Property="Padding" Value="11,9" />
+      <Setter Property="HorizontalContentAlignment" Value="Left" />
+    </Style>
+    <Style Selector="Button.nav:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="#E8EBF0" />
+      <Setter Property="BorderBrush" Value="Transparent" />
+    </Style>
+    <Style Selector="Button.settingNav:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="#E9EEF7" />
+      <Setter Property="Foreground" Value="#21436E" />
+      <Setter Property="BorderBrush" Value="Transparent" />
+    </Style>
+    <Style Selector="Button.settingNav.selected /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="#DFEBFF" />
+      <Setter Property="Foreground" Value="#174FAE" />
+      <Setter Property="BorderBrush" Value="Transparent" />
+    </Style>
+    <Style Selector="Canvas.railGlyph">
+      <Setter Property="Width" Value="24" />
+      <Setter Property="Height" Value="24" />
+      <Setter Property="HorizontalAlignment" Value="Center" />
+      <Setter Property="IsHitTestVisible" Value="False" />
+    </Style>
+    <Style Selector="Path.railPrimary">
+      <Setter Property="Fill" Value="#737E90" />
+    </Style>
+    <Style Selector="Path.railAccent">
+      <Setter Property="Fill" Value="#A8B2C2" />
+    </Style>
+    <Style Selector="TextBlock.railText">
+      <Setter Property="Foreground" Value="#545F72" />
+      <Setter Property="FontSize" Value="12" />
+      <Setter Property="HorizontalAlignment" Value="Center" />
+    </Style>
+    <Style Selector="Button.nav.selected Path.railPrimary">
+      <Setter Property="Fill" Value="#1468F1" />
+    </Style>
+    <Style Selector="Button.nav.selected Path.railAccent">
+      <Setter Property="Fill" Value="#79B5FF" />
+    </Style>
+    <Style Selector="Button.nav.selected TextBlock.railText">
+      <Setter Property="Foreground" Value="#125FD3" />
+      <Setter Property="FontWeight" Value="Medium" />
+    </Style>
+    <Style Selector="Button.action.accent">
+      <Setter Property="Background" Value="#1662E7" />
+    </Style>
+    <Style Selector="Button.accountAvatar">
+      <Setter Property="Width" Value="42" />
+      <Setter Property="Height" Value="42" />
+      <Setter Property="Padding" Value="0" />
+      <Setter Property="CornerRadius" Value="21" />
+      <Setter Property="HorizontalAlignment" Value="Center" />
+      <Setter Property="HorizontalContentAlignment" Value="Center" />
+      <Setter Property="VerticalContentAlignment" Value="Center" />
+      <Setter Property="Background" Value="#E5EAF2" />
+      <Setter Property="BorderBrush" Value="#D4DEEC" />
+      <Setter Property="Foreground" Value="#52647D" />
+    </Style>
+    <Style Selector="Button.accountAvatar.signedIn">
+      <Setter Property="Background" Value="#DCE9FF" />
+      <Setter Property="Foreground" Value="#174FAE" />
+    </Style>
+    <Style Selector="Button.accountAvatar:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="#D2E3FF" />
+      <Setter Property="Foreground" Value="#174FAE" />
+    </Style>
+    <Style Selector="FlyoutPresenter.accountMenu">
+      <Setter Property="Background" Value="#F3F5F8" />
+      <Setter Property="BorderBrush" Value="#DFE5EC" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="16" />
+      <Setter Property="Padding" Value="14" />
+    </Style>
+    <Style Selector="FlyoutPresenter.updateCenter">
+      <Setter Property="Background" Value="White" />
+      <Setter Property="BorderBrush" Value="#DFE5EC" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="14" />
+      <Setter Property="Padding" Value="0" />
+      <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled" />
+    </Style>
+    <Style Selector="Button.accountMenuRow, Button.accountMenuExit">
+      <Setter Property="HorizontalAlignment" Value="Stretch" />
+      <Setter Property="VerticalContentAlignment" Value="Center" />
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderBrush" Value="Transparent" />
+      <Setter Property="Padding" Value="12,0" />
+      <Setter Property="MinHeight" Value="42" />
+      <Setter Property="CornerRadius" Value="9" />
+    </Style>
+    <Style Selector="Button.accountMenuRow">
+      <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+    </Style>
+    <Style Selector="Button.accountMenuRow.repository">
+      <Setter Property="Padding" Value="12,9" />
+    </Style>
+    <Style Selector="Button.accountMenuRow:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="#EAF2FF" />
+      <Setter Property="BorderBrush" Value="Transparent" />
+      <Setter Property="Foreground" Value="#174FAE" />
+    </Style>
+    <Style Selector="Button.accountMenuExit">
+      <Setter Property="Foreground" Value="#AB3737" />
+      <Setter Property="HorizontalContentAlignment" Value="Center" />
+    </Style>
+    <Style Selector="Button.accountMenuExit:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="#FFF0F0" />
+      <Setter Property="BorderBrush" Value="Transparent" />
+      <Setter Property="Foreground" Value="#AB3737" />
+    </Style>
+    <Style Selector="PathIcon.accountMenuIcon">
+      <Setter Property="Width" Value="16" />
+      <Setter Property="Height" Value="16" />
+      <Setter Property="Foreground" Value="#4675B4" />
+    </Style>
+    <Style Selector="PathIcon.accountMenuArrow">
+      <Setter Property="Width" Value="8" />
+      <Setter Property="Height" Value="12" />
+      <Setter Property="Foreground" Value="#718198" />
+      <Setter Property="Data" Value="M2 2 L4 2 L9 8 L4 14 L2 14 L7 8 Z" />
+    </Style>
+    <Style Selector="Border.sectionRule">
+      <Setter Property="BorderBrush" Value="#E3E8F0" />
+      <Setter Property="BorderThickness" Value="0,0,0,1" />
+    </Style>
+
+    <Style Selector="Button.workspaceAction">
+      <Setter Property="MinHeight" Value="99" />
+      <Setter Property="HorizontalAlignment" Value="Stretch" />
+      <Setter Property="HorizontalContentAlignment" Value="Center" />
+      <Setter Property="VerticalContentAlignment" Value="Center" />
+      <Setter Property="Padding" Value="4,8" />
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderBrush" Value="Transparent" />
+      <Setter Property="CornerRadius" Value="12" />
+    </Style>
+    <Style Selector="Button.workspaceAction:pointerover /template/ ContentPresenter#PART_ContentPresenter, Button.workspaceAction.selected /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="#EDF3FF" />
+      <Setter Property="BorderBrush" Value="Transparent" />
+    </Style>
+    <Style Selector="Button.workspaceAction:disabled Border.actionIcon">
+      <Setter Property="Opacity" Value="0.42" />
+    </Style>
+    <Style Selector="Button.action.back">
+      <Setter Property="Background" Value="#EDF3FF" />
+      <Setter Property="Foreground" Value="#1754B1" />
+    </Style>
+    <Style Selector="Border.actionIcon">
+      <Setter Property="Width" Value="64" />
+      <Setter Property="Height" Value="64" />
+      <Setter Property="CornerRadius" Value="17" />
+      <Setter Property="BorderBrush" Value="#28FFFFFF" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="Background">
+        <LinearGradientBrush StartPoint="0%,0%" EndPoint="100%,100%">
+          <GradientStop Offset="0" Color="#2589FC" />
+          <GradientStop Offset="0.56" Color="#136FF4" />
+          <GradientStop Offset="1" Color="#205BDC" />
+        </LinearGradientBrush>
+      </Setter>
+    </Style>
+    <Style Selector="Canvas.actionGlyph">
+      <Setter Property="Width" Value="48" />
+      <Setter Property="Height" Value="48" />
+      <Setter Property="HorizontalAlignment" Value="Center" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+      <Setter Property="IsHitTestVisible" Value="False" />
+    </Style>
+    <Style Selector="Viewbox.actionGlyphBox">
+      <Setter Property="Width" Value="37" />
+      <Setter Property="Height" Value="37" />
+      <Setter Property="HorizontalAlignment" Value="Center" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+      <Setter Property="IsHitTestVisible" Value="False" />
+    </Style>
+    <Style Selector="Canvas.actionGlyph.hoverMark">
+      <Setter Property="IsVisible" Value="False" />
+    </Style>
+    <Style Selector="Button.workspaceAction:pointerover:not(:disabled) Canvas.actionGlyph.restMark">
+      <Setter Property="IsVisible" Value="False" />
+    </Style>
+    <Style Selector="Button.workspaceAction:pointerover:not(:disabled) Canvas.actionGlyph.hoverMark">
+      <Setter Property="IsVisible" Value="True" />
+    </Style>
+    <Style Selector="TextBlock.workspaceLabel">
+      <Setter Property="FontSize" Value="15" />
+      <Setter Property="FontWeight" Value="Medium" />
+    </Style>
+    <Style Selector="TextBlock.paneTitle">
+      <Setter Property="FontSize" Value="22" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+    </Style>
+    <Style Selector="TextBox, ComboBox">
+      <Setter Property="BorderBrush" Value="#BFCADB" />
+      <Setter Property="MinHeight" Value="36" />
+      <Setter Property="CornerRadius" Value="7" />
     </Style>
   </Window.Styles>
 
-  <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
-    <StackPanel Margin="26,25,26,24" Spacing="15">
-      <StackPanel Spacing="6" Margin="1,0,1,0">
-        <TextBlock Text="FastTunnel" FontSize="26" FontWeight="SemiBold" />
-        <TextBlock Classes="hint" Text="把这台电脑上的网站发布到公网，一条隧道对应一个端口。" />
-      </StackPanel>
+  <Grid ColumnDefinitions="70,*">
+    <Border Background="#F2F3F5" BorderBrush="#E8EBEF" BorderThickness="0,0,1,0">
+      <Grid RowDefinitions="Auto,*,Auto" Margin="6,20,6,14">
+        <Button x:Name="AccountAvatarButton" Classes="accountAvatar" AutomationProperties.Name="账号"
+                ToolTip.Tip="{Binding #AccountHint.Text}">
+          <Panel Width="38" Height="38">
+            <PathIcon x:Name="AccountAvatarIcon" Width="22" Height="22" HorizontalAlignment="Center" VerticalAlignment="Center"
+                      Data="M 12,2 A 5,5 0 1 1 12,12 A 5,5 0 1 1 12,2 Z M 3,22 V 20 A 9,7 0 0 1 21,20 V 22 Z" />
+            <TextBlock x:Name="AccountAvatarInitial" FontSize="18" FontWeight="SemiBold"
+                       HorizontalAlignment="Center" VerticalAlignment="Center" IsVisible="False" />
+            <Border x:Name="AccountStatusDot" Width="10" Height="10" CornerRadius="5" Background="#1662E7"
+                    BorderBrush="#FFFFFF" BorderThickness="1" HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                    Margin="0,0,2,2" IsVisible="{Binding #PairingStatus.IsVisible}" />
+          </Panel>
+          <Button.Flyout>
+            <Flyout Placement="RightEdgeAlignedTop" HorizontalOffset="8" FlyoutPresenterClasses="accountMenu">
+              <ScrollViewer Width="264" MaxHeight="430" HorizontalScrollBarVisibility="Disabled">
+                <StackPanel Spacing="10">
+                  <Grid ColumnDefinitions="56,*" ColumnSpacing="12" Margin="3,4,3,4">
+                    <Border Width="54" Height="54" CornerRadius="27" Background="#DCE9FF" VerticalAlignment="Top">
+                      <Panel>
+                        <PathIcon Width="24" Height="24" Foreground="#52647D" Data="{Binding #AccountAvatarIcon.Data}"
+                                  IsVisible="{Binding #AccountAvatarIcon.IsVisible}" />
+                        <TextBlock Text="{Binding #AccountAvatarInitial.Text}" IsVisible="{Binding #AccountAvatarInitial.IsVisible}"
+                                   FontSize="22" FontWeight="SemiBold" Foreground="#174FAE"
+                                   HorizontalAlignment="Center" VerticalAlignment="Center" />
+                      </Panel>
+                    </Border>
+                    <StackPanel Grid.Column="1" Spacing="3" VerticalAlignment="Center">
+                      <TextBlock x:Name="AccountHint" Text="未登录" FontSize="18" FontWeight="SemiBold"
+                                 TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding #AccountHint.Text}" />
+                      <TextBlock x:Name="AccountMenuCaption" Classes="hint" />
+                    </StackPanel>
+                  </Grid>
+                  <TextBlock x:Name="PairingStatus" Classes="hint" Margin="3,0" IsVisible="False" AutomationProperties.LiveSetting="Polite" />
+                  <Button x:Name="AvatarSignInButton" Classes="action accent" Click="SignIn" Content="登录"
+                          HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                          VerticalContentAlignment="Center" MinHeight="40" />
 
-      <Border Classes="card">
-        <StackPanel Spacing="10">
-          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-            <TextBlock Text="连接账号" FontSize="17" FontWeight="SemiBold" VerticalAlignment="Center" />
-            <Button x:Name="SignInButton" Grid.Column="1" Classes="action" Click="SignIn" Content="登录" MinWidth="86" HorizontalContentAlignment="Center" />
-          </Grid>
-          <TextBlock x:Name="AccountHint" Classes="hint" Text="用浏览器登录门户，接入令牌会自动保存到这台电脑。" />
-          <TextBlock x:Name="MeshStatus" Classes="hint" TextWrapping="Wrap" IsVisible="False" />
-          <Button x:Name="MeshPermissionButton" Classes="action" Click="GrantMeshPermission" Content="授权创建虚拟网卡" HorizontalAlignment="Left" IsVisible="False" />
-          <Button x:Name="SignOutButton" Classes="action" Click="SignOut" Content="退出登录" HorizontalAlignment="Left" IsVisible="False" />
-          <StackPanel x:Name="PairingWait" IsVisible="False" Spacing="7">
-            <TextBlock x:Name="PairingStatus" Classes="hint" Text="在浏览器里点「确认登录」，这里会自动完成。" />
-            <Button x:Name="CopyLinkButton" Classes="action" Click="CopySignInLink" Content="复制登录链接" HorizontalAlignment="Left" />
-          </StackPanel>
+                  <Border Background="#FFFFFF" CornerRadius="12" Padding="4">
+                    <StackPanel>
+                      <Button x:Name="AvatarSettingsButton" Classes="accountMenuRow" Tag="general" Click="OpenAvatarSettings"
+                              AutomationProperties.Name="设置">
+                        <Grid ColumnDefinitions="20,*,12" ColumnSpacing="9">
+                          <PathIcon Classes="accountMenuIcon" Data="M2 5 H10 V2 H13 V5 H22 V7 H13 V10 H10 V7 H2 Z M2 15 H6 V12 H9 V15 H22 V17 H9 V20 H6 V17 H2 Z" />
+                          <TextBlock Grid.Column="1" Text="设置" VerticalAlignment="Center" />
+                          <PathIcon Grid.Column="2" Classes="accountMenuArrow" />
+                        </Grid>
+                      </Button>
+                      <Button x:Name="AvatarSecurityButton" Classes="accountMenuRow" Tag="account" Click="OpenAvatarLink"
+                              AutomationProperties.Name="账号与安全" IsVisible="False">
+                        <Grid ColumnDefinitions="20,*,12" ColumnSpacing="9">
+                          <PathIcon Classes="accountMenuIcon" Data="M12 1 L21 5 V10 C21 16 17 20 12 23 C7 20 3 16 3 10 V5 Z M10 14 L16 8 L15 7 L10 12 L8 10 L7 11 Z" />
+                          <TextBlock Grid.Column="1" Text="账号与安全" VerticalAlignment="Center" />
+                          <PathIcon Grid.Column="2" Classes="accountMenuArrow" />
+                        </Grid>
+                      </Button>
+                      <Button x:Name="AvatarHelpButton" Classes="accountMenuRow" Tag="help" Click="OpenAvatarLink"
+                              AutomationProperties.Name="使用帮助">
+                        <Grid ColumnDefinitions="20,*,12" ColumnSpacing="9">
+                          <PathIcon Classes="accountMenuIcon" Data="M12 2 A10 10 0 1 1 12 22 A10 10 0 1 1 12 2 Z M11 15 H13 V17 H11 Z M9 8 V10 H11 V9 H14 V11 L11 13 V14 H13 V13 L16 11 V8 Z" />
+                          <TextBlock Grid.Column="1" Text="使用帮助" VerticalAlignment="Center" />
+                          <PathIcon Grid.Column="2" Classes="accountMenuArrow" />
+                        </Grid>
+                      </Button>
+                      <Button x:Name="AvatarAboutButton" Classes="accountMenuRow" Tag="about" Click="OpenAvatarSettings"
+                              AutomationProperties.Name="关于 FastTunnel">
+                        <Grid ColumnDefinitions="20,*,12" ColumnSpacing="9">
+                          <PathIcon Classes="accountMenuIcon" Data="M12 2 A10 10 0 1 1 12 22 A10 10 0 1 1 12 2 Z M11 6 H13 V8 H11 Z M11 10 H13 V18 H11 Z" />
+                          <TextBlock Grid.Column="1" Text="关于 FastTunnel" VerticalAlignment="Center" />
+                          <PathIcon Grid.Column="2" Classes="accountMenuArrow" />
+                        </Grid>
+                      </Button>
+                    </StackPanel>
+                  </Border>
+                  <TextBlock x:Name="AvatarLinkError" Classes="hint" Margin="3,0" Foreground="#AB3737"
+                             IsVisible="False" AutomationProperties.LiveSetting="Polite"
+                             Text="无法打开浏览器，请检查系统的默认浏览器设置。" />
+                  <Border Background="#FFFFFF" CornerRadius="12" Padding="4" IsVisible="{Binding #AvatarSignOutButton.IsVisible}">
+                    <Button x:Name="AvatarSignOutButton" Classes="accountMenuExit" Click="SignOut" Content="退出登录" IsVisible="False" />
+                  </Border>
+                </StackPanel>
+              </ScrollViewer>
+            </Flyout>
+          </Button.Flyout>
+        </Button>
+
+        <StackPanel Grid.Row="1" Margin="0,22,0,0" Spacing="10">
+          <Button x:Name="PeersNav" Classes="nav selected" Tag="peers" Click="Navigate" AutomationProperties.Name="P2P 设备">
+            <StackPanel Spacing="4" HorizontalAlignment="Center">
+              <Canvas Classes="railGlyph">
+                <Path Classes="railAccent" Data="M12 8 H20.5 Q23 8 23 10.5 V17 Q23 19.5 20.5 19.5 H18 V21 H20 Q21 21 21 22 Q21 23 20 23 H13 Q12 23 12 22 Q12 21 13 21 H15 V19.5 H12 Q10 19.5 10 17 V10.5 Q10 8 12 8 Z" />
+                <Path Classes="railPrimary" Data="M3.5 2 H15.5 Q18 2 18 4.5 V12.5 Q18 15 15.5 15 H11 V17.5 H14 Q15 17.5 15 18.5 Q15 19.5 14 19.5 H5 Q4 19.5 4 18.5 Q4 17.5 5 17.5 H8 V15 H3.5 Q1 15 1 12.5 V4.5 Q1 2 3.5 2 Z" />
+              </Canvas>
+              <TextBlock Text="P2P 设备" Classes="railText" />
+            </StackPanel>
+          </Button>
+          <Button x:Name="TunnelsNav" Classes="nav" Tag="tunnels" Click="Navigate" AutomationProperties.Name="公网隧道">
+            <StackPanel Spacing="4" HorizontalAlignment="Center">
+              <Canvas Classes="railGlyph">
+                <Path Classes="railAccent" Data="M8 12.5 L2.5 16.5 Q1.3 17.5 2.5 18.5 L8 22.5 Q9 23 9 22 V19 H21 Q23 19 23 17.5 Q23 16 21 16 H9 V13 Q9 12 8 12.5 Z" />
+                <Path Classes="railPrimary" Data="M16 1.5 L21.5 5.5 Q22.7 6.5 21.5 7.5 L16 11.5 Q15 12 15 11 V8 H3 Q1 8 1 6.5 Q1 5 3 5 H15 V2 Q15 1 16 1.5 Z" />
+              </Canvas>
+              <TextBlock Text="公网隧道" Classes="railText" />
+            </StackPanel>
+          </Button>
         </StackPanel>
-      </Border>
 
-      <Border x:Name="PeerPortsPanel" Classes="card" IsVisible="False">
-        <StackPanel Spacing="10">
-          <TextBlock Text="P2P 端口" FontSize="17" FontWeight="SemiBold" />
-          <TextBlock Classes="hint" Text="共享本机的 TCP 服务给同账号设备，或选择对端端口发起 UDP 打洞。" />
-          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-            <TextBox x:Name="PeerPublishPort" Watermark="本机 TCP 端口" AutomationProperties.Name="本机 TCP 端口" />
-            <Button Grid.Column="1" Classes="action" Click="PublishPeerPort" Content="共享端口" />
-          </Grid>
-          <StackPanel x:Name="PeerLocalPorts" Spacing="5" />
-          <TextBlock x:Name="PeerPublishStatus" Classes="hint" IsVisible="False" />
-          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-            <ComboBox x:Name="PeerRemotePorts" PlaceholderText="选择同账号设备的端口"
-                      AutomationProperties.Name="同账号设备的端口" HorizontalAlignment="Stretch"
-                      SelectionChanged="PeerPortSelectionChanged" />
-            <Button Grid.Column="1" Classes="action" Click="RefreshPeerPorts" Content="刷新" />
-          </Grid>
-          <TextBlock x:Name="PeerListStatus" Classes="hint" />
-          <StackPanel Orientation="Horizontal" Spacing="8">
-            <Button x:Name="PeerConnectButton" Classes="action" Click="ConnectPeerPort" Content="打洞连接" IsEnabled="False" />
-            <Button x:Name="PeerCopyAddress" Classes="action" Click="CopyPeerAddress" Content="复制本机入口" IsVisible="False" />
-          </StackPanel>
-          <TextBlock x:Name="PeerConnectionStatus" Classes="hint" />
+        <StackPanel Grid.Row="2" Spacing="4">
+          <Button x:Name="UpdateNav" Classes="nav selected" IsVisible="False" AutomationProperties.Name="软件更新">
+            <StackPanel Spacing="4" HorizontalAlignment="Center">
+              <Canvas Classes="railGlyph">
+                <Path Classes="railPrimary" Data="M12 1 A11 11 0 1 1 12 23 A11 11 0 1 1 12 1 Z" />
+                <Path Fill="White" Data="M11 16 V9 L8.5 11.5 L7 10 L12 5 L17 10 L15.5 11.5 L13 9 V16 Z M8 17 H16 V19 H8 Z" />
+              </Canvas>
+              <TextBlock x:Name="UpdateNavLabel" Text="更新" Classes="railText" />
+            </StackPanel>
+            <Button.Flyout>
+              <Flyout Placement="RightEdgeAlignedBottom" HorizontalOffset="10" FlyoutPresenterClasses="updateCenter"
+                      Opened="UpdateCenterOpened">
+                <Grid Width="436" RowDefinitions="Auto,*,Auto">
+                  <Border Classes="sectionRule" Padding="19,13,13,12">
+                    <Grid ColumnDefinitions="*,Auto">
+                      <TextBlock Text="更新中心" Classes="paneTitle" VerticalAlignment="Center" />
+                      <Button x:Name="CloseUpdateCenterButton" Grid.Column="1" Classes="accountMenuRow" Content="×" Click="CloseUpdateCenter"
+                              MinHeight="32" Padding="10,0" AutomationProperties.Name="关闭更新中心" />
+                    </Grid>
+                  </Border>
+                  <StackPanel Grid.Row="1" Margin="19,14" Spacing="10">
+                    <TextBlock x:Name="UpdateCenterVersion" Classes="sectionTitle" TextWrapping="Wrap" />
+                    <Border Background="#F6F8FB" BorderBrush="#E3E8F0" BorderThickness="1" CornerRadius="9">
+                      <ScrollViewer Height="177" HorizontalScrollBarVisibility="Disabled" Padding="13,9">
+                        <StackPanel x:Name="UpdateCenterNotes" Spacing="6" />
+                      </ScrollViewer>
+                    </Border>
+                  </StackPanel>
+                  <Border Grid.Row="2" Background="#F7F9FC" BorderBrush="#E3E8F0" BorderThickness="0,1,0,0"
+                          CornerRadius="0,0,13,13" Padding="19,12">
+                    <StackPanel Spacing="7">
+                      <TextBlock Text="{Binding #UpdateStatus.Text}" Classes="hint" AutomationProperties.LiveSetting="Polite" />
+                      <ProgressBar Minimum="0" Maximum="100" Value="{Binding #UpdateProgressBar.Value, Mode=OneWay}"
+                                   IsVisible="{Binding #UpdateProgressPanel.IsVisible}" AutomationProperties.Name="更新中心下载进度" />
+                      <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="7">
+                        <Button Classes="action" Content="发布说明" Click="OpenUpdateRelease" />
+                        <TextBlock Grid.Column="1" Text="{Binding #UpdateProgressText.Text}" Classes="hint"
+                                   IsVisible="{Binding #UpdateProgressPanel.IsVisible}" VerticalAlignment="Center" />
+                        <Button x:Name="UpdateCenterAction" Grid.Column="2" Classes="action accent" Click="DownloadUpdate"
+                                Content="{Binding #DownloadUpdateButton.Content}" IsEnabled="{Binding #DownloadUpdateButton.IsEnabled}" />
+                      </Grid>
+                    </StackPanel>
+                  </Border>
+                </Grid>
+              </Flyout>
+            </Button.Flyout>
+          </Button>
+          <Button x:Name="SettingsNav" Classes="nav" Tag="settings" Click="Navigate" AutomationProperties.Name="设置">
+            <StackPanel Spacing="4" HorizontalAlignment="Center">
+              <Canvas Classes="railGlyph">
+                <Path Classes="railPrimary" Data="F0 M10 2 H14 L15 4.6 L16.8 5.6 L19.6 5.2 L21.6 8.7 L20 11 V13 L21.6 15.3 L19.6 18.8 L16.8 18.4 L15 19.4 L14 22 H10 L9 19.4 L7.2 18.4 L4.4 18.8 L2.4 15.3 L4 13 V11 L2.4 8.7 L4.4 5.2 L7.2 5.6 L9 4.6 Z M11.3 4 L10.6 6 L7.6 7.7 L5.5 7.4 L4.8 8.6 L6 10.4 V13.6 L4.8 15.4 L5.5 16.6 L7.6 16.3 L10.6 18 L11.3 20 H12.7 L13.4 18 L16.4 16.3 L18.5 16.6 L19.2 15.4 L18 13.6 V10.4 L19.2 8.6 L18.5 7.4 L16.4 7.7 L13.4 6 L12.7 4 Z" />
+                <Path Classes="railAccent" Data="F0 M12 8 A4 4 0 1 1 12 16 A4 4 0 1 1 12 8 Z M12 10 A2 2 0 1 0 12 14 A2 2 0 1 0 12 10 Z" />
+              </Canvas>
+              <TextBlock Text="设置" Classes="railText" />
+            </StackPanel>
+          </Button>
         </StackPanel>
-      </Border>
+      </Grid>
+    </Border>
 
-      <Border Classes="card">
-        <StackPanel Spacing="11">
-          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-            <TextBlock Text="发布本地网站" FontSize="17" FontWeight="SemiBold" VerticalAlignment="Center" />
-            <Button x:Name="AddTunnelButton" Grid.Column="1" Classes="action" Click="AddTunnel" Content="＋ 添加一条" MinWidth="92" HorizontalContentAlignment="Center" />
-          </Grid>
-          <Grid ColumnDefinitions="*,104,34" ColumnSpacing="8">
-            <TextBlock Classes="hint" Text="公网域名（门户预留）" FontSize="12" />
-            <TextBlock Grid.Column="1" Classes="hint" Text="本机端口" FontSize="12" />
-          </Grid>
-          <StackPanel x:Name="TunnelList" Spacing="8" />
-          <TextBlock x:Name="PortHint" Classes="hint" Text="端口是这台电脑上网站正在监听的端口，等同命令行的 http &lt;本地端口&gt;。" />
-          <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-            <Button x:Name="StartButton" Classes="action accent" Click="StartPublishing" Content="启动全部" MinWidth="96" HorizontalContentAlignment="Center" />
-            <Button x:Name="StopButton" Classes="action" IsVisible="False" Click="StopPublishing" Content="停止" MinWidth="96" HorizontalContentAlignment="Center" />
-          </StackPanel>
-        </StackPanel>
-      </Border>
+    <Panel Grid.Column="1">
+      <Grid x:Name="PeersPage" ColumnDefinitions="4*,6*">
+        <Border BorderBrush="#E8EBEF" BorderThickness="0,0,1,0" Background="#FFFFFF">
+          <ScrollViewer HorizontalScrollBarVisibility="Disabled">
+            <Grid ColumnDefinitions="*,*" RowDefinitions="Auto,Auto" ColumnSpacing="12" RowSpacing="22"
+                  Margin="16,24,16,38" MaxWidth="244" VerticalAlignment="Center">
+              <Button x:Name="PeerShareAction" Classes="workspaceAction" Tag="share" Click="NavigatePeerWorkspace"
+                      AutomationProperties.Name="共享本机端口">
+                <StackPanel Spacing="8">
+                  <Border Classes="actionIcon">
+                    <Viewbox Classes="actionGlyphBox">
+                        <Canvas Classes="actionGlyph">
+                          <Path Fill="#B4D9FF" Data="M4 22 H13 L16 28 H32 L35 22 H44 V36 Q44 42 38 42 H10 Q4 42 4 36 Z" />
+                          <Path Fill="#F7FBFF" Data="M4 22 H13 L16 28 H32 L35 22 H44 V31 Q44 35 40 35 H8 Q4 35 4 31 Z" />
+                          <Canvas Classes="actionGlyph restMark">
+                            <Path Fill="White" Data="M22 6 Q24 4 26 6 L34 14 Q36 16 34 18 Q32 20 30 18 L27 15 V23 Q27 26 24 26 Q21 26 21 23 V15 L18 18 Q16 20 14 18 Q12 16 14 14 Z" />
+                          </Canvas>
+                          <Canvas Classes="actionGlyph hoverMark">
+                            <Path Data="M24 21 V4 M16 12 L24 4 L32 12" Stroke="White"
+                                  StrokeThickness="5" StrokeLineCap="Round" StrokeJoin="Round" />
+                            <Path Data="M8 9 L10 12 M40 9 L38 12" Stroke="#B4D9FF"
+                                  StrokeThickness="3" StrokeLineCap="Round" />
+                          </Canvas>
+                        </Canvas>
+                    </Viewbox>
+                  </Border>
+                  <TextBlock Text="共享端口" Classes="workspaceLabel" HorizontalAlignment="Center" />
+                </StackPanel>
+              </Button>
+              <Button x:Name="PeerConnectAction" Grid.Column="1" Classes="workspaceAction" Tag="connect" Click="NavigatePeerWorkspace"
+                      AutomationProperties.Name="连接远端服务">
+                <StackPanel Spacing="8">
+                  <Border Classes="actionIcon">
+                    <Viewbox Classes="actionGlyphBox">
+                        <Canvas Classes="actionGlyph">
+                          <Canvas Classes="actionGlyph restMark">
+                            <Path Data="M25 12 L28 9 C31 6 37 6 40 9 C43 12 43 18 40 21 L33 28 C30 31 26 31 23 28"
+                                  Stroke="#BDDFFF" StrokeThickness="5.5" StrokeLineCap="Round" />
+                            <Path Data="M23 36 L20 39 C17 42 11 42 8 39 C5 36 5 30 8 27 L15 20 C18 17 22 17 25 20"
+                                  Stroke="White" StrokeThickness="5.5" StrokeLineCap="Round" />
+                            <Path Data="M19 29 L29 19" Stroke="White" StrokeThickness="5" StrokeLineCap="Round" />
+                          </Canvas>
+                          <Canvas Classes="actionGlyph hoverMark">
+                            <Path Data="M20 24 H28" Stroke="#BDDFFF" StrokeThickness="5" StrokeLineCap="Round" />
+                            <Path Data="M17 13 L13 13 C7 13 3 18 3 24 C3 30 7 35 13 35 H17 C22 35 26 30 26 24
+                                        M31 35 H35 C41 35 45 30 45 24 C45 18 41 13 35 13 H31 C26 13 22 18 22 24"
+                                  Stroke="White" StrokeThickness="5" StrokeLineCap="Round" />
+                          </Canvas>
+                        </Canvas>
+                    </Viewbox>
+                  </Border>
+                  <TextBlock Text="连接远端" Classes="workspaceLabel" HorizontalAlignment="Center" />
+                </StackPanel>
+              </Button>
+              <Button x:Name="PeerMeshAction" Grid.Row="1" Classes="workspaceAction" Tag="mesh" Click="NavigatePeerWorkspace"
+                      AutomationProperties.Name="L3 私网设置">
+                <StackPanel Spacing="8">
+                  <Border Classes="actionIcon">
+                    <Viewbox Classes="actionGlyphBox">
+                        <Canvas Classes="actionGlyph">
+                          <Path Data="M24 16 V24 M10 32 V27 Q10 24 13 24 H35 Q38 24 38 27 V32"
+                                Stroke="#B8DBFF" StrokeThickness="4" StrokeLineCap="Round" />
+                          <Canvas Classes="actionGlyph restMark">
+                            <Border Canvas.Left="15" Canvas.Top="5" Width="18" Height="14" CornerRadius="5" Background="White" />
+                            <Border Canvas.Left="3" Canvas.Top="30" Width="14" Height="13" CornerRadius="4" Background="White" />
+                            <Border Canvas.Left="31" Canvas.Top="30" Width="14" Height="13" CornerRadius="4" Background="#E0F1FF" />
+                          </Canvas>
+                          <Canvas Classes="actionGlyph hoverMark">
+                            <Path Fill="White" Data="M24 2 L34 11 L24 21 L14 11 Z" />
+                            <Ellipse Canvas.Left="2" Canvas.Top="29" Width="16" Height="16" Fill="#E0F1FF" />
+                            <Ellipse Canvas.Left="30" Canvas.Top="29" Width="16" Height="16" Fill="White" />
+                            <Ellipse Canvas.Left="7" Canvas.Top="34" Width="6" Height="6" Fill="#4598F5" />
+                            <Ellipse Canvas.Left="35" Canvas.Top="34" Width="6" Height="6" Fill="#4598F5" />
+                          </Canvas>
+                        </Canvas>
+                    </Viewbox>
+                  </Border>
+                  <TextBlock Text="L3 私网" Classes="workspaceLabel" HorizontalAlignment="Center" />
+                </StackPanel>
+              </Button>
+              <Button x:Name="NewTunnelAction" Grid.Row="1" Grid.Column="1" Classes="workspaceAction"
+                      Click="OpenNewTunnel" IsEnabled="{Binding #AddTunnelButton.IsEnabled}" AutomationProperties.Name="新增公网隧道">
+                <StackPanel Spacing="8">
+                  <Border Classes="actionIcon">
+                    <Viewbox Classes="actionGlyphBox">
+                        <Canvas Classes="actionGlyph">
+                          <Path Fill="#B8DAFF" Data="M6 33 V22 A18 18 0 0 1 42 22 V33 Q42 37 38 37 H34 V22 A10 10 0 0 0 14 22 V37 H10 Q6 37 6 33 Z" />
+                          <Path Fill="White" Data="M6 29 V22 A18 18 0 0 1 42 22 V29 H34 V22 A10 10 0 0 0 14 22 V29 Z" />
+                          <Canvas Classes="actionGlyph restMark">
+                            <Path Fill="White" Data="M18 32 H26 L24 30 Q22 28 24 26 Q26 24 28 26 L35 33 Q37 35 35 37 L28 44 Q26 46 24 44 Q22 42 24 40 L26 38 H18 Q15 38 15 35 Q15 32 18 32 Z" />
+                          </Canvas>
+                          <Canvas Classes="actionGlyph hoverMark">
+                            <Path Data="M24 25 V43 M15 34 H33" Stroke="White" StrokeThickness="5.5"
+                                  StrokeLineCap="Round" />
+                          </Canvas>
+                        </Canvas>
+                    </Viewbox>
+                  </Border>
+                  <TextBlock Text="新增隧道" Classes="workspaceLabel" HorizontalAlignment="Center" />
+                </StackPanel>
+              </Button>
+            </Grid>
+          </ScrollViewer>
+        </Border>
 
-      <Border Classes="card" Background="#F7FAFF">
-        <StackPanel Spacing="9">
-          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-            <TextBlock Text="公网地址" FontSize="17" FontWeight="SemiBold" VerticalAlignment="Center" />
-            <Border Grid.Column="1" Background="#EAF1FC" Padding="9,4" CornerRadius="8">
-              <TextBlock x:Name="StatusText" Text="未启动" Foreground="#244982" FontSize="12" FontWeight="Medium" AutomationProperties.LiveSetting="Polite" />
+        <Grid Grid.Column="1" RowDefinitions="Auto,*">
+          <Border Classes="sectionRule" Margin="32,0" Padding="0,44,0,15">
+            <Grid RowDefinitions="Auto,Auto" RowSpacing="12">
+              <TextBlock Text="同账号设备" FontSize="32" FontWeight="SemiBold" />
+              <Grid Grid.Row="1" ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                <TextBlock Text="P2P 直连" Classes="hint" VerticalAlignment="Center" />
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
+                  <TextBlock Text="自动发现" FontSize="14" VerticalAlignment="Center" />
+                  <ToggleSwitch x:Name="CloudPeerSwitch" OnContent="" OffContent="" MinWidth="44"
+                                IsCheckedChanged="PrivateOptionsChanged" AutomationProperties.Name="P2P 自动发现"
+                                VerticalAlignment="Center" />
+                </StackPanel>
+              </Grid>
+            </Grid>
+          </Border>
+          <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Disabled">
+            <Grid RowDefinitions="Auto,*" Margin="32,24,32,24">
+              <Button x:Name="PeerOverviewAction" Classes="action back" Tag="overview" Click="NavigatePeerWorkspace"
+                      Content="‹  设备概览" IsVisible="False" Margin="0,0,0,20" />
+              <Panel Grid.Row="1">
+                <Grid x:Name="PeerOverviewPane">
+                  <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center"
+                              MaxWidth="400" Spacing="19" Margin="0,18,0,25">
+                    <Grid Width="206" Height="149" HorizontalAlignment="Center" IsHitTestVisible="False">
+                      <Ellipse Width="152" Height="130" Fill="#F2F6FD" HorizontalAlignment="Center" />
+                      <Ellipse Width="170" Height="27" Fill="#ECF3FF" HorizontalAlignment="Center"
+                               VerticalAlignment="Bottom" Margin="0,0,0,9" />
+                      <Border Width="141" Height="77" CornerRadius="13" BorderBrush="#BBD3F8" BorderThickness="1.5"
+                              HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,30,0,0">
+                        <Border.Background>
+                          <LinearGradientBrush StartPoint="0%,0%" EndPoint="100%,100%">
+                            <GradientStop Offset="0" Color="#FCFDFF" />
+                            <GradientStop Offset="1" Color="#D8E7FF" />
+                          </LinearGradientBrush>
+                        </Border.Background>
+                        <PathIcon Width="41" Height="41" Foreground="#83A9E7"
+                                  Data="M 5,6 H 13 V 8 H 5 A 3,3 0 0 0 5,14 H 10 V 16 H 5 A 5,5 0 0 1 5,6 Z M 19,8 A 5,5 0 0 1 19,18 H 11 V 16 H 19 A 3,3 0 0 0 19,10 H 14 V 8 Z M 8,11 H 16 V 13 H 8 Z" />
+                      </Border>
+                      <Border Width="181" Height="9" CornerRadius="0,0,6,6" Background="#C2D8FA"
+                              HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,105,0,0" />
+                      <Border Width="31" Height="42" CornerRadius="7" Background="#F7FAFF"
+                              BorderBrush="#A9C6F3" BorderThickness="1.5"
+                              HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,16,20">
+                        <Ellipse Width="4" Height="4" Fill="#86AAE3" VerticalAlignment="Bottom" Margin="0,0,0,5" />
+                      </Border>
+                      <Ellipse Width="8" Height="8" Fill="#B1CCF5" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="25,24,0,0" />
+                      <Ellipse Width="6" Height="6" Fill="#D0E1FA" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,17,29,0" />
+                    </Grid>
+                    <TextBlock x:Name="PeerDeviceStatus" Classes="hint" FontSize="16" TextAlignment="Center"
+                               AutomationProperties.LiveSetting="Polite" />
+                  </StackPanel>
+                </Grid>
+
+                <StackPanel x:Name="PeerSharePane" IsVisible="False" Spacing="18" MaxWidth="510">
+                  <StackPanel Spacing="6">
+                    <TextBlock Text="共享本机端口" Classes="paneTitle" />
+                    <TextBlock Text="共享后，登录同一账号的设备可以发现并连接这个端口。" Classes="hint" />
+                  </StackPanel>
+                  <StackPanel Spacing="7">
+                    <TextBlock Text="本机 TCP 端口" Classes="label" />
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                      <TextBox x:Name="PeerPublishPort" PlaceholderText="例如 3389" MaxLength="5" AutomationProperties.Name="本机 TCP 端口" />
+                      <Button x:Name="SharePeerButton" Grid.Column="1" Classes="action accent" Click="PublishPeerPort" Content="共享端口" />
+                    </Grid>
+                  </StackPanel>
+                  <TextBlock Classes="hint" Text="请登录并开启自动发现后再共享端口。"
+                             IsVisible="{Binding !#SharePeerButton.IsEnabled}" />
+                  <StackPanel x:Name="PeerLocalPorts" Spacing="6" />
+                  <TextBlock x:Name="PeerPublishStatus" Classes="hint" IsVisible="False" />
+                </StackPanel>
+
+                <StackPanel x:Name="PeerConnectPane" IsVisible="False" Spacing="15" MaxWidth="510">
+                  <TextBlock Text="连接远端服务" Classes="paneTitle" />
+                  <StackPanel Spacing="7">
+                    <TextBlock Text="远端共享端口" Classes="label" />
+                    <ListBox x:Name="PeerRemotePorts" MaxHeight="145" IsVisible="False"
+                             AutomationProperties.Name="其他设备的共享端口" SelectionChanged="PeerPortSelectionChanged" />
+                    <TextBlock x:Name="PeerListStatus" Classes="hint" />
+                  </StackPanel>
+                  <StackPanel Spacing="7">
+                    <TextBlock Text="本机监听端口" Classes="label" />
+                    <TextBox x:Name="PeerListenPort" PlaceholderText="留空自动分配" MaxLength="5" AutomationProperties.Name="本机监听端口" />
+                  </StackPanel>
+                  <ToggleSwitch x:Name="PeerConnectButton" Content="连接所选端口" IsCheckedChanged="ConnectPeerPort" IsEnabled="False" />
+                  <SelectableTextBlock x:Name="PeerConnectionStatus" TextWrapping="Wrap" FontSize="13" AutomationProperties.LiveSetting="Polite" />
+                  <Button x:Name="PeerCopyAddress" Classes="action" Click="CopyPeerAddress" Content="复制本机入口" IsVisible="False" />
+                </StackPanel>
+
+                <StackPanel x:Name="PeerMeshPane" IsVisible="False" Spacing="16" MaxWidth="510">
+                  <StackPanel Spacing="6">
+                    <TextBlock Text="L3 私网" Classes="paneTitle" />
+                    <TextBlock Text="通过虚拟 IP 直接访问私网中的设备。" Classes="hint" />
+                  </StackPanel>
+                  <Border Classes="sectionRule" Padding="0,6,0,14">
+                    <ToggleSwitch x:Name="CloudL3Switch" Content="启用 L3 私网" IsCheckedChanged="PrivateOptionsChanged"
+                                  AutomationProperties.Name="L3 私网" />
+                  </Border>
+                  <ToggleSwitch x:Name="UnattendedMeshSwitch" Content="无人登录时保持 L3 在线" IsCheckedChanged="UnattendedMeshChanged" IsVisible="False" />
+                  <TextBlock x:Name="MeshStatus" Classes="hint" IsVisible="False" />
+                  <Button x:Name="MeshPermissionButton" Classes="action" Click="GrantMeshPermission" Content="授权创建虚拟网卡" IsVisible="False" />
+                </StackPanel>
+              </Panel>
+            </Grid>
+          </ScrollViewer>
+        </Grid>
+      </Grid>
+
+      <Grid x:Name="TunnelsPage" IsVisible="False" RowDefinitions="Auto,*">
+        <Border Classes="sectionRule" Padding="30,21,30,17">
+          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+            <TextBlock Text="公网隧道" Classes="pageTitle" VerticalAlignment="Center" />
+            <Button x:Name="AddTunnelButton" Grid.Column="1" Classes="action accent" Click="AddTunnel" Content="＋  新增隧道" VerticalAlignment="Center" />
+          </Grid>
+        </Border>
+        <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Disabled">
+          <StackPanel Margin="30,19,30,26" Spacing="18">
+            <Border Classes="sectionRule" Padding="0,0,0,15">
+              <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="12">
+                <TextBlock Text="接入方式" Classes="label" VerticalAlignment="Center" />
+                <ComboBox x:Name="ConnectionMode" Grid.Column="1" SelectedIndex="0" SelectionChanged="ConnectionModeChanged" MinWidth="142">
+                  <ComboBoxItem Content="门户账号" />
+                  <ComboBoxItem Content="自托管节点" />
+                </ComboBox>
+                <Border Grid.Column="2" Background="#EDF3FF" Padding="10,6" CornerRadius="7" VerticalAlignment="Center">
+                  <TextBlock x:Name="StatusText" Text="未启动" Foreground="#2956A6" FontSize="12" AutomationProperties.LiveSetting="Polite" />
+                </Border>
+              </Grid>
             </Border>
-          </Grid>
-          <TextBlock x:Name="StatusDetail" Classes="hint" Text="启动后，这里会显示可以分享的地址。" AutomationProperties.LiveSetting="Polite" />
-          <TextBlock x:Name="LocalSiteNote" Classes="hint" Foreground="#8A5A00" IsVisible="False" />
-          <StackPanel x:Name="AddressList" Spacing="7" />
-        </StackPanel>
-      </Border>
-    </StackPanel>
-  </ScrollViewer>
+            <StackPanel x:Name="TunnelEmpty" HorizontalAlignment="Center" Margin="0,31,0,39" Spacing="12">
+              <Border Width="70" Height="64" CornerRadius="18" Background="#EDF3FF" HorizontalAlignment="Center">
+                <PathIcon Width="29" Height="29" Foreground="#497BCB"
+                          Data="M 2,5 H 15 L 12,2 H 15 L 20,6 L 15,10 H 12 L 15,7 H 2 Z M 22,15 H 9 L 12,12 H 9 L 4,16 L 9,20 H 12 L 9,17 H 22 Z" />
+              </Border>
+              <TextBlock Text="暂无隧道" Classes="sectionTitle" HorizontalAlignment="Center" />
+              <TextBlock Text="添加 HTTP、TCP 或 UDP 隧道，将本机服务发布到公网。" Classes="hint" TextAlignment="Center" />
+            </StackPanel>
+            <StackPanel x:Name="TunnelList" Spacing="10" />
+            <TextBlock x:Name="PortHint" Classes="hint" />
+            <Border Classes="sectionRule" Padding="0,0,0,15">
+              <StackPanel Spacing="7">
+                <TextBlock Text="公网地址" Classes="sectionTitle" />
+                <TextBlock x:Name="StatusDetail" Classes="hint" AutomationProperties.LiveSetting="Polite" />
+                <TextBlock x:Name="ConnectionCounts" Classes="hint" />
+                <StackPanel x:Name="AddressList" Spacing="7" />
+              </StackPanel>
+            </Border>
+            <Expander Header="连接日志" HorizontalAlignment="Stretch">
+              <TextBox x:Name="SessionLog" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap" Height="180" />
+            </Expander>
+          </StackPanel>
+        </ScrollViewer>
+      </Grid>
+
+      <Grid x:Name="SettingsPage" IsVisible="False" RowDefinitions="Auto,*">
+        <Border Classes="sectionRule" Padding="27,22,27,16">
+          <TextBlock Text="设置" Classes="pageTitle" />
+        </Border>
+        <Grid Grid.Row="1" ColumnDefinitions="170,*">
+          <Border Background="#FAFBFD" BorderBrush="#E3E8F0" BorderThickness="0,0,1,0" Padding="11,14">
+            <StackPanel Spacing="6">
+              <Button x:Name="GeneralSettingsNav" Classes="settingNav selected" Tag="general" Click="NavigateSettings" Content="常规" />
+              <Button x:Name="NodeSettingsNav" Classes="settingNav" Tag="node" Click="NavigateSettings" Content="自托管与配置" />
+              <Button x:Name="ManualSettingsNav" Classes="settingNav" Tag="manual" Click="NavigateSettings" Content="手动配对" />
+              <Button x:Name="AboutSettingsNav" Classes="settingNav" Tag="about" Click="NavigateSettings" Content="关于" />
+            </StackPanel>
+          </Border>
+          <Panel Grid.Column="1">
+            <ScrollViewer x:Name="GeneralSettingsPage" HorizontalScrollBarVisibility="Disabled">
+              <StackPanel Margin="30,26" Spacing="20">
+                <Border Classes="sectionRule" Padding="0,0,0,18">
+                  <StackPanel Spacing="11">
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                      <StackPanel Spacing="4">
+                        <TextBlock Text="登录后启动" Classes="sectionTitle" />
+                        <TextBlock x:Name="StartupStatus" Classes="hint" />
+                      </StackPanel>
+                      <ToggleSwitch x:Name="StartupSwitch" Grid.Column="1" Content="开机自启" IsCheckedChanged="StartupChanged" />
+                    </Grid>
+                  </StackPanel>
+                </Border>
+                <Border x:Name="AccountSettings" Classes="sectionRule" Padding="0,0,0,18" IsVisible="False">
+                  <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                    <TextBlock Text="账号配置" Classes="sectionTitle" VerticalAlignment="Center" />
+                    <Button x:Name="RefreshProfileButton" Grid.Column="1" Classes="action" Click="RefreshProfile" Content="刷新账号配置" />
+                  </Grid>
+                </Border>
+
+              </StackPanel>
+            </ScrollViewer>
+            <ScrollViewer x:Name="NodeSettingsPage" IsVisible="False" HorizontalScrollBarVisibility="Disabled">
+              <Border Margin="30,26" VerticalAlignment="Top">
+                <StackPanel Spacing="10">
+                  <TextBlock Text="自托管节点" Classes="sectionTitle" />
+                  <TextBlock Text="节点地址" Classes="label" />
+                  <TextBox x:Name="NodeAddress" PlaceholderText="节点地址，例如 https://node.example.net:443" />
+                  <TextBlock Text="节点接入令牌" Classes="label" />
+                  <TextBox x:Name="NodeToken" PasswordChar="●" PlaceholderText="节点接入令牌" />
+                  <TextBox x:Name="NodeFingerprint" PlaceholderText="证书 SHA-256 指纹（可选）" />
+                  <StackPanel Orientation="Horizontal" Spacing="8">
+                    <Button x:Name="SaveNodeButton" Classes="action" Click="SaveNode" Content="保存节点" />
+                    <Button x:Name="ForgetNodeButton" Classes="action" Click="ForgetNode" Content="清除节点" />
+                  </StackPanel>
+                  <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                    <TextBox x:Name="EnrollmentCode" PasswordChar="●" PlaceholderText="入网码（fte2 带节点地址）" />
+                    <Button x:Name="EnrollButton" Grid.Column="1" Classes="action" Click="EnrollNode" Content="使用入网码" />
+                  </Grid>
+                  <TextBlock x:Name="NodeStatus" Classes="hint" />
+                  <WrapPanel Orientation="Horizontal">
+                    <ToggleSwitch x:Name="NodePeerSwitch" Content="入网 P2P" IsCheckedChanged="PrivateOptionsChanged" Margin="0,0,18,0" />
+                    <ToggleSwitch x:Name="NodeL3Switch" Content="自托管 L3" IsCheckedChanged="PrivateOptionsChanged" />
+                  </WrapPanel>
+                  <TextBlock Text="配置文件" Classes="sectionTitle" Margin="0,6,0,0" />
+                  <Button x:Name="OpenConfigButton" Classes="action" Click="OpenConfig" Content="选择文件…" />
+                  <ToggleSwitch x:Name="ConfigSwitch" Content="运行配置文件" IsCheckedChanged="ConfigChanged" />
+                  <TextBlock x:Name="ConfigStatus" Classes="hint" />
+                  <TextBlock Classes="hint" Text="运行 INI 或 JSON 配置中的公网映射、自托管 P2P、SOCKS5 或虚拟网卡选项。" />
+                </StackPanel>
+              </Border>
+            </ScrollViewer>
+            <ScrollViewer x:Name="ManualSettingsPage" IsVisible="False" HorizontalScrollBarVisibility="Disabled">
+              <Border Margin="30,26" VerticalAlignment="Top">
+                <StackPanel Spacing="9">
+                  <TextBlock Text="无账号配对" Classes="sectionTitle" />
+                  <ComboBox x:Name="ManualRole" SelectedIndex="0">
+                    <ComboBoxItem Content="提供端 · 共享本机服务" />
+                    <ComboBoxItem Content="访客端 · 建立本机入口" />
+                  </ComboBox>
+                  <Grid ColumnDefinitions="110,*" ColumnSpacing="8">
+                    <TextBox x:Name="ManualPort" PlaceholderText="TCP 端口" />
+                    <TextBox x:Name="ManualStun" Grid.Column="1" PlaceholderText="STUN（留空用公共节点，输入 - 仅收集本地地址）" />
+                  </Grid>
+                  <StackPanel Orientation="Horizontal" Spacing="8">
+                    <ToggleSwitch x:Name="ManualSwitch" Content="手动配对" IsCheckedChanged="ManualChanged" />
+                    <Button x:Name="ManualCopy" Click="CopyManualCode" Content="复制本机配对码" IsEnabled="False" />
+                  </StackPanel>
+                  <TextBlock Classes="hint" Text="邀请和应答只在本次配对有效。重启后需要交换新配对码。" />
+                  <TextBox x:Name="ManualCodeOutput" IsReadOnly="True" TextWrapping="Wrap" MaxHeight="85" IsVisible="False" />
+                  <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                    <TextBox x:Name="ManualInput" PlaceholderText="粘贴对端邀请或应答" IsEnabled="False" />
+                    <Button Grid.Column="1" x:Name="ManualSend" Click="SendManualCode" Content="提交" IsEnabled="False" />
+                  </Grid>
+                  <TextBox x:Name="ManualLog" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap" MaxHeight="160" />
+                </StackPanel>
+              </Border>
+            </ScrollViewer>
+            <ScrollViewer x:Name="AboutSettingsPage" IsVisible="False" HorizontalScrollBarVisibility="Disabled">
+              <StackPanel Margin="30,26" Spacing="20" VerticalAlignment="Top">
+                <Grid ColumnDefinitions="48,*" ColumnSpacing="14">
+                  <Image Width="48" Height="48" Source="avares://FastTunnel.Desktop/Assets/FastTunnel.ico" />
+                  <StackPanel Grid.Column="1" Spacing="5" VerticalAlignment="Center">
+                    <TextBlock Text="FastTunnel" Classes="paneTitle" />
+                    <TextBlock x:Name="DesktopVersionText" Classes="hint" />
+                  </StackPanel>
+                </Grid>
+                <Border BorderBrush="#E3E8F0" BorderThickness="1" CornerRadius="12" Padding="14">
+                  <StackPanel Spacing="10">
+                    <TextBlock Text="软件更新" Classes="sectionTitle" />
+                    <TextBlock x:Name="UpdateStatus" Classes="hint" IsVisible="False" AutomationProperties.LiveSetting="Polite" />
+                    <StackPanel x:Name="UpdateProgressPanel" IsVisible="False" Spacing="5">
+                      <ProgressBar x:Name="UpdateProgressBar" Minimum="0" Maximum="100" AutomationProperties.Name="更新下载进度" />
+                      <TextBlock x:Name="UpdateProgressText" Classes="hint" />
+                    </StackPanel>
+                    <WrapPanel ItemSpacing="8" LineSpacing="8">
+                      <Button x:Name="CheckUpdateButton" Classes="action" Click="CheckForUpdates" Content="检查更新" />
+                      <Button x:Name="DownloadUpdateButton" Classes="action accent" Click="DownloadUpdate" Content="下载更新" IsVisible="False" />
+                      <Button x:Name="OpenUpdateFolderButton" Classes="action" Click="OpenUpdateFolder" Content="打开下载位置" IsVisible="False" />
+                    </WrapPanel>
+                  </StackPanel>
+                </Border>
+                <StackPanel Spacing="9">
+                  <TextBlock Text="源码仓库" Classes="sectionTitle" />
+                  <Border BorderBrush="#E3E8F0" BorderThickness="1" CornerRadius="12" Padding="4">
+                    <StackPanel>
+                      <!-- GitHub and Gitee brand mark paths from Simple Icons. -->
+                      <Button x:Name="GitHubRepositoryButton" Classes="accountMenuRow repository"
+                              Click="OpenRepositoryLink" Tag="{Binding #GitHubRepositoryAddress.Text}"
+                              AutomationProperties.Name="打开 GitHub 仓库">
+                        <Grid ColumnDefinitions="34,*,12" ColumnSpacing="12">
+                          <Border Width="34" Height="34" Background="#F2F4F7" CornerRadius="8">
+                            <PathIcon Width="21" Height="21" Foreground="#181717"
+                                      Data="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12Z" />
+                          </Border>
+                          <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                            <TextBlock Text="GitHub" FontWeight="Medium" />
+                            <TextBlock x:Name="GitHubRepositoryAddress" Text="https://github.com/FastTunnel/FastTunnel"
+                                       Classes="hint" TextWrapping="Wrap" />
+                          </StackPanel>
+                          <PathIcon Grid.Column="2" Classes="accountMenuArrow" />
+                        </Grid>
+                      </Button>
+                      <Button x:Name="GiteeRepositoryButton" Classes="accountMenuRow repository"
+                              Click="OpenRepositoryLink" Tag="{Binding #GiteeRepositoryAddress.Text}"
+                              AutomationProperties.Name="打开 Gitee 仓库">
+                        <Grid ColumnDefinitions="34,*,12" ColumnSpacing="12">
+                          <Border Width="34" Height="34" Background="#FCEEF0" CornerRadius="8">
+                            <PathIcon Width="21" Height="21" Foreground="#C71D23"
+                                      Data="M11.984 0A12 12 0 0 0 0 12a12 12 0 0 0 12 12 12 12 0 0 0 12-12A12 12 0 0 0 12 0a12 12 0 0 0-.016 0zm6.09 5.333c.328 0 .593.266.592.593v1.482a.594.594 0 0 1-.593.592H9.777c-.982 0-1.778.796-1.778 1.778v5.63c0 .327.266.592.593.592h5.63c.982 0 1.778-.796 1.778-1.778v-.296a.593.593 0 0 0-.592-.593h-4.15a.592.592 0 0 1-.592-.592v-1.482a.593.593 0 0 1 .593-.592h6.815c.327 0 .593.265.593.592v3.408a4 4 0 0 1-4 4H5.926a.593.593 0 0 1-.593-.593V9.778a4.444 4.444 0 0 1 4.445-4.444h8.296Z" />
+                          </Border>
+                          <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                            <TextBlock Text="Gitee" FontWeight="Medium" />
+                            <TextBlock x:Name="GiteeRepositoryAddress" Text="https://gitee.com/Hgui/FastTunnel"
+                                       Classes="hint" TextWrapping="Wrap" />
+                          </StackPanel>
+                          <PathIcon Grid.Column="2" Classes="accountMenuArrow" />
+                        </Grid>
+                      </Button>
+                    </StackPanel>
+                  </Border>
+                  <TextBlock x:Name="RepositoryLinkError" Classes="hint" Foreground="#AB3737" IsVisible="False"
+                             Text="无法打开仓库，请检查系统的默认浏览器设置。" AutomationProperties.LiveSetting="Polite" />
+                </StackPanel>
+              </StackPanel>
+            </ScrollViewer>
+          </Panel>
+        </Grid>
+      </Grid>
+    </Panel>
+  </Grid>
 </Window>

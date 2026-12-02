@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Net;
 using System.Net.Http;
 using System.Net.Sockets;
 using System.Net.WebSockets;
@@ -20,12 +21,13 @@ public sealed partial class MainWindow
 {
     private PeerPortsSession? peerPorts;
     private Task peerPortsStopped = Task.CompletedTask;
+    private int peerPortsGeneration;
 
-    private void StartPeerPorts(string token, bool enabled)
+    private async void StartPeerPorts(string token)
     {
-        StopPeerPorts();
-        PeerPortsPanel.IsVisible = enabled;
-        if (!enabled)
+        var generation = ++peerPortsGeneration;
+        await peerPortsStopped;
+        if (closing || generation != peerPortsGeneration || !preferences.CloudPeer || savedToken != token || peerPorts is not null)
             return;
 
         PeerLocalPorts.Children.Clear();
@@ -33,27 +35,37 @@ public sealed partial class MainWindow
         PeerPublishStatus.IsVisible = false;
         PeerCopyAddress.IsVisible = false;
         PeerConnectionStatus.Text = "";
-        PeerListStatus.Text = "正在查询已共享的端口…";
+        PeerDeviceStatus.Text = "正在发现同账号设备…";
+        PeerListStatus.Text = "";
         try
         {
             var node = new SuiDaoServer { ServerAddr = agent.ServerAddr, ServerPort = agent.ServerPort };
-            var state = new PeerPortsSession(node, token, CredentialStore.MeshCertificate());
+            var state = new PeerPortsSession(node, token, CredentialStore.SigningCertificate());
             peerPorts = state;
+            SharePeerButton.IsEnabled = true;
+            foreach (var share in preferences.SharedPorts ?? [])
+                AddPeerShareRow(state, share);
             state.Tasks.Add(WatchPeerPortsAsync(state));
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or CryptographicException)
         {
-            PeerListStatus.Text = "无法读取设备凭据，请重新登录。";
+            PeerDeviceStatus.Text = "无法读取设备凭据，请重新登录。";
         }
         UpdatePeerConnectButton();
     }
 
     private Task StopPeerPorts()
     {
+        peerPortsGeneration++;
         if (peerPorts is { } state)
         {
             peerPorts = null;
-            PeerPortsPanel.IsVisible = false;
+            PeerLocalPorts.Children.Clear();
+            PeerRemotePorts.ItemsSource = null;
+            PeerRemotePorts.IsVisible = false;
+            PeerCopyAddress.IsVisible = false;
+            PeerConnectionStatus.Text = "";
+            UpdatePeerConnectButton();
             peerPortsStopped = Task.WhenAll(peerPortsStopped, state.StopAsync());
         }
         return peerPortsStopped;
@@ -70,12 +82,6 @@ public sealed partial class MainWindow
         catch (OperationCanceledException) when (state.Lifetime.IsCancellationRequested) { }
     }
 
-    private async void RefreshPeerPorts(object? sender, RoutedEventArgs e)
-    {
-        if (peerPorts is { } state)
-            await RefreshPeerPortsAsync(state);
-    }
-
     private async Task RefreshPeerPortsAsync(PeerPortsSession state)
     {
         if (state.Refreshing)
@@ -83,18 +89,34 @@ public sealed partial class MainWindow
         state.Refreshing = true;
         try
         {
-            var results = await state.Client.ListAsync(state.Lifetime.Token);
+            var discovery = state.Client.DiscoverDevicesAsync(state.Lifetime.Token);
+            var shared = state.Client.ListAsync(state.Lifetime.Token);
+            await Task.WhenAll(discovery, shared);
+            var devices = await discovery;
+            var results = await shared;
             if (peerPorts != state)
                 return;
 
+            var online = devices.Concat(results.Select(port => port.DeviceId)).Distinct().Order(StringComparer.Ordinal).ToArray();
+            PeerDeviceStatus.Text = online.Length == 0
+                ? "暂未发现其他设备。在另一台电脑登录同一账号并开启 P2P。"
+                : $"在线设备（{online.Length}）  {string.Join("、", online)}";
             var ports = results.Select(port => new PeerPortChoice(port)).ToArray();
-            var selected = PeerRemotePorts.SelectedItem as PeerPortChoice;
+            var selected = preferences.PeerTarget is { } target ? new PeerPortChoice(target) : PeerRemotePorts.SelectedItem as PeerPortChoice;
             if (PeerRemotePorts.ItemsSource is not PeerPortChoice[] current || !current.SequenceEqual(ports))
             {
                 PeerRemotePorts.ItemsSource = ports;
                 PeerRemotePorts.SelectedItem = Array.Find(ports, choice => choice == selected);
             }
-            PeerListStatus.Text = ports.Length == 0 ? "其他设备暂无已共享的端口。" : $"发现 {ports.Length} 个共享端口。";
+            if (preferences.PeerTarget is { } configured && state.Connection is null)
+            {
+                if (results.Contains(configured))
+                    StartPeerConnection(state, configured);
+                else
+                    PeerConnectionStatus.Text = $"等待 {configured.DeviceId} · TCP {configured.Port} 上线。";
+            }
+            PeerRemotePorts.IsVisible = ports.Length > 0;
+            PeerListStatus.Text = ports.Length == 0 ? "暂无共享端口。" : "";
         }
         catch (OperationCanceledException) when (state.Lifetime.IsCancellationRequested) { }
         catch (Exception error) when (error is HttpRequestException or OperationCanceledException or JsonException)
@@ -102,7 +124,13 @@ public sealed partial class MainWindow
             if (peerPorts == state)
             {
                 PeerRemotePorts.ItemsSource = null;
-                PeerListStatus.Text = "暂时无法查询共享端口，稍后重试。";
+                PeerRemotePorts.IsVisible = false;
+                PeerDeviceStatus.Text = (error as HttpRequestException)?.StatusCode switch
+                {
+                    HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden => "节点未接受当前登录，请重新登录。",
+                    HttpStatusCode.NotFound => "当前节点没有启用 P2P 发现。",
+                    _ => "暂时无法连接 P2P 节点，正在重试。",
+                };
             }
         }
         finally
@@ -124,55 +152,122 @@ public sealed partial class MainWindow
             PeerPublishStatus.IsVisible = true;
             return;
         }
-        if (state.Published.Contains(port))
+        if ((preferences.SharedPorts ?? []).Any(share => share.Port == port))
         {
             PeerPublishStatus.Text = "这个端口已在共享列表中。";
             PeerPublishStatus.IsVisible = true;
             return;
         }
 
+        var previous = preferences;
+        var share = new DesktopPreferences.PeerShare(port, true);
+        preferences = preferences with { SharedPorts = [.. (preferences.SharedPorts ?? []), share] };
+        if (!SavePreferences())
+        {
+            preferences = previous;
+            return;
+        }
         PeerPublishStatus.IsVisible = false;
         PeerPublishPort.Text = "";
-        var details = new TextBlock { Text = $"TCP {port} · 正在共享…", VerticalAlignment = VerticalAlignment.Center };
-        details.Classes.Add("hint");
-        var stopButton = new Button { Content = "停止共享", HorizontalAlignment = HorizontalAlignment.Right };
-        stopButton.Classes.Add("action");
-        var row = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 8 };
-        Grid.SetColumn(stopButton, 1);
-        row.Children.Add(details);
-        row.Children.Add(stopButton);
-        PeerLocalPorts.Children.Add(row);
-        var lifetime = CancellationTokenSource.CreateLinkedTokenSource(state.Lifetime.Token);
-        stopButton.Click += (_, _) =>
-        {
-            if (stopButton.IsEnabled)
-            {
-                stopButton.IsEnabled = false;
-                lifetime.Cancel();
-            }
-        };
-        state.Published.Add(port);
-        state.Track(RunPublicationAsync(state, port, details, row, lifetime));
+        AddPeerShareRow(state, share);
     }
 
-    private async Task RunPublicationAsync(PeerPortsSession state, int port, TextBlock details, Grid row,
-        CancellationTokenSource lifetime)
+    private void AddPeerShareRow(PeerPortsSession state, DesktopPreferences.PeerShare share)
     {
-        try
+        var port = share.Port;
+        var details = new TextBlock { Text = $"TCP {port} · 已关闭", VerticalAlignment = VerticalAlignment.Center };
+        details.Classes.Add("hint");
+        var toggle = new ToggleSwitch { IsChecked = share.Enabled, OnContent = "开", OffContent = "关" };
+        toggle.SetValue(Avalonia.Automation.AutomationProperties.NameProperty, $"共享 TCP {port}");
+        var delete = new Button { Content = "删除", IsEnabled = !share.Enabled };
+        var row = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto"), ColumnSpacing = 8 };
+        AddField(row, details, 0);
+        AddField(row, toggle, 1);
+        AddField(row, delete, 2);
+        delete.Classes.Add("action");
+        var card = new Border { Child = row };
+        card.Classes.Add("inset");
+        PeerLocalPorts.Children.Add(card);
+
+        CancellationTokenSource? active = null;
+        var reverting = false;
+        toggle.IsCheckedChanged += (_, _) =>
         {
-            await state.Client.PublishAsync(port, online => Dispatcher.UIThread.Post(() =>
+            if (reverting || peerPorts != state)
+                return;
+            var previous = preferences;
+            var enabled = toggle.IsChecked == true;
+            preferences = preferences with
             {
-                if (peerPorts == state && PeerLocalPorts.Children.Contains(row))
-                    details.Text = online ? $"TCP {port} · 已共享给同账号设备" : $"TCP {port} · 正在重新注册…";
-            }), lifetime.Token);
-        }
-        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
-        finally
+                SharedPorts = [.. (preferences.SharedPorts ?? []).Select(item => item.Port == port ? item with { Enabled = enabled } : item)],
+            };
+            if (!SavePreferences())
+            {
+                preferences = previous;
+                reverting = true;
+                toggle.IsChecked = !enabled;
+                reverting = false;
+                return;
+            }
+
+            delete.IsEnabled = !enabled && active is null;
+            if (enabled)
+                BeginPublication();
+            else if (active is not null)
+            {
+                toggle.IsEnabled = false;
+                active.Cancel();
+            }
+            else
+                details.Text = $"TCP {port} · 已关闭";
+        };
+        delete.Click += (_, _) =>
         {
-            state.Published.Remove(port);
-            if (peerPorts == state)
-                PeerLocalPorts.Children.Remove(row);
-            lifetime.Dispose();
+            var previous = preferences;
+            preferences = preferences with { SharedPorts = [.. (preferences.SharedPorts ?? []).Where(item => item.Port != port)] };
+            if (!SavePreferences())
+            {
+                preferences = previous;
+                return;
+            }
+            PeerLocalPorts.Children.Remove(card);
+        };
+        if (share.Enabled)
+            BeginPublication();
+
+        void BeginPublication()
+        {
+            var lifetime = CancellationTokenSource.CreateLinkedTokenSource(state.Lifetime.Token);
+            active = lifetime;
+            details.Text = $"TCP {port} · 正在共享…";
+            state.Track(RunPublicationAsync(lifetime));
+        }
+
+        async Task RunPublicationAsync(CancellationTokenSource lifetime)
+        {
+            try
+            {
+                await state.Client.PublishAsync(port, online => Dispatcher.UIThread.Post(() =>
+                {
+                    if (peerPorts == state && active == lifetime && !lifetime.IsCancellationRequested)
+                        details.Text = online ? $"TCP {port} · 已共享给同账号设备" : $"TCP {port} · 正在重新注册…";
+                }), lifetime.Token);
+            }
+            catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+            catch (Exception error) when (error is IOException or HttpRequestException or CryptographicException or WebSocketException)
+            {
+                details.Text = $"TCP {port} · 共享失败，请关闭后重试。";
+            }
+            finally
+            {
+                active = null;
+                lifetime.Dispose();
+                if (peerPorts == state && toggle.IsChecked != true)
+                {
+                    details.Text = $"TCP {port} · 已关闭";
+                    toggle.IsEnabled = delete.IsEnabled = true;
+                }
+            }
         }
     }
 
@@ -182,53 +277,91 @@ public sealed partial class MainWindow
     {
         if (PeerConnectButton is null)
             return;
-        var active = peerPorts?.Connection is not null;
-        PeerConnectButton.Content = active ? "断开" : "打洞连接";
-        PeerConnectButton.IsEnabled = peerPorts is not null && (active || PeerRemotePorts.SelectedItem is PeerPortChoice);
+        var wanted = preferences.PeerTarget is not null;
+        updatingSwitches = true;
+        PeerConnectButton.IsChecked = wanted;
+        updatingSwitches = false;
+        PeerConnectButton.IsEnabled = wanted || peerPorts is not null && PeerRemotePorts.SelectedItem is PeerPortChoice;
+        PeerRemotePorts.IsEnabled = !wanted;
+        if (PeerListenPort is not null)
+            PeerListenPort.IsEnabled = !wanted;
     }
 
     private void ConnectPeerPort(object? sender, RoutedEventArgs e)
     {
-        if (peerPorts is not { } state)
+        if (initializingPreferences || updatingSwitches || closing)
             return;
-        if (state.Connection is { } active)
+
+        var previous = preferences;
+        var choice = PeerConnectButton.IsChecked == true ? PeerRemotePorts.SelectedItem as PeerPortChoice : null;
+        var localPort = preferences.PeerListenPort;
+        if (choice is not null)
         {
-            active.Cancel();
+            if (string.IsNullOrWhiteSpace(PeerListenPort.Text))
+                localPort = 0;
+            else if (!TryGetPort(PeerListenPort, out localPort))
+            {
+                PeerConnectionStatus.Text = "本机监听端口应为 1–65535，留空可自动分配。";
+                UpdatePeerConnectButton();
+                return;
+            }
+        }
+        preferences = preferences with { PeerTarget = choice?.Port, PeerListenPort = localPort };
+        if (!SavePreferences())
+        {
+            preferences = previous;
+            UpdatePeerConnectButton();
             return;
         }
-        if (PeerRemotePorts.SelectedItem is not PeerPortChoice selected)
-            return;
-
-        var lifetime = CancellationTokenSource.CreateLinkedTokenSource(state.Lifetime.Token);
-        state.Connection = lifetime;
-        PeerConnectionStatus.Text = $"正在与 {selected} 建立 UDP 直连…";
+        if (peerPorts is { } state)
+        {
+            if (choice is not null && state.Connection is null)
+                StartPeerConnection(state, choice.Port);
+            else
+                state.Connection?.Cancel();
+        }
         UpdatePeerConnectButton();
-        state.Track(RunPeerConnectionAsync(state, selected.Port, lifetime));
     }
 
-    private async Task RunPeerConnectionAsync(PeerPortsSession state, CloudPeerPort target, CancellationTokenSource lifetime)
+    private void StartPeerConnection(PeerPortsSession state, CloudPeerPort target)
+    {
+        var lifetime = CancellationTokenSource.CreateLinkedTokenSource(state.Lifetime.Token);
+        state.Connection = lifetime;
+        PeerConnectionStatus.Text = $"正在与 {target.DeviceId} · TCP {target.Port} 建立 UDP 直连…";
+        state.Track(RunPeerConnectionAsync(state, target, preferences.PeerListenPort, lifetime));
+    }
+
+    private async Task RunPeerConnectionAsync(PeerPortsSession state, CloudPeerPort target, int localPort, CancellationTokenSource lifetime)
     {
         var message = "P2P 连接已结束。";
         try
         {
-            await state.Client.ConnectAsync(target, connected => Dispatcher.UIThread.Post(() =>
+            await state.Client.ConnectAsync(target, localPort, connected => Dispatcher.UIThread.Post(() =>
             {
                 if (peerPorts == state && ReferenceEquals(state.Connection, lifetime) && !lifetime.IsCancellationRequested)
                 {
                     state.Address = connected.LocalAddress.ToString();
-                    PeerConnectionStatus.Text = $"UDP 直连已建立\n本机入口 {state.Address}\n"
-                        + $"目标 {connected.Target.DeviceId} · TCP {connected.Target.Port}\n对端 UDP {connected.RemoteUdpAddress}";
+                    PeerConnectionStatus.Text = $"连接已建立\n本机入口 {state.Address}\n"
+                        + $"目标 {connected.Target.DeviceId} · TCP {connected.Target.Port}";
                     PeerCopyAddress.IsVisible = true;
                 }
             }), lifetime.Token);
         }
         catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
-        catch (IOException error) when (!lifetime.IsCancellationRequested) { message = error.Message; }
+        catch (IOException error)
+        {
+            if (!lifetime.IsCancellationRequested)
+                message = error.Message;
+        }
+        catch (SocketException error) when (localPort != 0 && error.SocketErrorCode == SocketError.AddressAlreadyInUse)
+        {
+            message = $"本机端口 {localPort} 已被占用。关闭连接开关后可更换端口。";
+        }
         catch (Exception error) when (error is WebSocketException or SocketException or CryptographicException
             or FormatException or OperationCanceledException)
         {
             if (!lifetime.IsCancellationRequested)
-                message = "UDP 打洞失败，或直连已中断。请刷新列表后重试。";
+                message = "暂时未能直连此设备。";
         }
         finally
         {
@@ -238,7 +371,7 @@ public sealed partial class MainWindow
             if (peerPorts == state)
             {
                 PeerCopyAddress.IsVisible = false;
-                PeerConnectionStatus.Text = message;
+                PeerConnectionStatus.Text = preferences.PeerTarget is null ? message : $"{message} 将自动重试。";
                 UpdatePeerConnectButton();
             }
         }
@@ -262,7 +395,6 @@ public sealed partial class MainWindow
         internal readonly CloudPeerPorts Client = new(node, token, certificate, NullLogger.Instance);
         internal readonly CancellationTokenSource Lifetime = new();
         internal readonly List<Task> Tasks = [];
-        internal readonly HashSet<int> Published = [];
         internal CancellationTokenSource? Connection;
         internal string? Address;
         internal bool Refreshing;

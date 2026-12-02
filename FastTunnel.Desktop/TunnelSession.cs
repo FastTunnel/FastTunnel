@@ -1,10 +1,10 @@
-using System.Globalization;
 using FastTunnel.Core.Client;
 using FastTunnel.Core.Config;
+using FastTunnel.Core.Extensions;
 using FastTunnel.Core.Handlers.Client;
-using FastTunnel.Core.Models;
-using FastTunnel.Core.Protocol;
-using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 namespace FastTunnel.Desktop;
@@ -12,98 +12,122 @@ namespace FastTunnel.Desktop;
 internal sealed class TunnelSession : IDisposable
 {
     private readonly CancellationTokenSource cancellation = new();
+    private readonly IHost host;
     private readonly FastTunnelClient client;
-    private readonly Dictionary<int, TunnelDraft> targets;
+    private readonly bool runPublicClient;
 
-    internal event Action<TunnelDraft, Uri>? Published;
+    internal event Action<string, string, string>? Published;
+    internal event Action<string>? Message;
+    internal event Action<string>? Rejected;
+    internal event Action<string>? MappingRejected;
+    internal event Action? Connected;
     internal event Action? Disconnected;
     internal event Action? ConnectionFailed;
+    internal event Action<TimeSpan>? LatencyMeasured;
+    internal event Action<int>? ConnectionChanged;
 
-    /// <summary>某一条映射被节点跳过（域名没预留、配额满、已被占用），其它隧道不受影响。</summary>
-    internal event Action<string>? Skipped;
-
-    /// <summary>整条客户端连接没法工作：令牌被拒、一条都没登记上。</summary>
-    internal event Action<string>? Rejected;
-
-    internal TunnelSession(string token, IReadOnlyList<TunnelDraft> drafts, SuiDaoServer server)
+    internal TunnelSession(DefaultClientConfig config)
     {
-        targets = drafts.ToDictionary(d => d.Port);
-        var log = new LogHandler(NullLogger<LogHandler>.Instance);
-        log.MessageReceived += ReceiveServerMessage;
-        client = new FastTunnelClient(
-            NullLogger<FastTunnelClient>.Instance,
-            new SwapHandler(NullLogger<SwapHandler>.Instance), log, NullLoggerFactory.Instance,
-            new ClientOptions(new DefaultClientConfig
+        runPublicClient = !config.P2P.Enrolled || config.Webs?.Any() == true || config.Forwards?.Any() == true;
+        host = new HostBuilder()
+            .ConfigureLogging(logging => logging.ClearProviders()
+                .AddFilter("Microsoft.Hosting.Lifetime", LogLevel.Warning)
+                .AddProvider(new SessionLoggerProvider(message => Message?.Invoke(message))))
+            .ConfigureServices(services =>
             {
-                Server = server,
-                Token = token,
-                MuxTransport = "websocket",
-                Webs = [.. drafts.Select(d => new WebConfig
-                {
-                    LocalIp = "127.0.0.1",
-                    LocalPort = d.Port,
-                    SubDomain = d.Label?.Trim().ToLowerInvariant() ?? string.Empty,
-                })],
-            }));
+                services.AddSingleton<IOptionsMonitor<DefaultClientConfig>>(new ClientOptions(config));
+                services.AddFastTunnelClient();
+                // The window owns the public client task so Stop can await it before allowing another session.
+                var publicService = services.Single(service => service.ImplementationType == typeof(ServiceFastTunnelClient));
+                services.Remove(publicService);
+            }).Build();
+
+        client = (FastTunnelClient)host.Services.GetRequiredService<IFastTunnelClient>();
+        client.Connected += () => Connected?.Invoke();
         client.Disconnected += () => Disconnected?.Invoke();
         client.ConnectionFailed += () => ConnectionFailed?.Invoke();
+        client.LatencyMeasured += value => LatencyMeasured?.Invoke(value);
+        var swap = host.Services.GetRequiredService<SwapHandler>();
+        swap.ConnectionStarted += () => ConnectionChanged?.Invoke(1);
+        swap.ConnectionEnded += () => ConnectionChanged?.Invoke(-1);
+        var log = host.Services.GetRequiredService<LogHandler>();
+        log.MessageReceived += message =>
+        {
+            var line = message.Text.Trim();
+            if (string.Equals(message.Level, "error", StringComparison.OrdinalIgnoreCase)
+                && message.Code is null && line.Contains("Token", StringComparison.OrdinalIgnoreCase))
+                Rejected?.Invoke(line);
+            var divider = line.IndexOf('|');
+            var arrow = line.IndexOf("=>", StringComparison.Ordinal);
+            if (divider < 0 || arrow <= divider)
+            {
+                if (line == FastTunnel.Core.TunnelResource.ForwardDisabled || line == FastTunnel.Core.TunnelResource.NoTunnel
+                    || (divider >= 0 && line[..divider].Trim() is "HTTP" or "TCP" or "UDP"))
+                    MappingRejected?.Invoke(line);
+                return;
+            }
+            var protocol = line[..divider].Trim();
+            var address = line[(divider + 1)..arrow].Trim();
+            var target = line[(arrow + 2)..].Trim();
+            if (protocol is "HTTP" or "TCP" or "UDP" && address.Length > 0 && target.Length > 0)
+                Published?.Invoke(protocol, address, target);
+        };
+        log.FatalErrorReceived += message => Rejected?.Invoke(message.Text);
     }
-
-    internal int Expected => targets.Count;
 
     internal async Task RunAsync()
     {
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellation.Token,
+            host.Services.GetRequiredService<IHostApplicationLifetime>().ApplicationStopping);
+        Task publicTask = Task.CompletedTask;
         try
         {
-            await client.StartAsync(cancellation.Token);
+            await host.StartAsync(lifetime.Token);
+            if (runPublicClient)
+                publicTask = client.StartAsync(lifetime.Token);
+            await Task.Delay(Timeout.Infinite, lifetime.Token);
         }
-        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
-        {
-        }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
         finally
         {
-            await client.StopAsync(CancellationToken.None);
+            await lifetime.CancelAsync();
+            try
+            {
+                await publicTask;
+            }
+            catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+            finally
+            {
+                await client.StopAsync(CancellationToken.None);
+                await host.StopAsync(CancellationToken.None);
+            }
         }
     }
 
     internal void Stop() => cancellation.Cancel();
 
-    public void Dispose() => cancellation.Dispose();
-
-    private void ReceiveServerMessage(LogMessage message)
+    public void Dispose()
     {
-        if (string.Equals(message.Level, "error", StringComparison.OrdinalIgnoreCase))
-        {
-            Rejected?.Invoke(message.Text);
-            return;
-        }
-
-        // 节点对每一条映射单独回执：带 => 的是成功，只有说明文字的是这条被跳过了。
-        // 多路隧道里一条失败不能把整轮判死，所以按本机端口认领成功回执，剩下的当逐条跳过处理。
-        var line = message.Text.AsSpan().Trim();
-        var divider = line.IndexOf('|');
-        var arrow = line.IndexOf("=>", StringComparison.Ordinal);
-        var httpLine = divider >= 0 && line[..divider].Trim().SequenceEqual("HTTP");
-        if (httpLine && arrow > divider
-            && TryReadLocalPort(line[(arrow + 2)..].Trim(), out var port)
-            && targets.TryGetValue(port, out var draft)
-            && Uri.TryCreate(line[(divider + 1)..arrow].Trim().ToString(), UriKind.Absolute, out var address)
-            && address.Scheme == Uri.UriSchemeHttps && address.UserInfo.Length == 0)
-        {
-            Published?.Invoke(draft, address);
-            return;
-        }
-
-        if (httpLine || line.Contains("未登记", StringComparison.Ordinal)
-            || line.Contains("已跳过", StringComparison.Ordinal))
-            Skipped?.Invoke(message.Text.Trim());
+        host.Dispose();
+        cancellation.Dispose();
     }
 
-    private static bool TryReadLocalPort(ReadOnlySpan<char> text, out int port)
+    private sealed class SessionLoggerProvider(Action<string> report) : ILoggerProvider
     {
-        port = 0;
-        return text.StartsWith("127.0.0.1:".AsSpan())
-            && int.TryParse(text["127.0.0.1:".Length..], NumberStyles.None, CultureInfo.InvariantCulture, out port);
+        public ILogger CreateLogger(string categoryName) => new SessionLogger(report);
+        public void Dispose() { }
+    }
+
+    private sealed class SessionLogger(Action<string> report) : ILogger
+    {
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => logLevel >= LogLevel.Information;
+        public void Log<TState>(LogLevel level, EventId id, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter)
+        {
+            if (IsEnabled(level))
+                report(formatter(state, exception));
+        }
     }
 
     internal sealed class ClientOptions(DefaultClientConfig configuration) : IOptionsMonitor<DefaultClientConfig>

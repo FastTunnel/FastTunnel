@@ -1,3 +1,5 @@
+using System.ComponentModel;
+using System.Diagnostics;
 using System.Globalization;
 using System.Net;
 using System.Net.Http;
@@ -55,7 +57,7 @@ internal static class CloudPeerCommand
         {
             var saved = ReadCredential() ?? throw new IOException("请先运行 login，用浏览器登录同一账号。");
 
-            using var certificate = CloudDeviceFiles.OpenCertificate(DirectoryPath);
+            using var certificate = CloudDeviceFiles.OpenSigningCertificate(DirectoryPath);
             var node = new SuiDaoServer { ServerAddr = saved.Agent.IdnHost, ServerPort = saved.Agent.Port };
             using var client = new CloudPeerPorts(node, saved.Secret, certificate, NullLogger.Instance);
             var ports = await ListAsync(client, token);
@@ -93,12 +95,48 @@ internal static class CloudPeerCommand
 
     internal static Task<int> RunLogoutAsync() => RunCommandAsync("退出登录", async token =>
     {
-        var saved = ReadCredential();
+        Credential? saved = null;
+        try
+        {
+            saved = ReadCredential();
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or FormatException)
+        {
+            // 凭据损坏也要能退出：下面照常删除本机文件，不拿它当撤销目标。
+            Console.Error.WriteLine("本机登录凭据已损坏，将直接清除。");
+        }
+
+        if (saved is null && !File.Exists(CredentialPath))
+        {
+            Console.WriteLine("当前没有账号登录。");
+            return;
+        }
+
+        // 服务端撤销只是尽力而为：门户不可达、老版本没有这个接口，都不该把用户卡在登录态。
+        var revoked = true;
         if (saved is not null)
         {
-            await RevokeAsync(saved, token);
+            try
+            {
+                await RevokeAsync(saved, token);
+            }
+            catch (Exception error) when (error is HttpRequestException or OperationCanceledException)
+            {
+                revoked = false;
+            }
+        }
+
+        try
+        {
             File.Delete(CredentialPath);
         }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            throw new IOException($"无法删除本机登录凭据：{error.Message}", error);
+        }
+
+        if (!revoked)
+            Console.Error.WriteLine("已退出本机；门户暂时无法确认撤销设备凭据，可从门户设备列表撤销。");
         Console.WriteLine("已退出账号登录。");
     });
 
@@ -220,7 +258,7 @@ internal static class CloudPeerCommand
     private static async Task LoginAsync(Uri portal, CancellationToken token)
     {
         using var http = NewHttp();
-        using var certificate = CloudDeviceFiles.OpenCertificate(DirectoryPath);
+        using var certificate = CloudDeviceFiles.OpenSigningCertificate(DirectoryPath);
         var fingerprint = certificate.GetCertHashString(HashAlgorithmName.SHA256);
         using var start = await PostAsync(http, portal, "/v1/pairing/start",
             new JsonObject { ["fingerprint"] = fingerprint }, token);
@@ -231,8 +269,14 @@ internal static class CloudPeerCommand
             || link.Scheme != Uri.UriSchemeHttps || link.UserInfo.Length != 0)
             throw new IOException("门户没有返回有效的登录链接。");
 
-        Console.WriteLine("请在浏览器打开下面的地址并确认登录。");
-        Console.WriteLine(link.AbsoluteUri);
+        if (TryOpenBrowser(link.AbsoluteUri))
+            Console.WriteLine("已在浏览器打开登录页面，请确认登录；完成后这里会自动继续。");
+        else
+        {
+            Console.WriteLine("未能自动打开浏览器，请在浏览器打开下面的地址并确认登录。");
+            Console.WriteLine(link.AbsoluteUri);
+        }
+        Console.WriteLine("正在等待浏览器确认…");
         using var key = certificate.GetECDsaPrivateKey() ?? throw new IOException("无法读取设备签名密钥。");
         var redeem = new JsonObject
         {
@@ -285,6 +329,29 @@ internal static class CloudPeerCommand
         }
     }
 
+    /// <summary>
+    /// 桌面端登录会直接拉起浏览器，CLI 也照做，省掉从终端复制地址这一步。
+    /// 无图形界面/远程会话里必然失败，这时调用方回退打印地址，不把失败当登录失败。
+    /// </summary>
+    private static bool TryOpenBrowser(string url)
+    {
+        if (Environment.GetEnvironmentVariable("FT_NO_BROWSER") is { Length: > 0 }
+            || Environment.GetEnvironmentVariable("SSH_CONNECTION") is { Length: > 0 }
+            || Environment.GetEnvironmentVariable("SSH_TTY") is { Length: > 0 })
+            return false;
+
+        try
+        {
+            using var process = Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+            return process is not null;
+        }
+        catch (Exception error) when (error is Win32Exception or InvalidOperationException
+            or FileNotFoundException or PlatformNotSupportedException)
+        {
+            return false;
+        }
+    }
+
     private static async Task ShareAsync(CloudPeerPorts client, int port, CancellationToken token)
     {
         bool? last = null;
@@ -330,7 +397,7 @@ internal static class CloudPeerCommand
 
     private static async Task RevokeAsync(Credential saved, CancellationToken token)
     {
-        using var http = NewHttp();
+        using var http = NewHttp(5);
         using var response = await PostAsync(http, saved.Portal, "/v1/pairing/logout",
             new JsonObject { ["token"] = saved.Secret }, token);
         response.EnsureSuccessStatusCode();
@@ -349,7 +416,7 @@ internal static class CloudPeerCommand
     private static Task<HttpResponseMessage> PostAsync(HttpClient http, Uri origin, string path, JsonObject body, CancellationToken token) =>
         http.PostAsync(new Uri(origin, path), new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json"), token);
 
-    private static HttpClient NewHttp() => new(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(10) };
+    private static HttpClient NewHttp(int seconds = 10) => new(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(seconds) };
 
     private static async Task<JsonDocument> ReadJsonAsync(HttpResponseMessage response, CancellationToken token)
     {

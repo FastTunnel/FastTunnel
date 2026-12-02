@@ -8,9 +8,7 @@ namespace FastTunnel.Desktop;
 /// </summary>
 internal static class TunnelStore
 {
-    private static readonly string DirectoryPath = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "FastTunnel.Desktop");
-    private static readonly string FilePath = Path.Combine(DirectoryPath, "tunnels.json");
+    private static readonly string FilePath = Path.Combine(CredentialStore.DirectoryPath, "tunnels.json");
 
     internal static List<TunnelDraft> Read()
     {
@@ -20,9 +18,13 @@ internal static class TunnelStore
         try
         {
             var saved = JsonSerializer.Deserialize<List<TunnelDraft>>(File.ReadAllText(FilePath));
-            return saved is { Count: > 0 } ? saved : [];
+            return saved?.OfType<TunnelDraft>().Select(draft => draft with
+            {
+                Protocol = draft.Protocol is "TCP" or "UDP" ? draft.Protocol : "HTTP",
+                LocalIp = draft.LocalIp ?? "127.0.0.1",
+            }).ToList() ?? [];
         }
-        catch (JsonException)
+        catch (Exception error) when (error is JsonException or IOException or UnauthorizedAccessException)
         {
             // 清单读坏了不影响登录与转发能力，回到一条空白的即可，别把整个窗口判死。
             return [];
@@ -31,17 +33,11 @@ internal static class TunnelStore
 
     internal static void Save(IReadOnlyList<TunnelDraft> drafts)
     {
-        if (OperatingSystem.IsWindows())
-            Directory.CreateDirectory(DirectoryPath);
-        else
-            Directory.CreateDirectory(DirectoryPath, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-
-        File.WriteAllText(FilePath, JsonSerializer.Serialize(drafts, Options));
+        FastTunnel.Core.P2P.CloudDeviceFiles.WritePrivate(FilePath, JsonSerializer.SerializeToUtf8Bytes(drafts, Options));
     }
 
     private static readonly JsonSerializerOptions Options = new() { WriteIndented = true };
 }
 
-/// <param name="Label">公网子域名标签（门户预留），为空就用默认落点。</param>
-/// <param name="Port">这台电脑上服务正在监听的端口。</param>
-internal sealed record TunnelDraft(string? Label, int Port);
+internal sealed record TunnelDraft(string? Label, int Port, string Protocol = "HTTP",
+    string LocalIp = "127.0.0.1", int RemotePort = 0, bool Enabled = false);

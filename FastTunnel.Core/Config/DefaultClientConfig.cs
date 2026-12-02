@@ -18,6 +18,9 @@ public class DefaultClientConfig : IClientConfig
     public IEnumerable<WebConfig> Webs { get; set; }
 
     public IEnumerable<ForwardConfig> Forwards { get; set; }
+
+    /// <summary>Include mappings provided by the server's tunnel roster.</summary>
+    public bool UseServerTunnelRoster { get; set; } = true;
     /// <summary>私有点对点服务与访客配置。</summary>
     public PeerOptions P2P { get; set; } = new();
 

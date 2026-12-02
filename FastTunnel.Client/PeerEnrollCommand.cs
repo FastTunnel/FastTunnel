@@ -1,11 +1,7 @@
 using System.Globalization;
-using System.Net;
-using System.Text;
 using System.Text.Json;
-using System.Text.Json.Nodes;
 using FastTunnel.Core.Config;
 using FastTunnel.Core.P2P;
-using FastTunnel.Core.Tls;
 using Microsoft.Extensions.Logging;
 using Serilog;
 
@@ -112,43 +108,24 @@ internal static class PeerEnrollCommand
             server.CertificateFingerprint = envelope.Value.Fingerprint ?? "";
         }
 
-        // NativeAOT 下不能反射序列化匿名对象，直接用节点树拼请求体
-        var payload = Encoding.UTF8.GetBytes(new JsonObject
-        {
-            ["code"] = code,
-            ["hostname"] = Dns.GetHostName(),
-        }.ToJsonString());
-
-        using var handler = new HttpClientHandler();
-        using var loggerFactory = LoggerFactory.Create(builder => builder.AddSerilog());
-        var certificateLogger = loggerFactory.CreateLogger("enroll");
-        handler.ServerCertificateCustomValidationCallback =
-            (_, certificate, chain, errors) => TunnelCertificate.Validate(certificate, errors, server, certificateLogger);
-        using var http = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(30) };
-        http.DefaultRequestHeaders.Accept.ParseAdd("application/json");
-
-        var url = $"https://{server.ServerAddr}:{server.ServerPort}/api/Peers/Enroll";
         try
         {
-            using var content = new ByteArrayContent(payload);
-            content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/json");
-            using var response = await http.PostAsync(url, content);
-            var body = await response.Content.ReadAsStringAsync();
-            if (!TryReadCredential(body, out var id, out var name, out var token, out var error))
-            {
-                Console.Error.WriteLine($"入网失败：{error ?? $"服务端返回 {(int)response.StatusCode}"}");
-                return 1;
-            }
-
+            using var loggerFactory = LoggerFactory.Create(builder => builder.AddSerilog());
+            var (id, name, token) = await PeerEnrollmentClient.RedeemAsync(server, code, loggerFactory.CreateLogger("enroll"));
             WriteCredential(id, name, token, server);
             Console.WriteLine($"入网成功：主体 {id}（设备名 {name}）");
             Console.WriteLine($"凭据已写入 {Path.GetFullPath(CredentialFileName)}，权限 0600，请勿外传。");
             Console.WriteLine("直接运行 ftc 即可接入；要共享本机服务再配置 FastTunnel:P2P:Share。");
             return 0;
         }
+        catch (InvalidOperationException ex)
+        {
+            Console.Error.WriteLine(ex.Message);
+            return 1;
+        }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
         {
-            Console.Error.WriteLine($"无法连接 {url}：{ex.Message}");
+            Console.Error.WriteLine($"无法连接 https://{server.ServerAddr}:{server.ServerPort}：{ex.Message}");
             if (string.IsNullOrEmpty(server.CertificateFingerprint))
             {
                 Console.Error.WriteLine("自签证书请追加服务端 SHA-256 指纹作为最后一个参数，或换用带指纹的自包含入网码。");
@@ -202,51 +179,6 @@ internal static class PeerEnrollCommand
     {
         Console.WriteLine(message);
         return Console.ReadLine()?.Trim() ?? "";
-    }
-
-    private static bool TryReadCredential(
-        string body, out string id, out string name, out string token, out string? error)
-    {
-        id = name = token = "";
-        error = null;
-        try
-        {
-            using var document = JsonDocument.Parse(body);
-            var root = document.RootElement;
-            if (root.ValueKind != JsonValueKind.Object)
-            {
-                error = "响应格式不正确";
-                return false;
-            }
-
-            if (root.TryGetProperty("errorCode", out var code) && code.ValueKind == JsonValueKind.Number && code.GetInt32() != 0)
-            {
-                error = root.TryGetProperty("errorMessage", out var message) && message.ValueKind == JsonValueKind.String
-                    ? message.GetString()
-                    : "服务端拒绝入网";
-                return false;
-            }
-
-            if (!root.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Object
-                || !data.TryGetProperty("token", out var tokenNode) || tokenNode.ValueKind != JsonValueKind.String
-                || !data.TryGetProperty("id", out var idNode) || idNode.ValueKind != JsonValueKind.String)
-            {
-                error = "响应缺少凭据字段";
-                return false;
-            }
-
-            token = tokenNode.GetString()!;
-            id = idNode.GetString()!;
-            name = data.TryGetProperty("name", out var nameNode) && nameNode.ValueKind == JsonValueKind.String
-                ? nameNode.GetString()!
-                : id;
-            return token.Length > 0 && id.Length > 0;
-        }
-        catch (JsonException)
-        {
-            error = "响应不是合法 JSON";
-            return false;
-        }
     }
 
     /// <summary>

@@ -17,6 +17,10 @@ env:
   DOTNET_CLI_TELEMETRY_OPTOUT: 'true'
 
 jobs:
+  desktop:
+    name: desktop-win-x64
+    uses: ./.github/workflows/desktop.yml
+
   test:
     name: build-test
     runs-on: ubuntu-latest

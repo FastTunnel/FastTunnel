@@ -441,7 +441,8 @@ internal static class TunnelCommand
         Console.WriteLine("登录 FastTunnel 账号，或保存节点的接入凭据。");
         Console.WriteLine("  login [--portal <HTTPS 门户地址>]");
         Console.WriteLine("  login <https://节点:端口> <接入令牌> [证书 SHA-256 指纹]");
-        Console.WriteLine("浏览器登录可用于 p2p 和公网隧道。运行 logout 退出账号。");
+        Console.WriteLine("浏览器登录可用于 p2p 和公网隧道：会自动打开确认页面，无图形界面时打印地址。");
+        Console.WriteLine("设置 FT_NO_BROWSER=1 可只打印地址。运行 logout 退出账号。");
         Console.WriteLine($"节点令牌方式将凭据保存到 {CredentialFileName}。");
     }
 

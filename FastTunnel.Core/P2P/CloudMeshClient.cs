@@ -16,4 +16,22 @@ public static class CloudMeshClient
         using var client = new PeerClient(options, loggerFactory.CreateLogger<PeerClient>());
         await client.RunCloudAsync(certificate, status, token);
     }
+
+    /// <summary>Runs only the self-hosted L3 channel for a Windows service.</summary>
+    public static async Task RunSelfHostedAsync(DefaultClientConfig config, Action<PeerNetworkRoster?, string?> status,
+        ILoggerFactory loggerFactory, CancellationToken token)
+    {
+        using var client = new PeerClient(OptionsMonitor(config), loggerFactory.CreateLogger<PeerClient>());
+        await client.RunManagedL3Async(config, status, token);
+    }
+
+    private static IOptionsMonitor<DefaultClientConfig> OptionsMonitor(DefaultClientConfig config) =>
+        new FixedOptions(config);
+
+    private sealed class FixedOptions(DefaultClientConfig config) : IOptionsMonitor<DefaultClientConfig>
+    {
+        public DefaultClientConfig CurrentValue => config;
+        public DefaultClientConfig Get(string? name) => config;
+        public IDisposable? OnChange(Action<DefaultClientConfig, string?> listener) => null;
+    }
 }

@@ -16,8 +16,8 @@ namespace FastTunnel.Core.P2P;
 /// </summary>
 internal sealed class PeerNetworkDirectory(SuiDaoServer server, string credential, ILogger logger) : IDisposable
 {
-    private readonly Uri address = new($"{(server.UseTls ? "https" : "http")}://{server.ServerAddr}:{server.ServerPort}"
-        + PeerProtocol.NetworkPath);
+    private readonly Uri address = new UriBuilder(server.UseTls ? "https" : "http", server.ServerAddr,
+        server.ServerPort, PeerProtocol.NetworkPath).Uri;
     private readonly HttpClient http = new(Pin(server, logger)) { Timeout = TimeSpan.FromSeconds(15) };
 
     /// <summary>服务端没给缓存头时的兜底刷新周期。</summary>

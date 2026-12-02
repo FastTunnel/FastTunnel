@@ -6,7 +6,7 @@ namespace FastTunnel.Desktop;
 
 internal static partial class CredentialStore
 {
-    private static readonly string DirectoryPath = Path.Combine(
+    internal static readonly string DirectoryPath = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "FastTunnel.Desktop");
     private static readonly string TokenPath = Path.Combine(DirectoryPath, "access-token");
 
@@ -23,6 +23,7 @@ internal static partial class CredentialStore
     internal static void ForgetToken() => File.Delete(TokenPath);
 
     internal static X509Certificate2 MeshCertificate() => CloudDeviceFiles.OpenCertificate(DirectoryPath);
+    internal static X509Certificate2 SigningCertificate() => CloudDeviceFiles.OpenSigningCertificate(DirectoryPath);
 
     [GeneratedRegex(@"(?<![A-Za-z0-9_])ftk_tunnel_[0-9a-f]{48}(?![A-Za-z0-9_])")]
     private static partial Regex CloudTokenPattern();

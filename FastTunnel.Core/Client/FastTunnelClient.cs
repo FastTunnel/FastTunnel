@@ -212,6 +212,9 @@ public class FastTunnelClient : IFastTunnelClient
     /// </summary>
     private async Task RefreshRosterAsync(CancellationToken cancellationToken)
     {
+        if (!ClientConfig.UseServerTunnelRoster)
+            return;
+
         if (rosterDirectory == null)
         {
             try

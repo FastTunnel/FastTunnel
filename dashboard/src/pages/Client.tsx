@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
 import { Link, Navigate, useSearchParams } from 'react-router-dom'
-import { ArrowDownToLine, ArrowRight, ArrowUpRight, Check, Globe, Network, Route, Router } from 'lucide-react'
+import { ArrowDownToLine, ArrowRight, ArrowUpRight, Check, Globe, Monitor, Network, Route, Router } from 'lucide-react'
 import { gatewayApi, gatewayPreview, tunnelAccess } from '../api/gateway'
 import type { DomainRow } from '../api/gateway'
 import { useAccount } from '../components/ControlAccount'
@@ -88,8 +88,27 @@ export function ClientCenter() {
   return <main className="mx-auto grid w-full max-w-5xl gap-5">
     <header className="grid gap-2">
       <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">快速上手</h1>
-      <p className="text-sm text-muted-foreground">选择你要做的事，按步骤下载 CLI、登录并运行命令。</p>
+      <p className="text-sm text-muted-foreground">下载 Windows 桌面版，或选择场景查看命令行操作步骤。</p>
     </header>
+    <section aria-labelledby="desktop-download-title" className="flex flex-wrap items-center justify-between gap-4 rounded-xl border bg-card p-4 sm:p-6">
+      <div className="flex min-w-0 items-start gap-3">
+        <span className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+          <Monitor aria-hidden className="size-5" />
+        </span>
+        <div className="grid gap-1">
+          <h2 id="desktop-download-title" className="font-semibold">Windows 桌面版</h2>
+          <p className="text-sm text-muted-foreground">适用于 Windows x64。安装版包含 L3 网络服务。</p>
+        </div>
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <Button asChild>
+          <a href={releases + 'FastTunnel-Setup-win-x64-unsigned.msi'}><ArrowDownToLine />下载安装包（MSI，未签名）</a>
+        </Button>
+        <Button variant="outline" asChild>
+          <a href={releases + 'FastTunnel-Desktop-win-x64.zip'}>下载便携版（ZIP）</a>
+        </Button>
+      </div>
+    </section>
     <div className="min-w-0 rounded-xl border bg-card">
       <Step number={1} title="你想做什么？">
         <div className="grid gap-3 sm:grid-cols-2" role="group" aria-label="使用场景">

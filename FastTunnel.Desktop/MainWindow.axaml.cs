@@ -1,10 +1,10 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
+using System.IO;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Json;
-using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Security.Principal;
@@ -18,6 +18,7 @@ using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Threading;
 using FastTunnel.Core.Config;
+using FastTunnel.Core.Models;
 using FastTunnel.Core.P2P;
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -29,20 +30,27 @@ public sealed partial class MainWindow : Window
     private static readonly string ApiOrigin = Environment.GetEnvironmentVariable("FT_CONTROL_ORIGIN") is { Length: > 0 } origin
         ? origin.TrimEnd('/')
         : "https://ft.datawalk.cn";
-    private static readonly HttpClient Api = new();
+    private static readonly HttpClient Api = new(new HttpClientHandler { AllowAutoRedirect = false })
+    {
+        Timeout = TimeSpan.FromSeconds(10),
+    };
     private readonly SuiDaoServer agent = new() { ServerAddr = "agent.ft.datawalk.cn", ServerPort = 443 };
     private readonly List<TunnelRow> rows = [];
-    private readonly Dictionary<int, Uri> published = [];
-    private readonly List<string> skips = [];
+    private readonly Dictionary<(string Protocol, string Address), string> published = [];
     private string? savedToken;
     private string? savedAccount;
     private TunnelSession? session;
     private bool stopping;
+    private bool restartSession;
+    private bool sessionUsesAccount;
+    private bool signingOut;
+    private bool initializingPreferences = true;
+    private DesktopPreferences preferences = DesktopPreferences.Read();
     private bool closeOnStop;
     private bool closing;
     private bool waitingForMeshExit;
     private string? failure;
-    private string? pairingLink;
+    private string? signInUrl;
     private string? pairingMessage;
     private CancellationTokenSource? pairingLoop;
     private CancellationTokenSource? meshLifetime;
@@ -50,11 +58,20 @@ public sealed partial class MainWindow : Window
     private HostOption[] hosts = [];
     private string? rootDomain;
     private string? reservedLabel;
-    private int settled;
+    private bool rebuildingRows;
+    private bool profileReady;
+    private bool profileRefreshing;
+    private bool profileSupportsMesh;
+    private int activeConnections;
+    private int totalConnections;
+    private string? mappingIssue;
+    private TimeSpan? sessionLatency;
 
     public MainWindow()
     {
         InitializeComponent();
+        DesktopVersionText.Text = $"客户端版本 {CurrentDesktopVersion}";
+        CheckUpdateButton.IsEnabled = SupportsDesktopUpdates;
         try
         {
             savedToken = CredentialStore.Read();
@@ -67,8 +84,18 @@ public sealed partial class MainWindow : Window
 
         foreach (var draft in TunnelStore.Read())
             rows.Add(new TunnelRow(draft));
-        if (rows.Count == 0)
-            rows.Add(new TunnelRow(new TunnelDraft(null, 3000)));
+        LoadNode();
+        ConnectionMode.SelectedIndex = preferences.SelfHosted ? 1 : 0;
+        CloudPeerSwitch.IsChecked = preferences.CloudPeer;
+        PeerListenPort.Text = FormatPort(preferences.PeerListenPort);
+        CloudL3Switch.IsChecked = preferences.CloudL3;
+        NodePeerSwitch.IsChecked = preferences.NodePeer;
+        NodeL3Switch.IsChecked = preferences.NodeL3;
+        ConfigSwitch.IsChecked = preferences.ConfigEnabled;
+        UpdateConfigStatus();
+        InitializeInstalledMesh();
+        InitializeStartup();
+        initializingPreferences = false;
         RebuildRows();
         Opened += OnWindowOpened;
         UpdateControls();
@@ -81,8 +108,18 @@ public sealed partial class MainWindow : Window
     /// </summary>
     private async void OnWindowOpened(object? sender, EventArgs e)
     {
-        if (savedToken is not { Length: > 0 } token)
+        MatchNativeTitleBarColors();
+        if (TryRestoreL3WithElevation())
             return;
+        _ = CheckForUpdatesAsync(quiet: true);
+        ReconcileSession();
+        ApplyPrivateOptions();
+        if (savedToken is not { Length: > 0 } token)
+        {
+            if (ShouldOpenSignInOnLaunch())
+                await SignInAsync();
+            return;
+        }
 
         while (!closing && savedToken == token)
         {
@@ -92,26 +129,40 @@ public sealed partial class MainWindow : Window
             if (profile is not null)
             {
                 ApplyProfile(profile);
-                StartMesh(token, profile);
+                ApplyPrivateOptions(restart: true);
+                if (!SelfHosted && session is null)
+                    ReconcileSession();
+                return;
+            }
+            if (unauthorized)
+            {
+                pairingMessage = "登录已失效，请重新登录。";
+                UpdateControls();
+                if (ShouldOpenSignInOnLaunch())
+                    await SignInAsync();
                 return;
             }
             MeshStatus.IsVisible = true;
-            MeshStatus.Text = unauthorized ? "登录已失效，请重新登录。" : "暂时无法连接门户，正在重试加入个人私网。";
-            if (unauthorized)
-                return;
+            MeshStatus.Text = "暂时无法连接门户，正在重试。";
             await Task.Delay(TimeSpan.FromSeconds(10));
         }
+    }
+
+    private bool ShouldOpenSignInOnLaunch()
+    {
+        if (closing || SelfHosted || preferences.ConfigEnabled || preferences.SuspendAutomaticSignIn)
+            return false;
+        return !Environment.GetCommandLineArgs().Any(argument => argument is "--startup" or "--after-process");
     }
 
     private sealed record TunnelProfile(string? Workspace, string? Root, string[] Hosts, string? Reserved,
         string? AgentUrl = null, bool Mesh = false);
 
-    /// <summary>公网下拉项：<see cref="Display"/> 给人看，<see cref="Label"/> 才是发给节点的子域名标签。</summary>
     private sealed record HostOption(string Label, string? Root)
     {
         public override string ToString() => string.IsNullOrEmpty(Label)
-            ? "（未预留域名）"
-            : Root is { Length: > 0 } root ? $"{Label}.{root}" : Label;
+            ? "工作空间开发域名"
+            : Root is { Length: > 0 } root && !Label.Contains('.') ? $"{Label}.{root}" : Label;
     }
 
     /// <summary>
@@ -148,7 +199,8 @@ public sealed partial class MainWindow : Window
             if (!response.IsSuccessStatusCode)
                 return (null, response.StatusCode == HttpStatusCode.Unauthorized);
             using var payload = JsonDocument.Parse(await response.Content.ReadAsStringAsync(timeout.Token));
-            return (ReadProfile(payload.RootElement), false);
+            return payload.RootElement.ValueKind == JsonValueKind.Object
+                ? (ReadProfile(payload.RootElement), false) : (null, false);
         }
         catch (Exception error) when (error is HttpRequestException or JsonException or NotSupportedException or OperationCanceledException)
         {
@@ -159,12 +211,17 @@ public sealed partial class MainWindow : Window
     /// <summary>配对兑换与打开时的配置读取共用这一条：身份与可选域名都写进界面。</summary>
     private void ApplyProfile(TunnelProfile profile)
     {
+        agent.ServerAddr = "agent.ft.datawalk.cn";
+        agent.ServerPort = 443;
         if (Uri.TryCreate(profile.AgentUrl, UriKind.Absolute, out var address) && address.Scheme == Uri.UriSchemeHttps
             && address.UserInfo.Length == 0 && address.PathAndQuery == "/" && address.Fragment.Length == 0)
         {
             agent.ServerAddr = address.IdnHost;
             agent.ServerPort = address.Port;
         }
+        CaptureRows();
+        profileReady = savedToken is not null;
+        profileSupportsMesh = profile.Mesh;
         var name = profile.Workspace?.Trim();
         if (!string.Equals(name, savedAccount, StringComparison.Ordinal))
         {
@@ -188,340 +245,493 @@ public sealed partial class MainWindow : Window
         UpdateControls();
     }
 
-    private void InputChanged(object? sender, TextChangedEventArgs e)
+    private static bool TryGetPort(TextBox box, out int port) =>
+        int.TryParse(box.Text?.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out port)
+        && port is >= 1 and <= 65535;
+
+    private bool SelfHosted => ConnectionMode?.SelectedIndex == 1;
+
+    private void ConnectionModeChanged(object? sender, SelectionChangedEventArgs e)
     {
-        // XAML can raise TextChanged before all named controls are assigned.
-        if (StartButton is not null)
+        if (initializingPreferences || updatingSwitches || TunnelList is null)
+            return;
+        CaptureRows();
+        var previous = preferences;
+        preferences = preferences with { SelfHosted = SelfHosted };
+        if (!SavePreferences())
         {
-            SaveRows();
-            UpdateControls();
+            preferences = previous;
+            updatingSwitches = true;
+            ConnectionMode.SelectedIndex = previous.SelfHosted ? 1 : 0;
+            updatingSwitches = false;
+            return;
+        }
+        RebuildRows();
+        UpdateControls();
+        ReconcileSession();
+    }
+
+    private void CaptureRows()
+    {
+        if (rebuildingRows)
+            return;
+        foreach (var row in rows.Where(row => row.PortBox is not null))
+        {
+            var protocol = (row.ProtocolBox!.SelectedItem as string) ?? "HTTP";
+            var label = row.Host!.IsVisible ? (row.Host.SelectedItem as HostOption)?.Label : row.Domain!.Text?.Trim();
+            row.Draft = new TunnelDraft(protocol == "HTTP" ? label : row.Draft.Label,
+                TryGetPort(row.PortBox!, out var port) ? port : 0, protocol, row.LocalIp!.Text?.Trim() ?? "",
+                TryGetPort(row.RemotePort!, out var remote) ? remote : 0, row.Draft.Enabled);
         }
     }
 
-    private void HostChanged(object? sender, SelectionChangedEventArgs e)
-    {
-        if (StartButton is null)
-            return;
-        SaveRows();
-        UpdateControls();
-    }
-
-    private bool TryGetPort(TextBox box, out int port) =>
-        int.TryParse(box.Text, NumberStyles.None, CultureInfo.InvariantCulture, out port)
-        && port is >= 1 and <= 65535;
-
-    /// <summary>当前界面上的隧道清单（含还没填完整的行），用于落盘。</summary>
-    private List<TunnelDraft> CurrentDrafts() =>
-        [.. rows.Select(row => new TunnelDraft(row.Host.SelectedItem is HostOption option && option.Label.Length > 0 ? option.Label : reservedLabel,
-            TryGetPort(row.PortBox, out var port) ? port : 0))];
-
-    /// <summary>能真正发布的行：端口填全、且不和其它行撞同一个本机端口。</summary>
-    private List<TunnelDraft> ReadyDrafts()
-    {
-        var seen = new HashSet<int>();
-        return [.. rows.Select(row => (row, port: TryGetPort(row.PortBox, out var p) ? p : 0))
-            .Where(x => x.port > 0 && seen.Add(x.port)).Select(x => new TunnelDraft(
-                x.row.Host.SelectedItem is HostOption option && option.Label.Length > 0 ? option.Label : reservedLabel, x.port))];
-    }
-
-    private void SaveRows()
+    private bool SaveRows()
     {
         try
         {
-            TunnelStore.Save(CurrentDrafts());
+            TunnelStore.Save(rows.Select(row => row.Draft).ToArray());
+            return true;
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
-            // 清单存不下去不影响这次发布，下次打开要重填而已。
+            PortHint.Text = "无法保存隧道清单，请检查本机文件权限。";
+            return false;
         }
     }
 
     private void RebuildRows()
     {
-        TunnelList.Children.Clear();
-        for (var i = 0; i < rows.Count; i++)
+        rebuildingRows = true;
+        try
         {
-            var row = rows[i];
-            var host = new ComboBox
+            TunnelList.Children.Clear();
+            TunnelEmpty.IsVisible = rows.Count == 0;
+            foreach (var row in rows)
             {
-                ItemsSource = hosts,
-                HorizontalAlignment = HorizontalAlignment.Stretch,
-            };
-            host.SelectionChanged += HostChanged;
-            var port = new TextBox
-            {
-                Text = row.Port > 0 ? row.Port.ToString(CultureInfo.InvariantCulture) : string.Empty,
-                MaxLength = 5,
-                Watermark = "3000",
-            };
-            port.SetValue(AutomationProperties.NameProperty, $"本机端口 {i + 1}");
-            port.TextChanged += InputChanged;
-            var remove = new Button { Content = "✕", IsVisible = rows.Count > 1, HorizontalAlignment = HorizontalAlignment.Center };
-            remove.Classes.Add("row");
-            ToolTip.SetTip(remove, "删除这条隧道");
-            var index = i;
-            remove.Click += (_, _) => RemoveTunnel(index);
+                var draft = row.Draft;
+                var options = new List<HostOption> { new("", rootDomain) };
+                options.AddRange(hosts.Where(host => host.Label.Length > 0));
+                if (!string.IsNullOrWhiteSpace(draft.Label)
+                    && !options.Any(host => string.Equals(host.Label, draft.Label, StringComparison.OrdinalIgnoreCase)))
+                    options.Add(new HostOption(draft.Label, rootDomain));
+                row.Host = new ComboBox { ItemsSource = options, HorizontalAlignment = HorizontalAlignment.Stretch };
+                row.Host.SetValue(AutomationProperties.NameProperty, "公网域名");
+                row.Host.SelectedItem = options.FirstOrDefault(host => string.Equals(host.Label, draft.Label, StringComparison.OrdinalIgnoreCase))
+                    ?? options[0];
+                row.ProtocolBox = new ComboBox { ItemsSource = new[] { "HTTP", "TCP", "UDP" }, SelectedItem = draft.Protocol };
+                row.ProtocolBox.SetValue(AutomationProperties.NameProperty, "隧道协议");
+                row.PortBox = new TextBox { Text = FormatPort(draft.Port), PlaceholderText = "本机端口", MaxLength = 5 };
+                row.LocalIp = new TextBox { Text = draft.LocalIp, PlaceholderText = "127.0.0.1" };
+                row.RemotePort = new TextBox { Text = FormatPort(draft.RemotePort), PlaceholderText = "公网端口", MaxLength = 5 };
+                row.Domain = new TextBox { Text = draft.Label, PlaceholderText = "公网域名或子域名" };
+                row.RemotePort.SetValue(AutomationProperties.NameProperty, "公网端口");
+                row.PortBox.SetValue(AutomationProperties.NameProperty, "本机端口");
+                row.LocalIp.SetValue(AutomationProperties.NameProperty, "本机地址");
+                row.Domain.SetValue(AutomationProperties.NameProperty, "公网域名或子域名");
 
-            var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,104,34"), ColumnSpacing = 8 };
-            grid.Children.Add(host);
-            Grid.SetColumn(port, 1);
-            grid.Children.Add(port);
-            Grid.SetColumn(remove, 2);
-            grid.Children.Add(remove);
+                row.Switch = new ToggleSwitch { IsChecked = draft.Enabled, OnContent = "开", OffContent = "关" };
+                row.Switch.SetValue(AutomationProperties.NameProperty, $"启用隧道 {rows.IndexOf(row) + 1}");
+                row.Switch.IsCheckedChanged += (_, _) => ChangeTunnel(row);
+                var remove = new Button { Content = "删除", IsEnabled = !draft.Enabled };
+                remove.Click += (_, _) =>
+                {
+                    CaptureRows();
+                    rows.Remove(row);
+                    RebuildRows();
+                    UpdateControls();
+                    SaveRows();
+                };
+                remove.Classes.Add("action");
+                row.Switch.VerticalAlignment = remove.VerticalAlignment = VerticalAlignment.Bottom;
+                row.DestinationLabel = new TextBlock();
+                var destination = new Panel { Children = { row.Host, row.Domain, row.RemotePort } };
+                var fields = new Grid { ColumnDefinitions = new ColumnDefinitions("108,*,Auto,Auto"), ColumnSpacing = 9 };
+                AddField(fields, Field("协议", row.ProtocolBox), 0);
+                AddField(fields, Field(row.DestinationLabel, destination), 1);
+                AddField(fields, row.Switch, 2);
+                AddField(fields, remove, 3);
 
-            row.Host = host;
-            row.PortBox = port;
-            TunnelList.Children.Add(grid);
+                var local = new Grid { ColumnDefinitions = new ColumnDefinitions("*,105"), ColumnSpacing = 9 };
+                AddField(local, Field("本机地址", row.LocalIp), 0);
+                AddField(local, Field("本机端口", row.PortBox), 1);
+                var card = new Border { Child = new StackPanel { Spacing = 8, Children = { fields, local } } };
+                card.Classes.Add("inset");
+                TunnelList.Children.Add(card);
+
+                row.ProtocolBox.SelectionChanged += (_, _) =>
+                {
+                    CaptureRows();
+                    SetDestinationVisibility(row);
+                    UpdateControls();
+                    SaveRows();
+                };
+                row.Host.SelectionChanged += (_, _) => OnDraftEdited();
+                foreach (var box in new[] { row.PortBox, row.LocalIp, row.RemotePort, row.Domain })
+                    box.TextChanged += (_, _) => OnDraftEdited();
+                SetDestinationVisibility(row);
+                foreach (var field in new Control[] { row.ProtocolBox, row.LocalIp, row.PortBox, row.RemotePort, row.Domain, row.Host })
+                    field.IsEnabled = !draft.Enabled;
+            }
         }
-        SelectRows();
+        finally
+        {
+            rebuildingRows = false;
+        }
     }
 
-    private void SelectRows()
+    private static string FormatPort(int port) => port > 0 ? port.ToString(CultureInfo.InvariantCulture) : "";
+
+    private static void AddField(Grid grid, Control field, int column)
     {
-        foreach (var row in rows)
-        {
-            if (row.Host is null)
-                continue;
-            var label = row.Label?.Trim();
-            row.Host.SelectedItem = hosts.FirstOrDefault(h => string.Equals(h.Label, label, StringComparison.OrdinalIgnoreCase))
-                ?? (string.IsNullOrEmpty(label) ? null : new HostOption(label, rootDomain))
-                ?? hosts.FirstOrDefault(h => string.Equals(h.Label, reservedLabel, StringComparison.OrdinalIgnoreCase))
-                ?? hosts.FirstOrDefault();
-        }
+        Grid.SetColumn(field, column);
+        grid.Children.Add(field);
+    }
+
+    private void SetDestinationVisibility(TunnelRow row)
+    {
+        var http = Equals(row.ProtocolBox!.SelectedItem, "HTTP");
+        row.Host!.IsVisible = http && !SelfHosted;
+        row.Domain!.IsVisible = http && SelfHosted;
+        row.RemotePort!.IsVisible = !http;
+        row.DestinationLabel!.Text = http ? "公网域名" : "公网端口";
+    }
+
+    private void OnDraftEdited()
+    {
+        if (rebuildingRows)
+            return;
+        CaptureRows();
+        UpdateControls();
+        SaveRows();
     }
 
     private void AddTunnel(object? sender, RoutedEventArgs e)
     {
-        if (session is not null)
-            return;
-        var used = new HashSet<string>(rows.Select(r => r.Label ?? string.Empty), StringComparer.OrdinalIgnoreCase);
-        var free = hosts.FirstOrDefault(h => h.Label.Length > 0 && !used.Contains(h.Label));
-        rows.Add(new TunnelRow(new TunnelDraft(free?.Label is { Length: > 0 } label ? label : reservedLabel, 0)));
+        CaptureRows();
+        var row = new TunnelRow(new TunnelDraft(null, 0));
+        rows.Add(row);
         RebuildRows();
-        SaveRows();
         UpdateControls();
+        SaveRows();
+        row.PortBox?.BringIntoView();
+        row.PortBox?.Focus();
     }
 
-    private void RemoveTunnel(int index)
+    private string? ValidateDrafts(IReadOnlyList<TunnelDraft> drafts)
     {
-        if (session is not null || rows.Count <= 1 || index < 0 || index >= rows.Count)
-            return;
-        rows.RemoveAt(index);
-        RebuildRows();
-        SaveRows();
-        UpdateControls();
+        var domains = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var ports = new HashSet<int>();
+        foreach (var draft in drafts)
+        {
+            if (draft.Port is < 1 or > 65535)
+                return "每条隧道都需要填写 1–65535 的本机端口。";
+            if (draft.LocalIp.Length > 0 && Uri.CheckHostName(draft.LocalIp) == UriHostNameType.Unknown)
+                return "本机地址应为 IP 或主机名。";
+            if (draft.Protocol == "HTTP")
+            {
+                var domain = string.IsNullOrWhiteSpace(draft.Label)
+                    ? SelfHosted ? "自动分配" : reservedLabel ?? "" : draft.Label;
+                if (SelfHosted && !string.IsNullOrWhiteSpace(draft.Label)
+                    && Uri.CheckHostName(draft.Label) != UriHostNameType.Dns)
+                    return "HTTP 公网域名格式无效。";
+                if (!(SelfHosted && string.IsNullOrWhiteSpace(draft.Label)) && !domains.Add(domain))
+                    return "HTTP 隧道需要使用不同的公网域名。";
+            }
+            else
+            {
+                if (draft.Protocol == "UDP" && !SelfHosted)
+                    return "门户账号支持 HTTP 和固定 TCP 端口。UDP 请使用自托管节点。";
+                if (draft.RemotePort is < 1 or > 65535 || !ports.Add(draft.RemotePort))
+                    return "TCP 和 UDP 隧道需要填写不同的公网端口，范围为 1–65535。";
+            }
+        }
+        return null;
     }
 
     private void UpdateControls()
     {
         var running = session is not null;
         var pairing = pairingLoop is not null;
-        SignInButton.Content = savedToken is null ? "登录" : "重新登录";
-        SignInButton.IsEnabled = !pairing && !running;
-        SignOutButton.IsVisible = savedToken is not null;
-        SignOutButton.IsEnabled = !pairing && !running;
-        MeshPermissionButton.IsEnabled = !pairing && !running;
-        AccountHint.Text = savedToken is null
-            ? "用浏览器登录门户，接入令牌会自动保存到这台电脑。"
-            : string.IsNullOrWhiteSpace(savedAccount)
-                ? "已登录，接入令牌保存在这台电脑上。"
-                : $"已登录为「{savedAccount}」，接入令牌保存在这台电脑上。";
-        PairingWait.IsVisible = pairingMessage is not null;
+        var signedIn = profileReady && savedToken is not null;
+        AvatarSignInButton.IsVisible = !signedIn;
+        AvatarSignOutButton.IsVisible = signedIn;
+        AvatarSignOutButton.IsEnabled = !closing && !signingOut;
+        AvatarSecurityButton.IsVisible = signedIn;
+        MeshPermissionButton.IsEnabled = !closing && !pairing;
+        AccountHint.Text = signedIn ? savedAccount ?? "已登录" : "未登录";
+        AccountMenuCaption.Text = signedIn ? "FastTunnel 工作空间" : "登录后可发现同账号设备";
+        var hasAvatarInitial = signedIn && !string.IsNullOrWhiteSpace(savedAccount);
+        AccountAvatarInitial.Text = hasAvatarInitial
+            ? StringInfo.GetNextTextElement(savedAccount!).ToUpperInvariant()
+            : null;
+        AccountAvatarInitial.IsVisible = hasAvatarInitial;
+        AccountAvatarIcon.IsVisible = !hasAvatarInitial;
+        AccountAvatarButton.Classes.Set("signedIn", signedIn);
+        AutomationProperties.SetName(AccountAvatarButton, $"账号 · {AccountHint.Text}");
         PairingStatus.Text = pairingMessage;
-        CopyLinkButton.IsVisible = pairing && pairingLink is not null;
-        AddTunnelButton.IsEnabled = !running;
-        foreach (var row in rows)
-        {
-            if (row.Host is { } host)
-                host.IsEnabled = !running;
-            if (row.PortBox is { } port)
-                port.IsEnabled = !running;
-        }
-        PortHint.Text = hosts.Any(h => h.Label.Length > 0)
-            ? $"端口是这台电脑上网站正在监听的端口，等同命令行的 http <本地端口>；域名由门户预留，要更多落点就去门户「域名」里加。"
-            : "门户还没给这个工作空间预留域名，发布前先把它加到门户「域名」里；本机端口填网站正在监听的即可。";
-        StartButton.IsVisible = !running;
-        StartButton.IsEnabled = !pairing && savedToken is not null && ReadyDrafts().Count > 0;
-        StopButton.IsVisible = running;
-        StopButton.IsEnabled = !stopping;
-        StopButton.Content = stopping ? "停止中…" : "停止";
-        if (!running)
-            LocalSiteNote.IsVisible = false;
+        PairingStatus.IsVisible = pairingMessage is not null;
+        AddTunnelButton.IsEnabled = !preferences.ConfigEnabled;
+        TunnelList.IsEnabled = !preferences.ConfigEnabled;
+        ConnectionMode.IsEnabled = !running && !nodeBusy && !rows.Any(row => row.Draft.Enabled)
+            && !preferences.NodePeer && !preferences.NodeL3 && !preferences.ConfigEnabled;
+        SaveNodeButton.IsEnabled = ForgetNodeButton.IsEnabled = EnrollButton.IsEnabled = !running && !nodeBusy;
+        OpenConfigButton.IsEnabled = !nodeBusy && !preferences.ConfigEnabled;
+        NodePeerSwitch.IsEnabled = SelfHosted && (node?.DeviceId is not null || preferences.NodePeer) && !preferences.ConfigEnabled;
+        NodeL3Switch.IsEnabled = SelfHosted && (node?.DeviceId is not null || preferences.NodeL3) && !preferences.ConfigEnabled;
+        ConfigSwitch.IsEnabled = preferences.ConfigEnabled || (preferences.ConfigPath is not null && !nodeBusy
+            && !rows.Any(row => row.Draft.Enabled) && !preferences.NodePeer && !preferences.NodeL3);
+        AccountSettings.IsVisible = signedIn;
+        RefreshProfileButton.IsEnabled = !running && !pairing && !profileRefreshing;
+        PortHint.Text = SelfHosted
+            ? "开启前填写本机端口。公网端口由自托管节点授权。"
+            : "HTTP 留空使用工作空间的开发域名，TCP 请填写门户预留的固定端口。";
     }
 
-    private static bool TryOpenBrowser(string url)
+    private enum BrowserHandoff { Started, Blocked, Failed }
+
+    /// <summary>
+    /// 把登录链接交给系统浏览器。非正常完整性上下文分两条路走：提升身份时让外壳代开，
+    /// 受限标签时不许谎报「已打开」——那正是用户看到「浏览器没出来，窗口反倒被关掉」的两种情形。
+    /// </summary>
+    private static BrowserHandoff HandoffToBrowser(string url)
     {
+        var rid = ProcessIntegrity.Rid();
+        // 受限标签下这条交接既打不开登录页，还可能把已开着的浏览器拖去重启，所以根本不去尝试。
+        if (rid < ProcessIntegrity.MediumRid)
+            return BrowserHandoff.Blocked;
         try
         {
+            if (rid > ProcessIntegrity.MediumRid)
+            {
+                Process.Start(new ProcessStartInfo("explorer.exe") { ArgumentList = { url }, UseShellExecute = false });
+                return BrowserHandoff.Started;
+            }
             Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
-            return true;
+            return BrowserHandoff.Started;
         }
         catch (Exception error) when (error is Win32Exception or InvalidOperationException)
         {
-            return false;
+            return BrowserHandoff.Failed;
         }
     }
 
-    private async void SignIn(object? sender, RoutedEventArgs e)
+    private async void SignIn(object? sender, RoutedEventArgs e) => await SignInAsync();
+
+    private async Task SignInAsync()
     {
-        if (pairingLoop is not null || session is not null)
+        if (closing || signingOut)
             return;
 
-        pairingLink = null;
-        pairingMessage = "正在向门户申请一次性配对码…";
-        UpdateControls();
-
-        string pairing;
-        string verifyUrl;
-        int expiresIn;
-        try
+        if (pairingLoop is not null)
         {
-            using var certificate = CredentialStore.MeshCertificate();
-            using var response = await Api.PostAsJsonAsync($"{ApiOrigin}/v1/pairing/start",
-                new { fingerprint = certificate.GetCertHashString(HashAlgorithmName.SHA256) });
-            response.EnsureSuccessStatusCode();
-            using var payload = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
-            pairing = payload.RootElement.GetProperty("pairing").GetString() ?? string.Empty;
-            verifyUrl = payload.RootElement.GetProperty("verifyUrl").GetString() ?? string.Empty;
-            expiresIn = payload.RootElement.GetProperty("expiresIn").GetInt32();
-            if (pairing.Length == 0 || verifyUrl.Length == 0)
-                throw new HttpRequestException("门户没有返回配对信息");
-        }
-        catch (HttpRequestException error) when (error.StatusCode is HttpStatusCode.NotFound)
-        {
-            // 门户答了但没这个接口，说明线上版本还没带上桌面登录，和断网是两件事。
-            pairingMessage = "当前门户还不支持桌面登录，请把门户更新到最新版本后再试。";
-            UpdateControls();
+            // 复用仍在轮询的配对链接。门户尚未返回链接时，无需再申请一组配对码。
+            if (!pairingLoop.IsCancellationRequested && signInUrl is { } url)
+                OpenSignInBrowser(url);
             return;
         }
-        catch (Exception error) when (error is HttpRequestException or JsonException or NotSupportedException
-            or IOException or UnauthorizedAccessException or CryptographicException)
+        if (sessionUsesAccount)
         {
-            pairingMessage = "无法连接门户，请稍后重新点登录。";
+            pairingMessage = "请先停止使用当前账号的公网隧道，再登录。";
             UpdateControls();
             return;
         }
 
-        pairingLink = verifyUrl;
-        pairingMessage = TryOpenBrowser(verifyUrl)
-            ? "已在浏览器里打开门户，点「确认登录」后这里会自动完成。"
-            : "浏览器没能自动打开。点「复制登录链接」，粘贴到浏览器地址栏里再确认。";
-        var cancellation = new CancellationTokenSource();
+        using var cancellation = new CancellationTokenSource();
         pairingLoop = cancellation;
+        signInUrl = null;
+        pairingMessage = null;
         UpdateControls();
-        await PollPairingAsync(pairing, cancellation, TimeSpan.FromSeconds(expiresIn));
-    }
 
-    /// <summary>
-    /// 每两秒问一次门户是否已在浏览器里确认。网络抖动继续等，配对过期或门户不再认这条配对码就停手，
-    /// 因为那时只有用户在客户端重新点登录才能拿到新的配对码。
-    /// </summary>
-    private async Task PollPairingAsync(string pairing, CancellationTokenSource cancellation, TimeSpan lifetime)
-    {
-        var deadline = DateTime.UtcNow + lifetime;
-        var profile = (TunnelProfile?)null;
-        var token = (string?)null;
-        var outcome = "expired";
         try
         {
-            using var certificate = CredentialStore.MeshCertificate();
-            using var key = certificate.GetECDsaPrivateKey()!;
-            var request = new
-            {
-                pairing, certificate = Convert.ToBase64String(certificate.RawData),
-                proof = Convert.ToBase64String(key.SignData(Encoding.UTF8.GetBytes(pairing), HashAlgorithmName.SHA256)),
-            };
-            while (DateTime.UtcNow < deadline)
-            {
-                await Task.Delay(TimeSpan.FromSeconds(2), cancellation.Token);
-                using var response = await Api.PostAsJsonAsync($"{ApiOrigin}/v1/pairing/poll", request, cancellation.Token);
-                if (response.StatusCode is HttpStatusCode.Accepted or HttpStatusCode.Conflict)
-                    continue;
-                if (!response.IsSuccessStatusCode)
-                    break;
-                using var payload = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellation.Token));
-                token = payload.RootElement.GetProperty("token").GetString();
-                // 旧门户不回这些字段，登录仍然成功，只是少一行身份提示、域名要自己填。
-                profile = ReadProfile(payload.RootElement);
-                outcome = "approved";
-                break;
-            }
-        }
-        catch (OperationCanceledException)
-        {
-            outcome = "cancelled";
-        }
-        catch (Exception error) when (error is HttpRequestException or JsonException or NotSupportedException
-            or IOException or UnauthorizedAccessException or CryptographicException)
-        {
-            outcome = "network";
-        }
+            using var certificate = CredentialStore.SigningCertificate();
+            using var key = certificate.GetECDsaPrivateKey()
+                ?? throw new CryptographicException("缺少设备签名密钥。");
+            using var response = await Api.PostAsJsonAsync($"{ApiOrigin}/v1/pairing/start",
+                new { fingerprint = certificate.GetCertHashString(HashAlgorithmName.SHA256) }, cancellation.Token);
+            response.EnsureSuccessStatusCode();
+            using var payload = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellation.Token));
+            var pairing = ReadString(payload.RootElement, "pairing");
+            var verifyUrl = ReadString(payload.RootElement, "verifyUrl");
+            if (string.IsNullOrEmpty(pairing) || !payload.RootElement.TryGetProperty("expiresIn", out var expiration)
+                || !expiration.TryGetInt32(out var expiresIn) || expiresIn is < 1 or > 3600
+                || !Uri.TryCreate(verifyUrl, UriKind.Absolute, out var verification)
+                || verification.Scheme is not ("https" or "http") || verification.UserInfo.Length != 0)
+                throw new FormatException("门户未返回有效的登录链接。");
 
-        if (ReferenceEquals(pairingLoop, cancellation))
+            var proof = Convert.ToBase64String(key.SignData(Encoding.UTF8.GetBytes(pairing), HashAlgorithmName.SHA256));
+            OpenSignInBrowser(verification.AbsoluteUri);
+            await PollPairingAsync(pairing, certificate.RawData, proof, cancellation.Token, TimeSpan.FromSeconds(expiresIn));
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+        {
+            if (!preferences.SuspendAutomaticSignIn)
+                pairingMessage = null;
+        }
+        catch (Exception error) when (error is CryptographicException or UnauthorizedAccessException or IOException)
+        {
+            pairingMessage = "无法读取或创建本机设备凭据。请检查 FastTunnel 用户数据目录权限后重试。";
+        }
+        catch (HttpRequestException error) when (error.StatusCode == HttpStatusCode.NotFound)
+        {
+            pairingMessage = "当前门户未提供桌面登录，请检查门户地址或版本。";
+        }
+        catch (HttpRequestException error) when ((int?)error.StatusCode == 429)
+        {
+            pairingMessage = "登录请求过于频繁，请稍后重试。";
+        }
+        catch (Exception error) when (error is JsonException or FormatException or InvalidOperationException or NotSupportedException)
+        {
+            pairingMessage = "门户返回了无效的登录信息，请稍后重试。";
+        }
+        catch (Exception error) when (error is HttpRequestException or OperationCanceledException)
+        {
+            pairingMessage = "暂时无法完成门户登录请求，请检查网络后重试。";
+        }
+        finally
         {
             pairingLoop = null;
-            pairingLink = null;
-            FinishPairing(outcome, token, profile);
+            signInUrl = null;
+            if (!closing)
+                UpdateControls();
         }
-        cancellation.Dispose();
     }
 
-    private void FinishPairing(string outcome, string? token, TunnelProfile? profile)
+    private async Task PollPairingAsync(string pairing, byte[] certificate, string proof, CancellationToken cancellation,
+        TimeSpan lifetime)
     {
-        if (outcome == "approved" && token is not null)
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+        deadline.CancelAfter(lifetime);
+        var token = deadline.Token;
+        var request = new { pairing, certificate = Convert.ToBase64String(certificate), proof };
+
+        try
         {
-            var previous = savedToken;
-            savedToken = token;
-            pairingMessage = null;
-            try
+            while (true)
             {
-                CredentialStore.Save(token);
+                await Task.Delay(TimeSpan.FromSeconds(2), token);
+                try
+                {
+                    using var response = await Api.PostAsJsonAsync($"{ApiOrigin}/v1/pairing/poll", request, token);
+                    if (response.StatusCode is HttpStatusCode.Accepted or HttpStatusCode.Conflict
+                        || (int)response.StatusCode is 429 or >= 500)
+                        continue;
+                    if (response.StatusCode == HttpStatusCode.Gone)
+                        break;
+                    if (response.StatusCode == HttpStatusCode.Unauthorized)
+                    {
+                        pairingMessage = "门户拒绝了设备验证，请重新发起登录。";
+                        return;
+                    }
+                    response.EnsureSuccessStatusCode();
+                    using var payload = JsonDocument.Parse(await response.Content.ReadAsStringAsync(token));
+                    var secret = ReadString(payload.RootElement, "token");
+                    if (secret is null || CredentialStore.ExtractToken(secret) != secret)
+                        throw new FormatException("门户未返回有效的接入令牌。");
+                    token.ThrowIfCancellationRequested();
+                    FinishPairing(secret, ReadProfile(payload.RootElement));
+                    return;
+                }
+                catch (HttpRequestException error) when (error.StatusCode is null && !token.IsCancellationRequested) { }
+                catch (OperationCanceledException) when (!token.IsCancellationRequested) { }
             }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-            {
-                pairingMessage = "登录成功，但无法保存到这台电脑，下次还要重新登录。";
-            }
-            UpdateControls();
-            profile ??= new TunnelProfile(null, null, [], null);
-            ApplyProfile(profile);
-            StartMesh(token, profile);
-            if (previous is not null && previous != token)
-                _ = RevokeDeviceAsync(previous);
-            return;
         }
-        if (outcome == "cancelled")
+        catch (OperationCanceledException) when (token.IsCancellationRequested && !cancellation.IsCancellationRequested) { }
+
+        pairingMessage = "登录链接已过期，请重新登录。";
+    }
+
+    private void FinishPairing(string token, TunnelProfile profile)
+    {
+        var previous = savedToken;
+        savedToken = token;
+        if (previous is not null && previous != token)
         {
-            pairingMessage = null;
-            UpdateControls();
-            return;
+            preferences = preferences with { SharedPorts = null, PeerTarget = null };
         }
-        pairingMessage = outcome switch
+        if (preferences.SuspendAutomaticSignIn || previous is not null && previous != token)
         {
-            "network" => "无法连接门户，请检查网络后重新点登录。",
-            _ => "配对已超时，请重新点登录。",
-        };
+            preferences = preferences with { SuspendAutomaticSignIn = false };
+            SavePreferences();
+        }
+        pairingMessage = null;
+        try
+        {
+            CredentialStore.Save(token);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            pairingMessage = "登录成功，但无法保存到这台电脑，下次还要重新登录。";
+        }
         UpdateControls();
+        ApplyProfile(profile);
+        ApplyPrivateOptions(restart: true);
+        if (!SelfHosted && session is null)
+            ReconcileSession();
+        if (previous is not null && previous != token)
+            _ = RevokeDeviceAsync(previous);
     }
 
-    private void StartMesh(string token, TunnelProfile profile)
+    private void ApplyPrivateOptions(bool restart = false)
     {
-        StartPeerPorts(token, profile.Mesh);
-        meshLifetime?.Cancel();
-        var previous = meshTask;
-        meshLifetime = profile.Mesh ? new CancellationTokenSource() : null;
-        MeshPermissionButton.IsVisible = false;
-        MeshStatus.IsVisible = true;
-        MeshStatus.Text = profile.Mesh ? "正在加入个人私网…" : "此登录凭据未开通个人私网，可重新登录升级凭据。";
-        if (meshLifetime is { } lifetime)
+        var token = profileReady && profileSupportsMesh ? savedToken : null;
+        if (restart || !preferences.CloudPeer)
+            _ = StopPeerPorts();
+        if (preferences.CloudPeer && token is not null && peerPorts is null)
+            StartPeerPorts(token);
+
+        if (restart || !preferences.CloudL3 || token is null)
         {
-            var config = new DefaultClientConfig
-            {
-                Server = new SuiDaoServer { ServerAddr = agent.ServerAddr, ServerPort = agent.ServerPort },
-                Token = token,
-                P2P = new PeerOptions { EnableL3 = true, L3Dns = true, L3Interface = CloudMeshClient.InterfaceName },
-            };
-            meshTask = RunMeshAsync(previous, config, lifetime);
+            meshLifetime?.Cancel();
+            meshLifetime = null;
         }
+        var nodeL3 = SelfHosted && preferences.NodeL3 || configNeedsL3;
+        if (!preferences.CloudPeer)
+        {
+            PeerDeviceStatus.Text = "自动发现已关闭。";
+            PeerListStatus.Text = "开启自动发现后显示。";
+        }
+        else if (token is null)
+        {
+            PeerDeviceStatus.Text = savedToken is null ? "登录同一账号后会自动发现在线设备。"
+                : profileReady ? "当前凭据缺少设备权限，请重新登录。" : "正在等待账号配置。";
+            PeerListStatus.Text = "登录后显示共享端口。";
+        }
+        SharePeerButton.IsEnabled = peerPorts is not null;
+        if (installedMesh)
+        {
+            ApplyInstalledMesh();
+            return;
+        }
+        MeshStatus.IsVisible = preferences.CloudL3 || nodeL3;
+        MeshPermissionButton.IsVisible = (nodeL3 || preferences.CloudL3 && token is not null) && CanElevateMesh();
+        if (MeshPermissionButton.IsVisible && nodeL3 && !preferences.CloudL3)
+            MeshStatus.Text = "自托管 L3 需要管理员权限。";
+        if (!preferences.CloudL3)
+            return;
+        if (token is null)
+        {
+            MeshStatus.Text = "L3 等待已开通私网的账号登录。";
+            return;
+        }
+        if (meshLifetime is not null)
+            return;
+        if (CanElevateMesh())
+        {
+            MeshStatus.Text = "L3 需要管理员权限。";
+            MeshPermissionButton.IsVisible = true;
+            return;
+        }
+        var lifetime = new CancellationTokenSource();
+        meshLifetime = lifetime;
+        MeshStatus.Text = "正在加入个人私网…";
+        var config = new DefaultClientConfig
+        {
+            Server = new SuiDaoServer { ServerAddr = agent.ServerAddr, ServerPort = agent.ServerPort },
+            Token = token,
+            P2P = new PeerOptions { EnableL3 = true, L3Dns = true, L3Interface = CloudMeshClient.InterfaceName },
+        };
+        meshTask = RunMeshAsync(meshTask, config, lifetime);
     }
 
     private async Task RunMeshAsync(Task previous, DefaultClientConfig config, CancellationTokenSource lifetime)
@@ -576,30 +786,68 @@ public sealed partial class MainWindow : Window
 
     private async void SignOut(object? sender, RoutedEventArgs e)
     {
-        if (savedToken is not { } token || session is not null)
+        if (closing || signingOut || !profileReady || savedToken is not { } token)
             return;
+
+        AccountAvatarButton.Flyout?.Hide();
         try
         {
             CredentialStore.ForgetToken();
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
-            MeshStatus.IsVisible = true;
-            MeshStatus.Text = "无法清除本机登录凭据，请重试。";
+            pairingMessage = "无法删除本机登录凭据，请检查 FastTunnel 用户数据目录权限。";
+            UpdateControls();
             return;
         }
+
+        signingOut = true;
         savedToken = null;
-        StopPeerPorts();
-        meshLifetime?.Cancel();
-        meshLifetime = null;
-        MeshStatus.IsVisible = false;
-        MeshPermissionButton.IsVisible = false;
-        ApplyProfile(new TunnelProfile(null, null, [], null));
-        UpdateControls();
-        if (!await RevokeDeviceAsync(token) && savedToken is null)
+        pairingLoop?.Cancel();
+        signInUrl = null;
+        var disableConfig = preferences.ConfigEnabled && (sessionUsesAccount || configMeshToken == token);
+        if (disableConfig)
         {
-            MeshStatus.IsVisible = true;
-            MeshStatus.Text = "已退出本机。暂时无法连接门户撤销设备令牌。";
+            configNeedsL3 = false;
+            configMeshServer = null;
+            configMeshToken = null;
+        }
+        if (sessionUsesAccount)
+        {
+            restartSession = false;
+            StopSession();
+        }
+
+        preferences = preferences with
+        {
+            CloudPeer = false,
+            CloudL3 = false,
+            SharedPorts = null,
+            PeerTarget = null,
+            ConfigEnabled = preferences.ConfigEnabled && !disableConfig,
+            UnattendedMesh = preferences.UnattendedMesh && (SelfHosted && preferences.NodeL3 || configMeshServer is not null),
+            SuspendAutomaticSignIn = true,
+        };
+        updatingSwitches = true;
+        CloudPeerSwitch.IsChecked = CloudL3Switch.IsChecked = false;
+        ConfigSwitch.IsChecked = preferences.ConfigEnabled;
+        UnattendedMeshSwitch.IsChecked = preferences.UnattendedMesh;
+        updatingSwitches = false;
+        if (disableConfig)
+            UpdateConfigStatus();
+        SavePreferences();
+        ApplyProfile(new TunnelProfile(null, null, [], null));
+        ApplyPrivateOptions();
+        pairingMessage = null;
+        UpdateControls();
+
+        var revoked = await RevokeDeviceAsync(token);
+        signingOut = false;
+        if (!closing && savedToken is null)
+        {
+            if (!revoked)
+                pairingMessage = "已退出本机。门户暂时无法确认撤销设备凭据。";
+            UpdateControls();
         }
     }
 
@@ -612,18 +860,27 @@ public sealed partial class MainWindow : Window
         return !new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator);
     }
 
-    private void GrantMeshPermission(object? sender, RoutedEventArgs e)
+    private void GrantMeshPermission(object? sender, RoutedEventArgs e) => RelaunchForMesh();
+
+    private bool RelaunchForMesh()
     {
-        if (session is not null || !CanElevateMesh())
-            return;
+        if (!CanElevateMesh())
+            return false;
         try
         {
-            Process.Start(new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = true, Verb = "runas" });
+            var info = new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = true, Verb = "runas" };
+            if (Path.GetFileName(info.FileName).Equals("dotnet.exe", StringComparison.OrdinalIgnoreCase))
+                info.ArgumentList.Add(typeof(MainWindow).Assembly.Location);
+            info.ArgumentList.Add("--after-process");
+            info.ArgumentList.Add(Environment.ProcessId.ToString(CultureInfo.InvariantCulture));
+            Process.Start(info);
             Close();
+            return true;
         }
         catch (Win32Exception)
         {
             MeshStatus.Text = "未取得管理员权限。允许创建虚拟网卡后即可加入个人私网。";
+            return false;
         }
     }
 
@@ -641,57 +898,193 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private async void CopySignInLink(object? sender, RoutedEventArgs e)
+    private void OpenSignInBrowser(string url)
     {
-        if (Clipboard is null || pairingLink is not { Length: > 0 } link)
-            return;
-        try
+        var handoff = HandoffToBrowser(url);
+        signInUrl = url;
+        pairingMessage = handoff switch
         {
-            await Clipboard.SetTextAsync(link);
-            pairingMessage = "登录链接已复制，粘贴到浏览器地址栏后点「确认登录」。";
-        }
-        catch
-        {
-            pairingMessage = "无法自动复制，请在门户里手动复制登录链接。";
-        }
+            BrowserHandoff.Started => null,
+            BrowserHandoff.Blocked => "Windows 阻止了浏览器启动。请使用安装版客户端登录。",
+            _ => "浏览器未能打开，请再次点击「登录」。",
+        };
         UpdateControls();
     }
 
-    private void StartPublishing(object? sender, RoutedEventArgs e)
+    private void ReconcileSession()
     {
-        if (savedToken is { Length: > 0 } token)
-            Start(token);
+        if (closing)
+            return;
+        if (session is not null)
+        {
+            restartSession = true;
+            StopSession();
+            return;
+        }
+        if (preferences.ConfigEnabled)
+        {
+            StartSavedConfig();
+            return;
+        }
+        var drafts = rows.Select(row => row.Draft).Where(draft => draft.Enabled).ToArray();
+        if (ValidateDrafts(drafts) is { } error)
+        {
+            SetStatus("启动失败", error);
+            return;
+        }
+        var server = SelfHosted ? node?.ToServer() : agent;
+        var token = SelfHosted ? node?.Token : savedToken;
+        if (drafts.Length == 0 && (!SelfHosted || !preferences.NodePeer && (!preferences.NodeL3 || CanElevateMesh() || installedMesh)))
+        {
+            SetStatus("未启动", "开启隧道后将在这里显示公网地址。");
+            return;
+        }
+        if (server is null || token is null || (!SelfHosted && !profileReady))
+        {
+            SetStatus("等待接入", SelfHosted ? "请先保存自托管节点凭据。" : "请登录门户并等待账号配置加载。");
+            return;
+        }
+
+        var selfHosted = SelfHosted;
+        StartSession(new DefaultClientConfig
+        {
+            Server = server,
+            Token = token,
+            MuxTransport = selfHosted ? "tcp" : "websocket",
+            UseServerTunnelRoster = false,
+            P2P = new PeerOptions
+            {
+                Enrolled = selfHosted && preferences.NodePeer && node?.DeviceId is not null,
+                EnableL3 = selfHosted && preferences.NodeL3 && !installedMesh && !CanElevateMesh(),
+            },
+            Webs = drafts.Where(draft => draft.Protocol == "HTTP").Select(draft =>
+            {
+                var label = draft.Label?.Trim().ToLowerInvariant() ?? "";
+
+                var separator = label.IndexOf('.');
+                return new WebConfig
+                {
+                    LocalIp = LocalAddress(draft),
+                    LocalPort = draft.Port,
+                    SubDomain = separator < 0 ? label : selfHosted ? label[..separator] : "",
+                    WWW = separator < 0 ? [] : [label],
+                };
+            }).ToArray(),
+            Forwards = drafts.Where(draft => draft.Protocol != "HTTP").Select(draft => new ForwardConfig
+            {
+                LocalIp = LocalAddress(draft),
+                LocalPort = draft.Port,
+                RemotePort = draft.RemotePort,
+                Protocol = draft.Protocol == "UDP" ? ProtocolEnum.UDP : ProtocolEnum.TCP,
+            }).ToArray(),
+        });
     }
 
-    /// <summary>一条控制连接发布全部隧道：节点按端口回执，界面按端口认领地址。</summary>
-    private void Start(string token)
-    {
-        var drafts = ReadyDrafts();
-        if (session is not null || drafts.Count == 0)
-            return;
+    private static string LocalAddress(TunnelDraft draft) =>
+        string.IsNullOrWhiteSpace(draft.LocalIp) ? "127.0.0.1" : draft.LocalIp;
 
+    private void StartSession(DefaultClientConfig config)
+    {
+        if (closing || session is not null)
+            return;
         failure = null;
         published.Clear();
-        skips.Clear();
-        settled = 0;
         AddressList.Children.Clear();
-        var current = new TunnelSession(token, drafts, agent);
+        SessionLog.Text = "";
+        activeConnections = totalConnections = 0;
+        mappingIssue = null;
+        sessionLatency = null;
+        ShowConnectionCounts();
+        TunnelSession current;
+        try
+        {
+            current = new TunnelSession(config);
+        }
+        catch (Exception error)
+        {
+            Debug.WriteLine(error);
+            SetStatus("启动失败", "无法初始化客户端，请检查节点或配置文件。");
+            return;
+        }
+
         session = current;
-        current.Published += (draft, address) => OnSession(current, () => ShowPublishedAddress(draft, address, current));
-        current.Skipped += reason => OnSession(current, () => NoteSkipped(reason, current));
-        current.Disconnected += () => OnSession(current, () => SetStatus("正在重连", "与节点的连接已断开，正在重新连接。"));
-        current.ConnectionFailed += () => OnSession(current, () => SetStatus("正在重试", "暂时无法连接节点，请检查网络。"));
+        sessionUsesAccount = savedToken is not null && string.Equals(config.Token, savedToken, StringComparison.Ordinal);
+        current.Published += (protocol, address, target) => OnSession(current, () =>
+        {
+            if (protocol != "HTTP" && address.StartsWith(':'))
+                address = $"{config.Server.ServerAddr}{address}";
+            published[(protocol, address)] = target;
+            RebuildAddresses();
+            UpdatePublicationStatus();
+        });
+        current.Message += message => OnSession(current, () => AppendSessionLog(message, config.Token));
+        current.Connected += () => OnSession(current, () => SetStatus("节点已连接", "等待节点返回映射结果。"));
+        current.Disconnected += () => OnSession(current, () =>
+        {
+            published.Clear();
+            mappingIssue = null;
+            sessionLatency = null;
+            RebuildAddresses();
+            SetStatus("正在重连", "与节点的连接已断开。");
+        });
+        current.ConnectionFailed += () => OnSession(current, () => SetStatus("正在重试", "暂时无法连接节点，请查看连接日志。"));
+        current.LatencyMeasured += latency => OnSession(current, () =>
+        {
+            sessionLatency = latency;
+            UpdatePublicationStatus();
+        });
+        current.ConnectionChanged += change => OnSession(current, () =>
+        {
+            activeConnections = Math.Max(0, activeConnections + change);
+            if (change > 0)
+                totalConnections++;
+            ShowConnectionCounts();
+        });
+        current.MappingRejected += reason => OnSession(current, () =>
+        {
+            mappingIssue = RedactToken(reason, config.Token);
+            UpdatePublicationStatus();
+        });
         current.Rejected += reason => OnSession(current, () =>
         {
-            failure = reason.Contains("Token", StringComparison.OrdinalIgnoreCase)
-                ? "节点拒绝了令牌，请重新登录后再试。"
-                : reason;
+            var message = RedactToken(reason, config.Token);
+            if ((config.Webs?.Count() ?? 0) + (config.Forwards?.Count() ?? 0) > 1
+                && message.Contains(FastTunnel.Core.Protocol.TunnelErrors.DomainNotRegistered, StringComparison.Ordinal))
+            {
+                mappingIssue = "有域名未获授权，请查看连接日志。";
+                UpdatePublicationStatus();
+                return;
+            }
+            failure = message;
             StopSession();
         });
-        SetStatus("正在连接", $"正在向节点申请 {drafts.Count} 条公网地址。");
+        SetStatus("正在连接", config.P2P.Enrolled && config.Webs?.Any() != true && config.Forwards?.Any() != true
+            ? "正在等待节点下发设备授权，详情见连接日志。" : "正在启动客户端。");
         UpdateControls();
-        _ = WatchLocalSitesAsync(current, [.. drafts.Select(d => d.Port)]);
         _ = RunSessionAsync(current);
+    }
+
+    private void UpdatePublicationStatus()
+    {
+        var detail = published.Count == 0 ? "尚无已发布地址。" : $"已发布 {published.Count} 个地址。";
+        if (sessionLatency is { } latency)
+            detail += $" 节点延迟 {latency.TotalMilliseconds:F0} ms。";
+        if (mappingIssue is { } issue)
+            detail += $"\n{issue}";
+        SetStatus(published.Count > 0 ? "已发布" : mappingIssue is null ? "节点已连接" : "登记失败", detail);
+    }
+
+    private void ShowConnectionCounts() =>
+        ConnectionCounts.Text = $"活动 TCP 连接 {activeConnections} · 累计 {totalConnections}";
+
+    private static string RedactToken(string message, string? token) =>
+        string.IsNullOrEmpty(token) ? message : message.Replace(token, "••••", StringComparison.Ordinal);
+
+    private void AppendSessionLog(string message, string? token)
+    {
+        var output = (SessionLog.Text ?? "") + RedactToken(message, token) + Environment.NewLine;
+        SessionLog.Text = output.Length > 16_000 ? output[^16_000..] : output;
+        SessionLog.CaretIndex = SessionLog.Text.Length;
     }
 
     private async Task RunSessionAsync(TunnelSession current)
@@ -709,60 +1102,25 @@ public sealed partial class MainWindow : Window
             Dispatcher.UIThread.Post(() =>
             {
                 if (ReferenceEquals(session, current))
+                {
                     session = null;
+                    sessionUsesAccount = false;
+                }
                 stopping = false;
                 published.Clear();
                 AddressList.Children.Clear();
+                ConnectionCounts.Text = "";
                 SetStatus(failure is null ? "已停止" : "启动失败", failure ?? "公网转发已停止。");
                 UpdateControls();
                 current.Dispose();
                 if (closeOnStop)
                     Close();
+                else if (restartSession)
+                {
+                    restartSession = false;
+                    ReconcileSession();
+                }
             });
-        }
-    }
-
-    /// <summary>
-    /// 每五秒看一眼这些本机端口有没有服务在监听，只改那一行提示。转发的登记不依赖它，
-    /// 所以网站起起来的瞬间公网地址就能用，不需要用户在客户端里再点一次。
-    /// </summary>
-    private async Task WatchLocalSitesAsync(TunnelSession current, int[] ports)
-    {
-        while (ReferenceEquals(session, current))
-        {
-            var idle = new List<int>();
-            foreach (var port in ports)
-            {
-                if (!await IsSiteListeningAsync(port))
-                    idle.Add(port);
-            }
-            if (!ReferenceEquals(session, current))
-                return;
-            Dispatcher.UIThread.Post(() =>
-            {
-                if (!ReferenceEquals(session, current))
-                    return;
-                LocalSiteNote.IsVisible = idle.Count > 0;
-                LocalSiteNote.Text = idle.Count == 0
-                    ? string.Empty
-                    : $"本机 127.0.0.1:{string.Join("、127.0.0.1:", idle)} 还没有服务在监听，对应公网地址会打不开；把服务起起来就立刻恢复。";
-            });
-            await Task.Delay(TimeSpan.FromSeconds(5));
-        }
-    }
-
-    private static async Task<bool> IsSiteListeningAsync(int port)
-    {
-        try
-        {
-            using var probe = new TcpClient();
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(2));
-            await probe.ConnectAsync(IPAddress.Loopback, port, timeout.Token);
-            return true;
-        }
-        catch (Exception error) when (error is SocketException or OperationCanceledException)
-        {
-            return false;
         }
     }
 
@@ -772,54 +1130,21 @@ public sealed partial class MainWindow : Window
             update();
     });
 
-    private void ShowPublishedAddress(TunnelDraft draft, Uri address, TunnelSession current)
-    {
-        settled++;
-        published[draft.Port] = address;
-        RebuildAddresses();
-        RefreshRunningStatus(current);
-    }
-
-    private void NoteSkipped(string reason, TunnelSession current)
-    {
-        settled++;
-        skips.Add(reason);
-        // 一条都没登记上还继续等，界面会永远停在「正在连接」；全部回执都到齐了才判定。
-        if (settled >= current.Expected && published.Count == 0)
-        {
-            failure = $"节点没有接受任何一条转发：{string.Join("；", skips)}";
-            StopSession();
-            return;
-        }
-        RefreshRunningStatus(current);
-    }
-
-    private void RefreshRunningStatus(TunnelSession current)
-    {
-        if (published.Count == 0)
-        {
-            SetStatus("正在连接", $"正在向节点申请 {current.Expected} 条公网地址。");
-            return;
-        }
-        var waiting = settled < current.Expected ? "，其余还在申请。" : skips.Count > 0 ? $"，其中 {skips.Count} 条没被接受。" : "。";
-        SetStatus("已启动", $"已发布 {published.Count} 条地址，复制下面的地址即可分享{waiting}公网访问要求该域名的 HTTPS 证书已就绪。");
-    }
-
     private void RebuildAddresses()
     {
         AddressList.Children.Clear();
-        foreach (var (port, address) in published.OrderBy(p => p.Key))
+        foreach (var ((protocol, address), target) in published.OrderBy(p => p.Key))
         {
             var link = new SelectableTextBlock
             {
-                Text = address.AbsoluteUri,
+                Text = address,
                 FontSize = 13,
                 TextWrapping = Avalonia.Media.TextWrapping.Wrap,
                 HorizontalAlignment = HorizontalAlignment.Stretch,
             };
             var note = new TextBlock
             {
-                Text = $"→ 本机 127.0.0.1:{port}",
+                Text = $"{protocol} → {target}",
                 FontSize = 12,
                 Foreground = Avalonia.Media.Brushes.SlateGray,
                 Margin = new Thickness(0, 1, 0, 0),
@@ -827,7 +1152,7 @@ public sealed partial class MainWindow : Window
             var copy = new Button
             {
                 Content = "复制",
-                Tag = address.AbsoluteUri,
+                Tag = address,
                 VerticalAlignment = VerticalAlignment.Center,
             };
             copy.Classes.Add("action");
@@ -840,11 +1165,11 @@ public sealed partial class MainWindow : Window
             grid.Children.Add(body);
             Grid.SetColumn(copy, 1);
             grid.Children.Add(copy);
-            AddressList.Children.Add(grid);
+            var card = new Border { Child = grid };
+            card.Classes.Add("inset");
+            AddressList.Children.Add(card);
         }
     }
-
-    private void StopPublishing(object? sender, RoutedEventArgs e) => StopSession();
 
     private void StopSession()
     {
@@ -863,8 +1188,12 @@ public sealed partial class MainWindow : Window
             return;
 
         closing = true;
+        updateWork?.Cancel();
         pairingLoop?.Cancel();
         meshLifetime?.Cancel();
+        installedMeshLifetime?.Cancel();
+        manualLifetime?.Cancel();
+        nodeLifetime?.Cancel();
         var portsStopped = StopPeerPorts();
         if (session is not null)
         {
@@ -873,7 +1202,7 @@ public sealed partial class MainWindow : Window
             StopSession();
             return;
         }
-        if (!meshTask.IsCompleted || !portsStopped.IsCompleted)
+        if (!installedMeshTask.IsCompleted || !meshTask.IsCompleted || !portsStopped.IsCompleted || !manualTask.IsCompleted || !nodeTask.IsCompleted)
         {
             e.Cancel = true;
             if (!waitingForMeshExit)
@@ -886,7 +1215,7 @@ public sealed partial class MainWindow : Window
 
     private async Task CloseAfterMeshAsync(Task portsStopped)
     {
-        await Task.WhenAll(meshTask, portsStopped);
+        await Task.WhenAll(installedMeshTask, meshTask, portsStopped, manualTask, nodeTask);
         Close();
     }
 
@@ -904,7 +1233,7 @@ public sealed partial class MainWindow : Window
         catch (Exception)
         {
             if (button is not null && Equals(button.Tag, address))
-                SetStatus(StatusText.Text, "无法自动复制，请选中地址手动复制。");
+                StatusDetail.Text = "无法自动复制，请选中地址手动复制。";
         }
     }
 
@@ -914,18 +1243,16 @@ public sealed partial class MainWindow : Window
         StatusDetail.Text = detail;
     }
 
-    /// <summary>一行隧道：下拉框选门户预留的域名，文本框填本机端口。</summary>
-    private sealed class TunnelRow
+    private sealed class TunnelRow(TunnelDraft draft)
     {
-        public TunnelRow(TunnelDraft draft)
-        {
-            Label = draft.Label;
-            Port = draft.Port;
-        }
-
-        public string? Label { get; }
-        public int Port { get; }
+        public TunnelDraft Draft { get; set; } = draft;
         public ComboBox? Host { get; set; }
+        public ComboBox? ProtocolBox { get; set; }
         public TextBox? PortBox { get; set; }
+        public TextBox? LocalIp { get; set; }
+        public TextBox? RemotePort { get; set; }
+        public TextBox? Domain { get; set; }
+        public ToggleSwitch? Switch { get; set; }
+        public TextBlock? DestinationLabel { get; set; }
     }
 }

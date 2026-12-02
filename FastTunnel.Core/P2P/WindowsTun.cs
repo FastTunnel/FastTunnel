@@ -12,6 +12,7 @@ namespace FastTunnel.Core.P2P;
 internal sealed class WindowsTun : ITunDevice
 {
     private const string Library = "wintun.dll";
+    private static readonly string Netsh = Path.Combine(Environment.SystemDirectory, "netsh.exe");
     private const uint RingCapacity = 0x400_000;
     private const uint WaitMilliseconds = 200;
     private const uint WaitEvent0 = 0x0000_0000;
@@ -120,7 +121,7 @@ internal sealed class WindowsTun : ITunDevice
             new[] { "interface", "ip", "set", "subinterface", setup.Name, $"mtu={setup.Mtu}", "store=active" },
         })
         {
-            var (code, error) = TunProcess.Run("netsh", args);
+            var (code, error) = TunProcess.Run(Netsh, args);
             if (code != 0)
             {
                 logger.LogWarning("执行 netsh {Command} 失败（退出码 {Code}）：{Error}。配置虚拟网卡需要管理员权限",
@@ -131,7 +132,7 @@ internal sealed class WindowsTun : ITunDevice
 
         foreach (var route in setup.MemberRoutes ?? [])
         {
-            var (code, error) = TunProcess.Run("netsh",
+            var (code, error) = TunProcess.Run(Netsh,
                 ["interface", "ipv4", "add", "route", route + "/32", $"interface={setup.Name}", "store=active"]);
             if (code != 0)
             {
@@ -184,7 +185,7 @@ internal sealed class WindowsTun : ITunDevice
             new[] { "interface", "ip", "add", "dnssuffix", $"interface={setup.Name}", suffix, "index=1" },
         })
         {
-            var (code, error) = TunProcess.Run("netsh", args);
+            var (code, error) = TunProcess.Run(Netsh, args);
             if (code != 0)
             {
                 logger.LogWarning("执行 netsh {Command} 失败（退出码 {Code}）：{Error}；组网内仍可直接用虚拟 IP，域名解析请手工配置",
@@ -287,7 +288,7 @@ internal sealed class WindowsTun : ITunDevice
         if (reader.IsAlive)
             reader.Join();
         foreach (var route in memberRoutes)
-            TunProcess.Run("netsh", ["interface", "ipv4", "delete", "route", route + "/32", $"interface={Name}", "store=active"]);
+            TunProcess.Run(Netsh, ["interface", "ipv4", "delete", "route", route + "/32", $"interface={Name}", "store=active"]);
         memberRoutes.Clear();
         if (hasMeshDnsRule)
         {

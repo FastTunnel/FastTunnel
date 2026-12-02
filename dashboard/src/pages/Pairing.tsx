@@ -9,7 +9,7 @@ import { Button } from '../components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../components/ui/card'
 
 /**
- * 客户端登录确认的独立落点页：CLI / 桌面端打印的 verifyUrl 直接指向这里。
+ * 客户端登录确认的独立落点页：CLI / 桌面端取得的 verifyUrl 直接指向这里。
  * 只做一件事——让工作空间所有者批准一次配对，确认后终端轮询兑换令牌；
  * 下载、教程与其它门户功能仍在 /client，不与确认流程混在一页。
  */
@@ -57,9 +57,9 @@ function PairingCard({ pairing, tenantId, tenantName, owner }: { pairing: string
       <CardDescription>确认后，这台电脑会登录账号并接入{tenantName ? `「${tenantName}」` : '你的工作空间'}，获得对应的域名与端口能力。</CardDescription>
     </CardHeader>
     <CardContent className="grid gap-3">
-      {!pairing ? <Alert variant="destructive"><AlertDescription>链接缺少配对令牌或已失效。请回到终端重新运行 login，用新打印的地址打开本页。</AlertDescription></Alert>
+      {!pairing ? <Alert variant="destructive"><AlertDescription>链接缺少配对令牌或已失效。请从 FastTunnel 客户端重新发起登录。</AlertDescription></Alert>
         : state === 'done' ? <>
-          <p role="status" className="flex items-center gap-2 text-sm"><Check className="size-4 text-emerald-600" />已确认，请回到终端继续，客户端会自动完成登录。</p>
+          <p role="status" className="flex items-center gap-2 text-sm"><Check className="size-4 text-emerald-600" />已确认，请回到 FastTunnel 客户端继续。</p>
           <Button asChild variant="outline" className="w-fit"><Link to="/">前往门户 <ArrowRight /></Link></Button>
         </>
         : owner && tenantId

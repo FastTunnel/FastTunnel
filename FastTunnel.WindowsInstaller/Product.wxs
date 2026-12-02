@@ -1,0 +1,78 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs" xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
+  <Package Name="FastTunnel Desktop" Manufacturer="FastTunnel" Version="$(var.MsiVersion)"
+           UpgradeCode="DDBB0D8C-8B34-471E-8FC2-BACC6E86DE10" Scope="perMachine" Compressed="yes">
+    <MajorUpgrade Schedule="afterInstallExecute" DowngradeErrorMessage="已安装更高版本的 FastTunnel。" />
+    <MediaTemplate EmbedCab="yes" />
+    <ui:WixUI Id="WixUI_InstallDir" InstallDirectory="FASTTUNNELDESKTOPDIR" />
+    <WixVariable Id="WixUILicenseRtf" Value="$(var.LicenseRtf)" />
+    <Property Id="WIXUI_EXITDIALOGOPTIONALTEXT" Value="安装完成后，可从开始菜单打开 FastTunnel。" />
+    <Property Id="MSIDEPLOYMENTCOMPLIANT" Value="1" />
+    <Icon Id="FastTunnel.ico" SourceFile="$(var.DesktopIcon)" />
+    <Property Id="ARPPRODUCTICON" Value="FastTunnel.ico" />
+
+    <Property Id="EXISTING_MESH_OWNER">
+      <RegistrySearch Id="SearchMeshOwner" Root="HKLM" Key="Software\FastTunnel\MeshService" Name="OwnerSid" Type="raw" Bitness="always64" />
+    </Property>
+    <SetProperty Id="MESHOWNER" Value="[EXISTING_MESH_OWNER]" After="AppSearch" Sequence="execute" Condition="EXISTING_MESH_OWNER" />
+    <SetProperty Id="MESHOWNER" Action="SetInitialMeshOwner" Value="[UserSID]" After="SetMESHOWNER" Sequence="execute" Condition="NOT EXISTING_MESH_OWNER" />
+
+    <Property Id="FASTTUNNELDESKTOPDIR" Secure="yes" />
+    <Property Id="EXISTING_DESKTOP_DIR" Secure="yes">
+      <RegistrySearch Id="SearchDesktopDirectory" Root="HKLM" Key="Software\FastTunnel\MeshService"
+                      Name="DesktopDirectory" Type="raw" Bitness="always64" />
+    </Property>
+    <Property Id="EXISTING_DESKTOP_EXE" Secure="yes">
+      <RegistrySearch Id="SearchDesktopExecutable" Root="HKLM" Key="Software\FastTunnel\MeshService"
+                      Name="DesktopPath" Type="raw" Bitness="always64" />
+    </Property>
+    <SetProperty Id="FASTTUNNELDESKTOPDIR" Value="[EXISTING_DESKTOP_DIR]" Before="CostFinalize"
+                 Condition="EXISTING_DESKTOP_DIR AND NOT FASTTUNNELDESKTOPDIR" />
+    <SetProperty Id="PLANNED_DESKTOP_EXE" Value="[FASTTUNNELDESKTOPDIR]FastTunnel.Desktop.exe"
+                 After="CostFinalize" Sequence="execute" Condition="EXISTING_DESKTOP_EXE" />
+    <CustomAction Id="RejectDirectoryChange" Error="升级或修复时请使用原安装目录。如需更换目录，请先卸载再重新安装。" />
+    <CustomAction Id="RejectServiceDirectory" Error="桌面安装目录不能与 FastTunnel L3 服务目录重叠。" />
+    <InstallExecuteSequence>
+      <Custom Action="RejectDirectoryChange" After="SetPLANNED_DESKTOP_EXE"
+              Condition='NOT (REMOVE="ALL") AND EXISTING_DESKTOP_EXE AND PLANNED_DESKTOP_EXE ~&lt;&gt; EXISTING_DESKTOP_EXE' />
+      <Custom Action="RejectServiceDirectory" After="RejectDirectoryChange"
+              Condition='NOT (REMOVE="ALL") AND (FASTTUNNELDESKTOPDIR ~&lt;&lt; ServiceFolder OR ServiceFolder ~&lt;&lt; FASTTUNNELDESKTOPDIR)' />
+    </InstallExecuteSequence>
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="FastTunnelProgramFiles" Name="FastTunnel">
+        <Directory Id="FASTTUNNELDESKTOPDIR" Name="Desktop">
+          <Files Include="$(var.DesktopPayload)\**">
+            <Exclude Files="$(var.DesktopPayload)\FastTunnel.Desktop.exe" />
+            <Exclude Files="$(var.DesktopPayload)\**.pdb" />
+          </Files>
+          <Component Id="DesktopApplication" Guid="5232C192-E5DA-4AE5-B502-C2BD1C5539A9">
+            <File Id="DesktopExe" Source="$(var.DesktopPayload)\FastTunnel.Desktop.exe" KeyPath="yes" />
+            <Shortcut Id="StartMenuShortcut" Directory="ProgramMenuFolder" Name="FastTunnel"
+                      WorkingDirectory="FASTTUNNELDESKTOPDIR" Advertise="yes" />
+          </Component>
+        </Directory>
+        <Directory Id="ServiceFolder" Name="Service">
+          <Files Include="$(var.ServicePayload)\**">
+            <Exclude Files="$(var.ServicePayload)\FastTunnel.WindowsService.exe" />
+            <Exclude Files="$(var.ServicePayload)\**.pdb" />
+          </Files>
+          <Component Id="MeshService" Guid="17755EA8-FB06-4548-A603-877D602BFCDE" Bitness="always64">
+            <File Id="ServiceExe" Source="$(var.ServicePayload)\FastTunnel.WindowsService.exe" KeyPath="yes" />
+            <ServiceInstall Id="InstallMeshService" Name="FastTunnelMesh" DisplayName="FastTunnel L3"
+                            Description="Manages the FastTunnel private network adapter."
+                            Type="ownProcess" Start="auto" ErrorControl="normal" Account="LocalSystem" />
+            <ServiceControl Id="ManageMeshService" Name="FastTunnelMesh" Start="install" Stop="both" Remove="uninstall" Wait="yes" />
+          </Component>
+          <Component Id="MeshOwner" Guid="E3A1E18D-2C32-4989-8AB9-91B7BC8522E3" Bitness="always64">
+            <RegistryValue Root="HKLM" Key="Software\FastTunnel\MeshService" Name="OwnerSid"
+                           Type="string" Value="[MESHOWNER]" KeyPath="yes" />
+            <RegistryValue Root="HKLM" Key="Software\FastTunnel\MeshService" Name="DesktopPath" Type="string" Value="[FASTTUNNELDESKTOPDIR]FastTunnel.Desktop.exe" />
+            <RegistryValue Root="HKLM" Key="Software\FastTunnel\MeshService" Name="DesktopDirectory" Type="string" Value="[FASTTUNNELDESKTOPDIR]" />
+            <RemoveRegistryKey Root="HKLM" Key="Software\FastTunnel\MeshService" Action="removeOnUninstall" />
+          </Component>
+        </Directory>
+      </Directory>
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder" />
+  </Package>
+</Wix>

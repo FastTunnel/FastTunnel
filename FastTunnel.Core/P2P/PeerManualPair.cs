@@ -17,7 +17,13 @@ public static class PeerManualPair
 
     /// <summary>Starts the provider or visitor over an optionally supplied STUN service.</summary>
     public static async Task RunAsync(bool visitor, int port, string? stunServer,
-        TextReader input, TextWriter output, CancellationToken token)
+        TextReader input, TextWriter output, CancellationToken token) =>
+        await RunAsync(visitor, port, stunServer,
+            async cancellation => await Task.Run(input.ReadLine, CancellationToken.None).WaitAsync(cancellation), output, token);
+
+    /// <summary>Runs manual pairing with a cancellable input source.</summary>
+    public static async Task RunAsync(bool visitor, int port, string? stunServer,
+        Func<CancellationToken, ValueTask<string?>> readCode, TextWriter output, CancellationToken token)
     {
         if (!PeerProtocol.IsPort(port))
             throw new ArgumentOutOfRangeException(nameof(port));
@@ -32,7 +38,7 @@ public static class PeerManualPair
         if (visitor)
         {
             await output.WriteLineAsync("[1/3] 请粘贴提供端发来的整行邀请，按回车：");
-            offer = await ReadCodeAsync(input, output, "offer", null, pairing.Token);
+            offer = await ReadCodeAsync(readCode, output, "offer", null, pairing.Token);
             var remaining = offer.Expires - DateTimeOffset.UtcNow;
             if (remaining <= TimeSpan.Zero)
                 throw new IOException("P2P 邀请已过期");
@@ -73,7 +79,7 @@ public static class PeerManualPair
                 await output.WriteLineAsync("[1/3] 把下一行邀请完整复制给访客，邀请 5 分钟内有效：");
                 await output.WriteLineAsync(localText);
                 await output.WriteLineAsync("[2/3] 保持此窗口打开，收到访客的应答后粘贴整行并回车：");
-                remote = await ReadCodeAsync(input, output, "answer", local, pairing.Token);
+                remote = await ReadCodeAsync(readCode, output, "answer", local, pairing.Token);
                 var remaining = local.Expires - DateTimeOffset.UtcNow;
                 if (remaining <= TimeSpan.Zero)
                     throw new IOException("P2P 邀请已过期");
@@ -170,12 +176,12 @@ public static class PeerManualPair
         catch (SocketException) { return []; }
     }
 
-    private static async Task<PairCode> ReadCodeAsync(TextReader input, TextWriter output, string kind,
+    private static async Task<PairCode> ReadCodeAsync(Func<CancellationToken, ValueTask<string?>> readCode, TextWriter output, string kind,
         PairCode? offer, CancellationToken token)
     {
         while (true)
         {
-            var text = await Task.Run(input.ReadLine, CancellationToken.None).WaitAsync(token);
+            var text = await readCode(token);
             if (text == null)
                 throw new IOException("输入已关闭，请在终端运行 p2p-pair。");
             try

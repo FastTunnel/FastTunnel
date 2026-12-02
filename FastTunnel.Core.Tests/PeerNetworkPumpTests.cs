@@ -50,6 +50,12 @@ public class PeerNetworkPumpTests
         target.Start();
         var port = ((IPEndPoint)target.LocalEndpoint).Port;
         var token = server.Timeout.Token;
+        Assert.Empty(await provider.DiscoverDevicesAsync(token));
+        Assert.Equal([providerId], await visitor.DiscoverDevicesAsync(token));
+        Assert.Equal(["mesh-000002"], await provider.DiscoverDevicesAsync(token));
+        Assert.Empty(await outsider.DiscoverDevicesAsync(token));
+        Assert.Empty(await visitor.ListAsync(token));
+
         using var sharing = CancellationTokenSource.CreateLinkedTokenSource(token);
         using var connecting = CancellationTokenSource.CreateLinkedTokenSource(token);
         var registered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -65,9 +71,23 @@ public class PeerNetworkPumpTests
             await Assert.ThrowsAsync<IOException>(() => outsider.ConnectAsync(entry, _ => Assert.Fail("Cross-account direct path"), token));
 
             var established = new TaskCompletionSource<CloudPeerConnection>(TaskCreationOptions.RunContinuationsAsynchronously);
-            connection = visitor.ConnectAsync(entry, result => established.TrySetResult(result), connecting.Token);
+            var reservation = new TcpListener(IPAddress.Loopback, 0);
+            reservation.Start();
+            var visitorPort = ((IPEndPoint)reservation.LocalEndpoint).Port;
+            try
+            {
+                await Assert.ThrowsAsync<SocketException>(() =>
+                    visitor.ConnectAsync(entry, visitorPort, _ => Assert.Fail("Occupied port was accepted"), token));
+            }
+            finally
+            {
+                reservation.Stop();
+            }
+
+            connection = visitor.ConnectAsync(entry, visitorPort, result => established.TrySetResult(result), connecting.Token);
             var result = await established.Task.WaitAsync(token);
             Assert.True(IPAddress.IsLoopback(result.LocalAddress.Address));
+            Assert.Equal(visitorPort, result.LocalAddress.Port);
             Assert.NotEqual(0, result.RemoteUdpAddress.Port);
             using var local = new TcpClient();
             await local.ConnectAsync(result.LocalAddress, token);

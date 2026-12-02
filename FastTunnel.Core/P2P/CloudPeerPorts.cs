@@ -32,12 +32,26 @@ public sealed class CloudPeerPorts(SuiDaoServer server, string credential, X509C
 
     public async Task<CloudPeerPort[]> ListAsync(CancellationToken token)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Get,
-            new UriBuilder("https", server.ServerAddr, server.ServerPort, PeerProtocol.CloudPortsPath).Uri);
-        request.Headers.Add(ProtocolConst.TunnelTokenHeader, credential);
-        using var response = await http.SendAsync(request, token);
+        using var response = await GetDirectoryAsync(PeerProtocol.CloudPortsPath, token);
         response.EnsureSuccessStatusCode();
         return await response.Content.ReadFromJsonAsync(AppJsonContext.Default.CloudPeerPortArray, token) ?? [];
+    }
+
+    /// <summary>Announces this device and returns the other online devices on the same account.</summary>
+    public async Task<string[]> DiscoverDevicesAsync(CancellationToken token)
+    {
+        using var response = await GetDirectoryAsync(PeerProtocol.NetworkPath, token);
+        response.EnsureSuccessStatusCode();
+        var roster = await response.Content.ReadFromJsonAsync(AppJsonContext.Default.PeerNetworkRoster, token);
+        return roster is null ? [] : [.. roster.Peers.Where(peer => peer.Id != roster.Self).Select(peer => peer.Id)];
+    }
+
+    private async Task<HttpResponseMessage> GetDirectoryAsync(string path, CancellationToken token)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get,
+            new UriBuilder("https", server.ServerAddr, server.ServerPort, path).Uri);
+        request.Headers.Add(ProtocolConst.TunnelTokenHeader, credential);
+        return await http.SendAsync(request, token);
     }
 
     public async Task PublishAsync(int port, Action<bool> status, CancellationToken token)
@@ -85,14 +99,20 @@ public sealed class CloudPeerPorts(SuiDaoServer server, string credential, X509C
         finally { await Task.WhenAll(sessions).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing); }
     }
 
-    public async Task ConnectAsync(CloudPeerPort target, Action<CloudPeerConnection> onConnected, CancellationToken token)
+    public Task ConnectAsync(CloudPeerPort target, Action<CloudPeerConnection> onConnected, CancellationToken token) =>
+        ConnectAsync(target, 0, onConnected, token);
+
+    /// <summary>Connects with a fixed loopback port, or an automatically assigned port if zero.</summary>
+    public async Task ConnectAsync(CloudPeerPort target, int localPort, Action<CloudPeerConnection> onConnected, CancellationToken token)
     {
+        ArgumentOutOfRangeException.ThrowIfNegative(localPort);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(localPort, 65535);
         if (!PeerProtocol.IsName(target.DeviceId) || !PeerProtocol.IsPort(target.Port))
             throw new ArgumentException("选择的端口无效", nameof(target));
 
         var service = PeerProtocol.CloudPortService(target.Port);
         using var listener = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
-        listener.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+        listener.Bind(new IPEndPoint(IPAddress.Loopback, localPort));
         using var socket = await OpenAsync(service, target.DeviceId, token);
         using var handshake = CancellationTokenSource.CreateLinkedTokenSource(token);
         handshake.CancelAfter(TimeSpan.FromSeconds(8));

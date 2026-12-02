@@ -6,7 +6,14 @@ namespace FastTunnel.Core.P2P;
 /// <summary>Stores the local private key used to prove an Agent's identity.</summary>
 public static class CloudDeviceFiles
 {
-    public static X509Certificate2 OpenCertificate(string directory)
+    public static X509Certificate2 OpenCertificate(string directory) =>
+        OpenCertificate(directory, OperatingSystem.IsWindows() ? X509KeyStorageFlags.UserKeySet : X509KeyStorageFlags.EphemeralKeySet);
+
+    /// <summary>Loads the existing device identity for signing without importing a key into the user key store.</summary>
+    public static X509Certificate2 OpenSigningCertificate(string directory) =>
+        OpenCertificate(directory, X509KeyStorageFlags.EphemeralKeySet);
+
+    private static X509Certificate2 OpenCertificate(string directory, X509KeyStorageFlags storage)
     {
         var path = Path.Combine(directory, "mesh-device.pfx");
         if (!File.Exists(path))
@@ -21,8 +28,7 @@ public static class CloudDeviceFiles
             catch (IOException) when (File.Exists(path)) { }
             finally { CryptographicOperations.ZeroMemory(bytes); }
         }
-        return X509CertificateLoader.LoadPkcs12FromFile(path, null,
-            OperatingSystem.IsWindows() ? X509KeyStorageFlags.UserKeySet : X509KeyStorageFlags.EphemeralKeySet);
+        return X509CertificateLoader.LoadPkcs12FromFile(path, null, storage);
     }
 
     public static void WritePrivate(string path, byte[] contents, bool overwrite = true)

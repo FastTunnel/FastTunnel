@@ -171,10 +171,16 @@ jobs:
           path: dist/aot/
           if-no-files-found: error
 
+  desktop:
+    name: desktop-win-x64
+    uses: ./.github/workflows/desktop.yml
+    with:
+      release-tag: ${{ inputs.version || github.ref_name }}
+
   # ---------- 统一打包：把各 job 上传的 staging 目录压成 zip/tar.gz ----------
   package:
     name: package
-    needs: [dependent, aot]
+    needs: [dependent, aot, desktop]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -198,7 +204,10 @@ jobs:
             echo "packed: $out"
           }
 
-          for d in staging/*/; do
+          cp staging/desktop-win-x64/FastTunnel-Desktop-win-x64.zip packages/
+          cp staging/desktop-win-x64/FastTunnel-Setup-win-x64-unsigned.msi packages/
+
+          for d in staging/dependent-*/ staging/aot-*/; do
             name="$(basename "$d")"          # dependent-any / aot-win-x64
             kind="${name%%-*}"               # dependent / aot
             rid="${name#*-}"                 # any / win-x64 / osx-arm64 ...
@@ -256,6 +265,9 @@ jobs:
     needs: package
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+        if: github.event_name == 'push'
+
       - uses: actions/download-artifact@v4
         with:
           name: packages
@@ -264,13 +276,17 @@ jobs:
       - name: Resolve version
         id: ver
         shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REQUESTED_VERSION: ${{ inputs.version }}
+          REQUESTED_PRERELEASE: ${{ inputs.prerelease }}
         run: |
-          if [ "${{ github.event_name }}" = "push" ]; then
+          if [ "$EVENT_NAME" = "push" ]; then
             echo "version=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
             echo "prerelease=false" >> "$GITHUB_OUTPUT"
           else
-            echo "version=${{ inputs.version }}" >> "$GITHUB_OUTPUT"
-            echo "prerelease=${{ inputs.prerelease }}" >> "$GITHUB_OUTPUT"
+            echo "version=$REQUESTED_VERSION" >> "$GITHUB_OUTPUT"
+            echo "prerelease=$REQUESTED_PRERELEASE" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Create GitHub Release
@@ -281,12 +297,15 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          # 本 job 没有 checkout，gh 无 git remote 上下文，必须显式 --repo。
           if gh release view "$VERSION" --repo "$REPO" >/dev/null 2>&1; then
             gh release upload "$VERSION" packages/* --repo "$REPO" --clobber
             exit 0
           fi
           args=(--title "FastTunnel $VERSION" --generate-notes)
+          if [[ "$GITHUB_EVENT_NAME" == push ]] && git rev-parse --verify --quiet "refs/tags/$VERSION^{tag}" >/dev/null; then
+            notes="$(git for-each-ref --format='%(contents:subject)%0a%0a%(contents:body)' "refs/tags/$VERSION")"
+            if [[ -n "${notes//[[:space:]]/}" ]]; then args+=(--notes "$notes"); fi
+          fi
           if [ "$PRERELEASE" = "true" ]; then args+=(--prerelease); fi
           gh release create "$VERSION" packages/* \
             --repo "$REPO" "${args[@]}"

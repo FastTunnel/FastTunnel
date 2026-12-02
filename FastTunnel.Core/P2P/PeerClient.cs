@@ -54,6 +54,9 @@ internal sealed class PeerClient(IOptionsMonitor<DefaultClientConfig> options, I
         return RunL3Async(config, [config.Server], false, token, certificate, status);
     }
 
+    internal Task RunManagedL3Async(DefaultClientConfig config, Action<PeerNetworkRoster?, string?> status, CancellationToken token) =>
+        RunAsync(config, [config.Server], policy: null, token, status);
+
     protected override async Task ExecuteAsync(CancellationToken token)
     {
         var config = options.CurrentValue;
@@ -131,7 +134,7 @@ internal sealed class PeerClient(IOptionsMonitor<DefaultClientConfig> options, I
 
     /// <summary>按当前配置与台账策略跑一轮 P2P 隧道。返回 true 表示授权变了，需要整套重建。</summary>
     private async Task<bool> RunAsync(DefaultClientConfig config, SuiDaoServer[] servers, PeerPolicy? policy,
-        CancellationToken token)
+        CancellationToken token, Action<PeerNetworkRoster?, string?>? status = null)
     {
         var peer = config.P2P;
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(token);
@@ -192,7 +195,7 @@ internal sealed class PeerClient(IOptionsMonitor<DefaultClientConfig> options, I
             .Concat(socks5 != 0
                 ? new[] { RunSocks5Async(config, socks5, peer.Socks5 != 0, exits, channels, lifetime.Token) }
                 : [])
-            .Concat(peer.EnableL3 ? new[] { RunL3Async(config, servers, direct, lifetime.Token) } : [])
+            .Concat(peer.EnableL3 ? new[] { RunL3Async(config, servers, direct, lifetime.Token, status: status) } : [])
             .Concat(policy != null && Primary(servers) is { } node
                 ? new[] { WatchLedgerAsync(config, node, policy, changed, lifetime.Token) }
                 : [])
