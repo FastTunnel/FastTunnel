@@ -13,7 +13,8 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel,
 import { Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupContent, SidebarGroupLabel, SidebarHeader, SidebarInset, SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarProvider, SidebarTrigger, useSidebar } from './ui/sidebar'
 
 /**
- * C 端云门户外壳（根 path）：概览为门户首屏，域名/TCP 两页在「公网接入」下，账号与安全、客户端在「账户与帮助」下。
+ * C 端云门户外壳（根 path）：「门户」放概览与快速上手，「公网接入」放域名与 TCP 地址；
+ * 账号与安全不单列在导航里，走底部账号头像的弹层入口。
  *
  * 与节点管理台（components/Layout.tsx，/admin 前缀）是两套身份平面：
  * 这里只认控制面会话 Cookie，不做节点 /healthz 探活，也不显示版本号。
@@ -26,6 +27,7 @@ const groups: { label: string; items: NavItem[] }[] = [
   { label: '门户', items: [{ to: '/', label: '概览', icon: LayoutDashboard }, { to: '/client', label: '快速上手', icon: Rocket }] },
   { label: '公网接入', items: [{ to: '/domains', label: '域名', icon: Globe2 }, { to: '/tcp-addresses', label: 'TCP 地址', icon: Router }] },
 ]
+// 侧栏不再单列此入口（底部账号头像的弹层里已有），保留仅供面包屑解析 /account 的标题。
 const accountItem = { to: '/account', label: '账号与安全', icon: ShieldCheck }
 
 const roleLabel = { owner: '所有者', admin: '管理员', member: '成员' } as const
@@ -131,7 +133,6 @@ function PortalSidebar({ path }: { path: string }) {
             <SidebarGroupContent><SidebarMenu>{group.items.map(renderItem)}</SidebarMenu></SidebarGroupContent>
           </SidebarGroup>
         ))}
-        <SidebarMenu className="mt-auto">{renderItem(accountItem)}</SidebarMenu>
       </SidebarContent>
       <SidebarFooter className="mx-2 mt-3 border-t border-sidebar-border px-0 pt-2 pb-1">
         <SidebarMenu><SidebarMenuItem><AccountChip /></SidebarMenuItem></SidebarMenu>

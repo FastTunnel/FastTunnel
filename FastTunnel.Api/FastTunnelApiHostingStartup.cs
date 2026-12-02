@@ -37,6 +37,9 @@ public class FastTunnelApiHostingStartup : IHostingStartup
             services.AddAuthorization();
             services.AddHttpContextAccessor();
             var serverOptions = webHostBuilderContext.Configuration.GetSection("FastTunnel").Get<DefaultServerConfig>();
+            FastTunnel.Core.Security.ApiDefaultsGuard.Validate(
+                serverOptions,
+                string.Equals(webHostBuilderContext.HostingEnvironment.EnvironmentName, "Development", StringComparison.OrdinalIgnoreCase));
             if (serverOptions.Api?.JWT != null)
             {
                 services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)

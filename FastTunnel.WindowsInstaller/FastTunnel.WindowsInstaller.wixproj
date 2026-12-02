@@ -3,7 +3,7 @@
     <OutputType>Package</OutputType>
     <Cultures>zh-CN</Cultures>
     <InstallerPlatform>x64</InstallerPlatform>
-    <MsiVersion>3.10.13</MsiVersion>
+    <MsiVersion>3.10.14</MsiVersion>
     <OutputName>FastTunnel-Setup-win-x64</OutputName>
     <DefineConstants>DesktopPayload=$(DesktopPayload);ServicePayload=$(ServicePayload);MsiVersion=$(MsiVersion);LicenseRtf=$(LicenseRtf);DesktopIcon=$(MSBuildThisFileDirectory)..\FastTunnel.Desktop\Assets\FastTunnel.ico</DefineConstants>
   </PropertyGroup>

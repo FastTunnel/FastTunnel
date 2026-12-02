@@ -35,7 +35,8 @@ public static class AotServiceRegistration
         {
             var section = ctx.Configuration.GetSection("FastTunnel");
             services.AddFastTunnelServer(section);
-            ConfigureApiServices(ctx.Configuration, services);
+            ConfigureApiServices(ctx.Configuration, services,
+                string.Equals(ctx.HostingEnvironment.EnvironmentName, "Development", StringComparison.OrdinalIgnoreCase));
         });
 
         builder.ConfigureKestrel((ctx, options) =>
@@ -48,7 +49,7 @@ public static class AotServiceRegistration
     }
 
     /// <summary>原 FastTunnelApiHostingStartup.Configure 中的服务注册部分。</summary>
-    private static void ConfigureApiServices(Microsoft.Extensions.Configuration.IConfiguration configuration, IServiceCollection services)
+    private static void ConfigureApiServices(Microsoft.Extensions.Configuration.IConfiguration configuration, IServiceCollection services, bool isDevelopment)
     {
         // AddControllers 默认按 deps.json 里的依赖清单发现控制器所在程序集；NativeAOT 单文件
         // 发布既没有 deps.json 也没有 FastTunnel.Api.dll，控制器会被当成「不存在」，
@@ -64,6 +65,7 @@ public static class AotServiceRegistration
         services.AddHttpContextAccessor();
 
         var serverOptions = configuration.GetSection("FastTunnel").Get<DefaultServerConfig>();
+        FastTunnel.Core.Security.ApiDefaultsGuard.Validate(serverOptions, isDevelopment);
         if (serverOptions?.Api?.JWT != null)
         {
             services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)

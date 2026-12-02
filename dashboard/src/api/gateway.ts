@@ -309,7 +309,7 @@ export const controlAuth = {
   login: (email: string, password: string) =>
     send<{ accountId: string; sessionId: string; expiresAt: string }>('auth/login', { method: 'POST', anonymous: true, body: { email, password } })
       .then(async (value) => { resetCsrf(); await refreshCsrf(); return value }),
-  register: (email: string, password: string, displayName: string) =>
+  register: (email: string, password: string, displayName?: string) =>
     send<{ message?: string; requiresVerification?: boolean }>('auth/register', { method: 'POST', anonymous: true, body: { email, password, displayName } }),
   verifyEmail: (token: string) => send<VerifyEmailResult>('auth/verify-email', { method: 'POST', anonymous: true, body: { token } }),
   resendVerification: (email: string) =>

@@ -34,7 +34,6 @@ export function Register() {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [confirm, setConfirm] = useState('')
-  const [displayName, setDisplayName] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [sentMessage, setSentMessage] = useState('')
@@ -45,13 +44,13 @@ export function Register() {
     if (busy) return
     setBusy(true)
     setError('')
-    if (confirm && confirm !== password) {
+    if (confirm !== password) {
       setError('两次输入的密码不一致')
       setBusy(false)
       return
     }
     try {
-      const resp = await controlAuth.register(email.trim(), password, displayName.trim())
+      const resp = await controlAuth.register(email.trim(), password)
       // 接口返回 202 + 防枚举文案；后端按配置决定是否要求邮箱验证，前端据标志显示下一步。
       setNeedsVerification(resp?.requiresVerification === true)
       setSentMessage(resp?.message ?? '注册请求已受理。')
@@ -108,19 +107,15 @@ export function Register() {
                 <Input id="reg-password" type="password" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} required />
               </div>
               <div className="grid gap-2">
-                <Label htmlFor="reg-confirm">确认密码（可选）</Label>
-                <Input id="reg-confirm" type="password" autoComplete="new-password" value={confirm} onChange={(e) => setConfirm(e.target.value)} />
-              </div>
-              <div className="grid gap-2">
-                <Label htmlFor="reg-name">显示名（可选）</Label>
-                <Input id="reg-name" autoComplete="nickname" value={displayName} onChange={(e) => setDisplayName(e.target.value)} />
+                <Label htmlFor="reg-confirm">确认密码</Label>
+                <Input id="reg-confirm" type="password" autoComplete="new-password" value={confirm} onChange={(e) => setConfirm(e.target.value)} required />
               </div>
               {error && (
                 <Alert variant="destructive">
                   <AlertDescription>{error}</AlertDescription>
                 </Alert>
               )}
-              <Button type="submit" disabled={busy || !email || !password}>
+              <Button type="submit" disabled={busy || !email || !password || !confirm}>
                 {busy ? '注册中…' : '注册'}
               </Button>
             </form>
