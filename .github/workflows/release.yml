@@ -266,7 +266,6 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-        if: github.event_name == 'push'
 
       - uses: actions/download-artifact@v4
         with:
@@ -301,8 +300,11 @@ jobs:
             gh release upload "$VERSION" packages/* --repo "$REPO" --clobber
             exit 0
           fi
+          # actions/checkout@v4 默认按 commit SHA 拉取 tag，本地落成轻量标签，导致 ^{tag} 校验失败；
+          # 显式强制拉取远端 tag 对象，才能读到附注标签里的发布说明。
+          git fetch --no-tags --force origin "refs/tags/${VERSION}:refs/tags/${VERSION}" >/dev/null 2>&1 || true
           args=(--title "FastTunnel $VERSION" --generate-notes)
-          if [[ "$GITHUB_EVENT_NAME" == push ]] && git rev-parse --verify --quiet "refs/tags/$VERSION^{tag}" >/dev/null; then
+          if git rev-parse --verify --quiet "refs/tags/$VERSION^{tag}" >/dev/null; then
             notes="$(git for-each-ref --format='%(contents:subject)%0a%0a%(contents:body)' "refs/tags/$VERSION")"
             if [[ -n "${notes//[[:space:]]/}" ]]; then args+=(--notes "$notes"); fi
           fi
