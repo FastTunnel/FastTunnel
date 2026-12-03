@@ -22,7 +22,7 @@ internal static class WindowsStartup
         {
             var executable = Environment.ProcessPath ?? throw new InvalidOperationException("无法确定客户端启动路径。");
             var args = Path.GetFileName(executable).Equals("dotnet.exe", StringComparison.OrdinalIgnoreCase)
-                ? $"\"{typeof(WindowsStartup).Assembly.Location}\" --startup"
+                ? $"\"{Path.Combine(AppContext.BaseDirectory, "FastTunnel.Desktop.dll")}\" --startup"
                 : "--startup";
             key.SetValue(Entry, $"\"{executable}\" {args}", RegistryValueKind.String);
         }

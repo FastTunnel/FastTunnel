@@ -6,7 +6,7 @@ Windows x64 离线 MSI 将桌面程序和 L3 服务安装到 Program Files。首
 
 ## 构建和签名
 
-使用 Windows x64 和当前仓库所需的 .NET SDK 构建。
+使用 Windows x64、当前仓库所需的 .NET SDK 和 Visual Studio C++ 构建工具（含 Windows SDK）构建。MSI 和便携版使用 Native AOT 发布，运行时可直接离线启动。
 
 ```powershell
 pwsh -File FastTunnel.WindowsInstaller/build-msi.ps1

@@ -40,7 +40,7 @@ public class LogHandler : IClientHandler
         {
             try
             {
-                var payload = System.Text.Json.JsonSerializer.Deserialize<LogMessage>(msg, ControlProtocol.JsonOptions);
+                var payload = System.Text.Json.JsonSerializer.Deserialize(msg, ProtocolJsonContext.Default.LogMessage);
                 if (payload != null && !string.IsNullOrEmpty(payload.Text))
                 {
                     message = payload;

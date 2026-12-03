@@ -32,8 +32,8 @@ internal static partial class MeshServiceClient
         await pipe.ConnectAsync(timeout.Token);
         if (!IsServicePipe(pipe.SafePipeHandle))
             throw new UnauthorizedAccessException("The named pipe is not connected to the installed service.");
-        await WriteAsync(pipe, request, timeout.Token);
-        return await ReadAsync<Reply>(pipe, timeout.Token) ?? throw new IOException("No service response.");
+        await WriteAsync(pipe, request, MeshProtocolJsonContext.Default.Request, timeout.Token);
+        return await ReadAsync(pipe, MeshProtocolJsonContext.Default.Reply, timeout.Token) ?? throw new IOException("No service response.");
     }
 
     private static bool IsServicePipe(SafePipeHandle pipe)

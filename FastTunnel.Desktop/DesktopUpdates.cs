@@ -24,15 +24,28 @@ internal sealed class DesktopUpdates(HttpClient http, string directory)
             return null;
         response.EnsureSuccessStatusCode();
 
-        var release = await response.Content.ReadFromJsonAsync<GitHubRelease>(cancellationToken: cancellationToken);
+        var release = await response.Content.ReadFromJsonAsync(DesktopWebJsonContext.Default.GitHubRelease, cancellationToken);
         if (release?.Tag is not { Length: > 0 } tag ||
-            !Version.TryParse(tag.TrimStart('v', 'V').Split('+')[0], out var version) ||
+            !tag.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '-' or '+') ||
+            !Version.TryParse(tag.TrimStart('v', 'V').Split('-', '+')[0], out var version) ||
             version.Build < 0 || version.Revision >= 0)
             return null;
 
-        var names = installed
-            ? new[] { "FastTunnel-Setup-win-x64.msi", "FastTunnel-Setup-win-x64-unsigned.msi" }
-            : new[] { "FastTunnel-Setup-win-x64.msi", "FastTunnel-Setup-win-x64-unsigned.msi", "FastTunnel-Desktop-win-x64.zip" };
+        var packageVersion = "v" + tag.TrimStart('v', 'V').Replace('+', '_');
+        string[] installers =
+        [
+            $"FastTunnel-Desktop-{packageVersion}-Setup-windows-x64.msi",
+            $"FastTunnel-Desktop-{packageVersion}-Setup-windows-x64-unsigned.msi",
+            "FastTunnel-Desktop-Setup-windows-x64.msi",
+            "FastTunnel-Desktop-Setup-windows-x64-unsigned.msi",
+            "FastTunnel-Client-Setup-win-x64.msi",
+            "FastTunnel-Client-Setup-win-x64-unsigned.msi",
+            "FastTunnel-Setup-win-x64.msi",
+            "FastTunnel-Setup-win-x64-unsigned.msi",
+        ];
+        var names = installed ? installers : [.. installers,
+            $"FastTunnel-Desktop-{packageVersion}-Portable-windows-x64.zip",
+            "FastTunnel-Desktop-Portable-windows-x64.zip", "FastTunnel-Client-win-x64.zip", "FastTunnel-Desktop-win-x64.zip"];
         var releaseTag = Uri.EscapeDataString(tag);
         var releasePage = new Uri(Releases + "tag/" + releaseTag);
         foreach (var name in names)
@@ -157,6 +170,6 @@ internal sealed class DesktopUpdates(HttpClient http, string directory)
     internal sealed record Release(Version Version, Uri Page, string? Notes, Package? Package);
     internal sealed record Package(Version Version, string Name, Uri Url, long Size, string Sha256);
 
-    private sealed record GitHubRelease([property: JsonPropertyName("tag_name")] string? Tag, string? Body, ReleaseAsset[]? Assets);
-    private sealed record ReleaseAsset(string? Name, long Size, string? Digest);
+    internal sealed record GitHubRelease([property: JsonPropertyName("tag_name")] string? Tag, string? Body, ReleaseAsset[]? Assets);
+    internal sealed record ReleaseAsset(string? Name, long Size, string? Digest);
 }

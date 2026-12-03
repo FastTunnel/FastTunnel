@@ -2,7 +2,7 @@
   <Package Name="FastTunnel Desktop" Manufacturer="FastTunnel" Version="$(var.MsiVersion)"
            UpgradeCode="DDBB0D8C-8B34-471E-8FC2-BACC6E86DE10" Scope="perMachine" Compressed="yes">
     <MajorUpgrade Schedule="afterInstallExecute" DowngradeErrorMessage="已安装更高版本的 FastTunnel。" />
-    <MediaTemplate EmbedCab="yes" />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
     <ui:WixUI Id="WixUI_InstallDir" InstallDirectory="FASTTUNNELDESKTOPDIR" />
     <WixVariable Id="WixUILicenseRtf" Value="$(var.LicenseRtf)" />
     <Property Id="WIXUI_EXITDIALOGOPTIONALTEXT" Value="安装完成后，可从开始菜单打开 FastTunnel。" />

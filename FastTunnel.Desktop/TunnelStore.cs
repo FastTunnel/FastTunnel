@@ -17,7 +17,7 @@ internal static class TunnelStore
 
         try
         {
-            var saved = JsonSerializer.Deserialize<List<TunnelDraft>>(File.ReadAllText(FilePath));
+            var saved = JsonSerializer.Deserialize(File.ReadAllText(FilePath), DesktopJsonContext.Default.ListTunnelDraft);
             return saved?.OfType<TunnelDraft>().Select(draft => draft with
             {
                 Protocol = draft.Protocol is "TCP" or "UDP" ? draft.Protocol : "HTTP",
@@ -33,10 +33,10 @@ internal static class TunnelStore
 
     internal static void Save(IReadOnlyList<TunnelDraft> drafts)
     {
-        FastTunnel.Core.P2P.CloudDeviceFiles.WritePrivate(FilePath, JsonSerializer.SerializeToUtf8Bytes(drafts, Options));
+        FastTunnel.Core.P2P.CloudDeviceFiles.WritePrivate(FilePath, JsonSerializer.SerializeToUtf8Bytes(drafts, IndentedJson.IReadOnlyListTunnelDraft));
     }
 
-    private static readonly JsonSerializerOptions Options = new() { WriteIndented = true };
+    private static readonly DesktopJsonContext IndentedJson = new(new JsonSerializerOptions { WriteIndented = true });
 }
 
 internal sealed record TunnelDraft(string? Label, int Port, string Protocol = "HTTP",

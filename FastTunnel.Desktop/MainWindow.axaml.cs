@@ -195,7 +195,8 @@ public sealed partial class MainWindow : Window
         try
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-            using var response = await Api.PostAsJsonAsync($"{ApiOrigin}/v1/tunnel-access/config", new { token }, timeout.Token);
+            using var response = await Api.PostAsJsonAsync($"{ApiOrigin}/v1/tunnel-access/config", new TokenRequest(token),
+                DesktopWebJsonContext.Default.TokenRequest, timeout.Token);
             if (!response.IsSuccessStatusCode)
                 return (null, response.StatusCode == HttpStatusCode.Unauthorized);
             using var payload = JsonDocument.Parse(await response.Content.ReadAsStringAsync(timeout.Token));
@@ -548,7 +549,8 @@ public sealed partial class MainWindow : Window
             using var key = certificate.GetECDsaPrivateKey()
                 ?? throw new CryptographicException("缺少设备签名密钥。");
             using var response = await Api.PostAsJsonAsync($"{ApiOrigin}/v1/pairing/start",
-                new { fingerprint = certificate.GetCertHashString(HashAlgorithmName.SHA256) }, cancellation.Token);
+                new PairingStartRequest(certificate.GetCertHashString(HashAlgorithmName.SHA256)),
+                DesktopWebJsonContext.Default.PairingStartRequest, cancellation.Token);
             response.EnsureSuccessStatusCode();
             using var payload = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellation.Token));
             var pairing = ReadString(payload.RootElement, "pairing");
@@ -603,7 +605,7 @@ public sealed partial class MainWindow : Window
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
         deadline.CancelAfter(lifetime);
         var token = deadline.Token;
-        var request = new { pairing, certificate = Convert.ToBase64String(certificate), proof };
+        var request = new PairingPollRequest(pairing, Convert.ToBase64String(certificate), proof);
 
         try
         {
@@ -612,7 +614,8 @@ public sealed partial class MainWindow : Window
                 await Task.Delay(TimeSpan.FromSeconds(2), token);
                 try
                 {
-                    using var response = await Api.PostAsJsonAsync($"{ApiOrigin}/v1/pairing/poll", request, token);
+                    using var response = await Api.PostAsJsonAsync($"{ApiOrigin}/v1/pairing/poll", request,
+                        DesktopWebJsonContext.Default.PairingPollRequest, token);
                     if (response.StatusCode is HttpStatusCode.Accepted or HttpStatusCode.Conflict
                         || (int)response.StatusCode is 429 or >= 500)
                         continue;
@@ -870,7 +873,7 @@ public sealed partial class MainWindow : Window
         {
             var info = new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = true, Verb = "runas" };
             if (Path.GetFileName(info.FileName).Equals("dotnet.exe", StringComparison.OrdinalIgnoreCase))
-                info.ArgumentList.Add(typeof(MainWindow).Assembly.Location);
+                info.ArgumentList.Add(Path.Combine(AppContext.BaseDirectory, "FastTunnel.Desktop.dll"));
             info.ArgumentList.Add("--after-process");
             info.ArgumentList.Add(Environment.ProcessId.ToString(CultureInfo.InvariantCulture));
             Process.Start(info);
@@ -889,7 +892,8 @@ public sealed partial class MainWindow : Window
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
         try
         {
-            using var response = await Api.PostAsJsonAsync($"{ApiOrigin}/v1/pairing/logout", new { token }, timeout.Token);
+            using var response = await Api.PostAsJsonAsync($"{ApiOrigin}/v1/pairing/logout", new TokenRequest(token),
+                DesktopWebJsonContext.Default.TokenRequest, timeout.Token);
             return response.IsSuccessStatusCode;
         }
         catch (Exception error) when (error is HttpRequestException or OperationCanceledException)

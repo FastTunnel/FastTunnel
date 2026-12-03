@@ -13,24 +13,31 @@ import { Input } from '../components/ui/input'
 import { Label } from '../components/ui/label'
 import { previewApi } from './GatewayPreview'
 
-const releases = 'https://github.com/FastTunnel/FastTunnel/releases/latest/download/'
+const releases = 'https://github.com/FastTunnel/FastTunnel/releases'
+const latestReleaseApi = 'https://api.github.com/repos/FastTunnel/FastTunnel/releases/latest'
+type DownloadRelease = { tag_name: string; assets: { name: string }[] }
+
+function releaseDownload(release: DownloadRelease | null, product: 'CLI' | 'Desktop', asset: string, legacy: string[]) {
+  if (!release) return releases + '/latest'
+
+  const version = 'v' + release.tag_name.replace(/^v/i, '').replaceAll('+', '_')
+  const candidates = [`FastTunnel-${product}-${version}-${asset}`, `FastTunnel-${product}-${asset}`, ...legacy]
+  const name = candidates.find(candidate => release.assets.some(item => item.name === candidate))
+  const tag = encodeURIComponent(release.tag_name)
+  return name ? `${releases}/download/${tag}/${encodeURIComponent(name)}` : `${releases}/tag/${tag}`
+}
 const platforms = {
   windows: {
-    label: 'Windows x64', asset: 'ftc-win-x64.zip', command: '.\\ftc.exe',
+    label: 'Windows x64', asset: 'NativeAOT-windows-x64.zip', legacy: 'ftc-win-x64.zip', command: '.\\ftc.exe',
     hint: '解压后，在包含 ftc.exe、ftc.ini 和 wintun.dll 的文件夹里打开 PowerShell。',
   },
   linux: {
-    label: 'Linux x64', asset: 'ftc-linux-x64.tar.gz', command: './ftc',
+    label: 'Linux x64', asset: 'NativeAOT-linux-x64.tar.gz', legacy: 'ftc-linux-x64.tar.gz', command: './ftc',
     hint: '解压后，用终端进入包含 ftc 的文件夹。',
   },
   mac: {
-    label: 'macOS（Apple 芯片）', asset: 'ftc-osx-arm64.tar.gz', command: './ftc',
+    label: 'macOS（Apple 芯片）', asset: 'NativeAOT-macos-arm64.tar.gz', legacy: 'ftc-osx-arm64.tar.gz', command: './ftc',
     hint: '解压后，用终端进入包含 ftc 的文件夹。',
-  },
-  portable: {
-    label: '跨平台（含 Intel Mac）', asset: 'ftc-portable.tar.gz',
-    command: /Windows/i.test(navigator.userAgent) ? '.\\ftc.cmd' : './ftc',
-    hint: '安装 .NET 11 ASP.NET Core Runtime，再用终端进入解压目录。',
   },
 } as const
 type Platform = keyof typeof platforms
@@ -44,12 +51,11 @@ const scenarios = [
   { id: 'l3', title: 'L3 虚拟网卡组网', description: '同账号设备通过虚拟 IP 访问彼此。', icon: Route },
 ] as const
 
-function detectPlatform(): Platform {
+function detectPlatform(): Platform | '' {
   const agent = navigator.userAgent
-  if (/Android|iPhone|iPad/i.test(agent)) return 'portable'
+  if (/Android|iPhone|iPad|Macintosh/i.test(agent)) return ''
   if (/Windows/i.test(agent)) return 'windows'
-  if (/Macintosh/i.test(agent)) return 'mac'
-  return /Linux/i.test(agent) ? 'linux' : 'portable'
+  return /Linux/i.test(agent) ? 'linux' : ''
 }
 
 function Step({ number, title, children }: { number: number; title: string; children: ReactNode }) {
@@ -65,10 +71,24 @@ function Step({ number, title, children }: { number: number; title: string; chil
 export function ClientCenter() {
   useBrowserTitle('快速上手 · FastTunnel')
   const { tenant } = useAccount()
-  const [platform, setPlatform] = useState<Platform>(detectPlatform)
+  const [platform, setPlatform] = useState<Platform | ''>(detectPlatform)
+  const [release, setRelease] = useState<DownloadRelease | null>(null)
   const [params, setParams] = useSearchParams()
+
+  useEffect(() => {
+    const controller = new AbortController()
+    fetch(latestReleaseApi, { signal: controller.signal })
+      .then(async response => {
+        if (!response.ok) return
+        const latest: DownloadRelease = await response.json()
+        if (typeof latest.tag_name === 'string' && Array.isArray(latest.assets) && !controller.signal.aborted)
+          setRelease(latest)
+      })
+      .catch(() => { /* The download links already point to the latest Release page. */ })
+    return () => controller.abort()
+  }, [])
   const scene = scenarios.find(item => item.id === params.get('scenario'))
-  const download = platforms[platform]
+  const download = platform ? platforms[platform] : null
   const isPrivate = scene?.id === 'p2p' || scene?.id === 'l3'
   const l3Supported = platform === 'windows' || platform === 'linux'
   const login = window.location.protocol === 'https:' && window.location.origin !== 'https://ft.datawalk.cn'
@@ -102,10 +122,10 @@ export function ClientCenter() {
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <Button asChild>
-          <a href={releases + 'FastTunnel-Setup-win-x64-unsigned.msi'}><ArrowDownToLine />下载安装包（MSI，未签名）</a>
+          <a href={releaseDownload(release, 'Desktop', 'Setup-windows-x64-unsigned.msi', ['FastTunnel-Setup-win-x64-unsigned.msi'])}><ArrowDownToLine />下载安装包（MSI，未签名）</a>
         </Button>
         <Button variant="outline" asChild>
-          <a href={releases + 'FastTunnel-Desktop-win-x64.zip'}>下载便携版（ZIP）</a>
+          <a href={releaseDownload(release, 'Desktop', 'Portable-windows-x64.zip', ['FastTunnel-Desktop-win-x64.zip'])}>下载便携版（ZIP）</a>
         </Button>
       </div>
     </section>
@@ -127,16 +147,17 @@ export function ClientCenter() {
       {scene && <>
         <Step number={2} title={isPrivate ? '在两台设备上下载 CLI' : '下载 CLI'}>
           <div className="flex flex-wrap items-center gap-2">
-            <select aria-label="客户端系统" value={platform} onChange={event => setPlatform(event.target.value as Platform)}
+            <select aria-label="客户端系统" value={platform} onChange={event => setPlatform(event.target.value as Platform | '')}
               className="h-9 max-w-full rounded-md border bg-background px-2.5 text-sm focus-visible:outline-2 focus-visible:outline-ring">
+              <option value="" disabled>选择系统和架构</option>
               {Object.entries(platforms).map(([key, item]) => <option value={key} key={key}>{item.label}</option>)}
             </select>
-            <Button asChild><a href={releases + download.asset}><ArrowDownToLine />下载命令行版</a></Button>
+            {download && <Button asChild><a href={releaseDownload(release, 'CLI', download.asset, [download.legacy])}><ArrowDownToLine />下载命令行版</a></Button>}
           </div>
-          <Hint>{download.hint}</Hint>
+          {download && <Hint>{download.hint}</Hint>}
           {isPrivate && <Hint>如果两台设备的系统不同，分别选择对应的系统来查看命令。</Hint>}
         </Step>
-        {scene.id === 'l3' && !l3Supported ? <Step number={3} title="选择支持 L3 的客户端">
+        {download && platform && (scene.id === 'l3' && !l3Supported ? <Step number={3} title="选择支持 L3 的客户端">
           <Hint>请在 Windows 或 Linux 设备上下载原生 CLI。macOS 可以使用 P2P 端口直连。</Hint>
           <Button type="button" variant="outline" className="w-fit" onClick={() => selectScenario('p2p')}>查看 P2P 端口直连</Button>
         </Step> : <>
@@ -149,10 +170,10 @@ export function ClientCenter() {
           {scene.id === 'forward' && <ForwardSteps command={download.command} enabled={tenant?.tcpEnabled === true || gatewayPreview} />}
           {scene.id === 'p2p' && <PeerSteps command={download.command} />}
           {scene.id === 'l3' && <MeshSteps command={download.command} platform={platform} />}
-        </>}
+        </>)}
       </>}
     </div>
-    {tenant?.role === 'owner' && <AccessSettings key={tenant.id} tenantId={tenant.id} command={download.command} />}
+    {tenant?.role === 'owner' && <AccessSettings key={tenant.id} tenantId={tenant.id} command={download?.command ?? 'ftc'} />}
   </main>
 }
 

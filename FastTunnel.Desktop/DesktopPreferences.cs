@@ -23,7 +23,7 @@ internal sealed record DesktopPreferences(
     {
         try
         {
-            return File.Exists(FilePath) ? JsonSerializer.Deserialize<DesktopPreferences>(File.ReadAllText(FilePath)) ?? new() : new();
+            return File.Exists(FilePath) ? JsonSerializer.Deserialize(File.ReadAllText(FilePath), DesktopJsonContext.Default.DesktopPreferences) ?? new() : new();
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
         {
@@ -33,5 +33,5 @@ internal sealed record DesktopPreferences(
 
     internal sealed record PeerShare(int Port, bool Enabled);
 
-    internal void Save() => CloudDeviceFiles.WritePrivate(FilePath, JsonSerializer.SerializeToUtf8Bytes(this));
+    internal void Save() => CloudDeviceFiles.WritePrivate(FilePath, JsonSerializer.SerializeToUtf8Bytes(this, DesktopJsonContext.Default.DesktopPreferences));
 }

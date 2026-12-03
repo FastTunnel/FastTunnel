@@ -2,19 +2,20 @@ name: release
 
 # 自动发布：push 任何 v* tag（如 v3.6.0）即触发；也支持手动 dispatch 兜底。
 #
-# 公共发布产物分两种形态：
+# 服务端发布两种形态：
 #   1. dependent（依赖运行时 / framework-dependent）：纯 IL 包，架构无关，全平台只发一份 any。
 #      目标机需装对应架构的 .NET 11 Runtime，用 `dotnet FastTunnel.Server.dll` 启动。
 #   2. aot（NativeAOT / 自包含）：单文件、零运行时依赖，启动快内存省。
 #      AOT 需要各平台原生工具链，故按平台分 runner（win/linux/macos）分别编译。
 # dependent 一份 + aot 各平台各一份，汇总后由 release job 统一创建 GitHub Release。
 #
-# 每个 RID 都会产出两个包：完整包 FastTunnel-{kind}-{rid}（含 server/ + client/，自托管用），
-# 与客户端包 FastTunnel-Client-{kind}-{rid}（只含 client/，C 端门户下载用，不夹带服务端）。
+# Release 附件按 Desktop、CLI、Server 分组，后接版本、分发方式、系统和架构。
+# CLI 仅提供各平台的精简 NativeAOT 包。
+# 服务端和命令行客户端分别打包。
 #
 # macOS 原生 AOT 走 osx-arm64（Apple Silicon，macos-15 runner）。GitHub 的 mac runner 历史上偶发
 # 排队超时；aot 矩阵已设 fail-fast:false，但仍需留意 mac leg 失败会阻断整个 release job，届时重跑即可。
-# Intel Mac 与任意其它架构统一用架构无关的 dependent-any（装好 .NET Runtime 后可直接跑）。
+# 服务端在 Intel Mac 等其他架构使用 dependent-any，需要 .NET ASP.NET Core Runtime。
 
 on:
   push:
@@ -72,12 +73,11 @@ jobs:
         run: |
           set -euo pipefail
           STAGE="dist/dependent/FastTunnel-dependent-any"
-          mkdir -p "$STAGE/server" "$STAGE/client"
+          mkdir -p "$STAGE/server"
           # 不指定 RID + UseAppHost=false：产物是纯 IL，无平台原生启动器，
           # x86/x64/arm64 装好对应架构的 .NET Runtime 后都能跑。
           COMMON="-c Release --self-contained false -p:UseAppHost=false -p:GeneratePackageOnBuild=false --nologo"
           dotnet publish FastTunnel.Server/FastTunnel.Server.csproj $COMMON -o "$STAGE/server"
-          dotnet publish FastTunnel.Client/FastTunnel.Client.csproj $COMMON -o "$STAGE/client"
           cp LICENSE "$STAGE/"
           echo "--- portable IL published ---"
           du -sh "$STAGE"
@@ -189,8 +189,17 @@ jobs:
 
       - name: Compress archives
         shell: bash
+        env:
+          RELEASE_TAG: ${{ inputs.version || github.ref_name }}
         run: |
           set -euo pipefail
+          if [[ ! "$RELEASE_TAG" =~ ^v?([0-9]+\.[0-9]+\.[0-9]+)([-+][0-9A-Za-z.+-]+)?$ ]]; then
+            echo "Cannot derive package versions from tag: $RELEASE_TAG" >&2
+            exit 1
+          fi
+          desktop_version="v${BASH_REMATCH[1]}"
+          version="v${RELEASE_TAG#v}"
+          version="${version//+/_}"
           mkdir -p packages
 
           # win 用 zip，其余用 tar.gz；src 目录内以 entry 为顶层打包到 out。
@@ -204,50 +213,50 @@ jobs:
             echo "packed: $out"
           }
 
-          cp staging/desktop-win-x64/FastTunnel-Desktop-win-x64.zip packages/
-          cp staging/desktop-win-x64/FastTunnel-Setup-win-x64-unsigned.msi packages/
+          desktop="staging/desktop-win-x64"
+          cp "$desktop/FastTunnel-Desktop-$desktop_version-Portable-windows-x64.zip" \
+            "packages/FastTunnel-Desktop-$version-Portable-windows-x64.zip"
+          cp "$desktop/FastTunnel-Desktop-$desktop_version-Setup-windows-x64-unsigned.msi" \
+            "packages/FastTunnel-Desktop-$version-Setup-windows-x64-unsigned.msi"
 
+          work="$(mktemp -d)"
           for d in staging/dependent-*/ staging/aot-*/; do
-            name="$(basename "$d")"          # dependent-any / aot-win-x64
-            kind="${name%%-*}"               # dependent / aot
-            rid="${name#*-}"                 # any / win-x64 / osx-arm64 ...
+            name="$(basename "$d")"
+            kind="${name%%-*}"
+            rid="${name#*-}"
             payload="FastTunnel-${kind}-${rid}"
-            if [[ "$rid" == win-* ]]; then ext=zip; else ext=tar.gz; fi
-            chmod +x "$d/$payload/client/ftc"
-            if [[ "$kind" == aot && "$rid" != win-* ]]; then
-              chmod +x "$d/$payload/server/FastTunnel.Server" "$d/$payload/client/FastTunnel.Client"
-            fi
+            case "$rid" in
+              win-x64) platform=windows-x64; ext=zip ;;
+              linux-x64) platform=linux-x64; ext=tar.gz ;;
+              osx-arm64) platform=macos-arm64; ext=tar.gz ;;
+              any) platform=any; ext=tar.gz ;;
+              *) echo "Unknown release platform: $rid" >&2; exit 1 ;;
+            esac
+
             if [[ "$kind" == aot ]]; then
+              distribution=NativeAOT
               client_dir="$d/$payload/client"
-              compact="ftc-$rid"
-              compact_stage="$(mktemp -d)"
-              mkdir "$compact_stage/$compact"
-              cp "$client_dir/ftc.ini" "$d/$payload/LICENSE" "$compact_stage/$compact/"
+              compact="FastTunnel-CLI-$version-$distribution-$platform"
+              mkdir "$work/$compact"
+              cp "$client_dir/ftc.ini" "$d/$payload/LICENSE" "$work/$compact/"
               if [[ "$rid" == win-x64 ]]; then
-                cp "$client_dir/FastTunnel.Client.exe" "$compact_stage/$compact/ftc.exe"
-                cp "$client_dir/wintun.dll" "$client_dir/WINTUN-LICENSE.txt" "$compact_stage/$compact/"
+                cp "$client_dir/FastTunnel.Client.exe" "$work/$compact/ftc.exe"
+                cp "$client_dir/wintun.dll" "$client_dir/WINTUN-LICENSE.txt" "$work/$compact/"
               else
-                cp "$client_dir/FastTunnel.Client" "$compact_stage/$compact/ftc"
-                chmod +x "$compact_stage/$compact/ftc"
+                chmod +x "$d/$payload/server/FastTunnel.Server"
+                cp "$client_dir/FastTunnel.Client" "$work/$compact/ftc"
+                chmod +x "$work/$compact/ftc"
               fi
-              pack "$compact_stage" "$compact" "packages/$compact.$ext"
-              rm -rf "$compact_stage"
+              pack "$work" "$compact" "packages/$compact.$ext"
+            else
+              distribution=RequiresDotNet
             fi
 
-            # 完整包：含 server/ + client/，自托管部署用（保持既有行为不变）。
-            pack "$d" "$payload" "packages/${payload}.${ext}"
+            server="FastTunnel-Server-$version-$distribution-$platform"
+            cp -r "$d/$payload/server" "$work/$server"
+            cp "$d/$payload/LICENSE" "$work/$server/"
+            pack "$work" "$server" "packages/$server.$ext"
 
-            # 客户端包：只把 client/ 提升为顶层，不夹带服务端。
-            client="FastTunnel-Client-${kind}-${rid}"
-            stage="$(mktemp -d)"
-            cp -r "$d/$payload/client" "$stage/$client"
-            pack "$stage" "$client" "packages/${client}.${ext}"
-            if [[ "$kind" == dependent ]]; then
-              cp -r "$stage/$client" "$stage/ftc-portable"
-              cp "$d/$payload/LICENSE" "$stage/ftc-portable/"
-              pack "$stage" ftc-portable packages/ftc-portable.tar.gz
-            fi
-            rm -rf "$stage"
           done
 
           echo "=== all archives ==="

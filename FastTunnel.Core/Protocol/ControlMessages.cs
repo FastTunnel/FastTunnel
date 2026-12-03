@@ -39,7 +39,7 @@ public static class ControlProtocol
     {
         if (IsStructured(payload))
         {
-            var request = JsonSerializer.Deserialize<SwapRequest>(payload, JsonOptions)
+            var request = JsonSerializer.Deserialize(payload, ProtocolJsonContext.Default.SwapRequest)
                 ?? throw new FormatException("SwapRequest 反序列化结果为空");
             if (string.IsNullOrEmpty(request.Id))
                 throw new FormatException("SwapRequest 缺少 id");

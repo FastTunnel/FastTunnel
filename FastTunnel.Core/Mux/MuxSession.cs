@@ -99,7 +99,7 @@ public sealed class MuxSession : IAsyncDisposable
 
         try
         {
-            var payload = JsonSerializer.SerializeToUtf8Bytes(target, ControlProtocol.JsonOptions);
+            var payload = JsonSerializer.SerializeToUtf8Bytes(target, ProtocolJsonContext.Default.SwapRequest);
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, Closed);
             await WriteFrameAsync(MuxFrameType.Syn, id, payload, linked.Token);
         }
@@ -314,7 +314,7 @@ public sealed class MuxSession : IAsyncDisposable
                 json = rented.AsSpan(0, (int)payload.Length);
             }
 
-            target = JsonSerializer.Deserialize<SwapRequest>(json, ControlProtocol.JsonOptions);
+            target = JsonSerializer.Deserialize(json, ProtocolJsonContext.Default.SwapRequest);
         }
         catch (JsonException ex)
         {

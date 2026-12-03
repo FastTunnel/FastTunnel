@@ -33,16 +33,21 @@
 
 v2 docs (archived): [Getting started](https://github.com/SpringHgui/opentask-doc/blob/master/docs/fasttunel/getting-started.md)
 
+## Release downloads
+
+`FastTunnel-Desktop-v<version>-Setup-windows-x64-unsigned.msi` installs the Windows desktop app and L3 service.
+`FastTunnel-Desktop-v<version>-Portable-windows-x64.zip` runs from an extracted folder.
+For self-hosting, use `FastTunnel-Server-v<version>-NativeAOT-<os>-<arch>` or
+`FastTunnel-Server-v<version>-RequiresDotNet-any.tar.gz`. For a separate command-line client, use one of the `FastTunnel-CLI-v<version>-*` downloads below.
+
 ## Client shortcut
 
 From the extracted client directory, run `.\ftc --help` in PowerShell or `./ftc --help`
 on Linux and macOS. Add the directory to `PATH` to run `ftc` from anywhere.
 
-- Windows x64 uses `ftc-win-x64.zip`, with `ftc.exe`, `ftc.ini`, and `wintun.dll` in one
+- Windows x64 uses `FastTunnel-CLI-v<version>-NativeAOT-windows-x64.zip`, with `ftc.exe`, `ftc.ini`, and `wintun.dll` in one
   directory. Run `.\ftc.exe mesh` from an administrator PowerShell for virtual network mode.
-- Linux x64 and Apple Silicon use `ftc-linux-x64.tar.gz` and `ftc-osx-arm64.tar.gz`.
-- The framework-dependent build, including Intel Mac support, uses `ftc-portable.tar.gz`.
-  Install the .NET 11 ASP.NET Core Runtime first.
+- Linux x64 and Apple Silicon use `FastTunnel-CLI-v<version>-NativeAOT-linux-x64.tar.gz` and `FastTunnel-CLI-v<version>-NativeAOT-macos-arm64.tar.gz`.
 
 For persistent tunnels, edit the included [`ftc.ini`](FastTunnel.Client/ftc.ini) and run
 `ftc start` from its directory. Existing `appsettings.ini` and `appsettings.json` files still

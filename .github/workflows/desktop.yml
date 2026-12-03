@@ -42,11 +42,9 @@ jobs:
           $buildArgs = @{ OutputDirectory = 'dist/desktop' }
           if ($env:FT_DESKTOP_PACKAGE_VERSION) { $buildArgs.MsiVersion = $env:FT_DESKTOP_PACKAGE_VERSION }
           ./FastTunnel.WindowsInstaller/build-msi.ps1 @buildArgs
-          $msi = @(Get-ChildItem -LiteralPath dist/desktop -Filter 'FastTunnel-Setup-*-win-x64-unsigned.msi' -File)
+          $msi = @(Get-ChildItem -LiteralPath dist/desktop -Filter 'FastTunnel-Desktop-v*-Setup-windows-x64-unsigned.msi' -File)
           if ($msi.Count -ne 1) { throw 'Expected exactly one Windows MSI.' }
           ./FastTunnel.WindowsInstaller/test-msi.ps1 -Msi $msi[0].FullName
-          # GitHub 的 latest/download 链接在每个版本下都使用同一个附件名。
-          Rename-Item -LiteralPath $msi[0].FullName -NewName 'FastTunnel-Setup-win-x64-unsigned.msi'
 
       - name: Package Windows portable client
         shell: pwsh
@@ -59,7 +57,7 @@ jobs:
         with:
           name: desktop-win-x64
           path: |
-            dist/desktop/FastTunnel-Setup-win-x64-unsigned.msi
-            dist/desktop/FastTunnel-Desktop-win-x64.zip
+            dist/desktop/FastTunnel-Desktop-v*-Setup-windows-x64-unsigned.msi
+            dist/desktop/FastTunnel-Desktop-v*-Portable-windows-x64.zip
           if-no-files-found: error
           compression-level: 0

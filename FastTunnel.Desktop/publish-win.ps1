@@ -5,15 +5,28 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $project = Join-Path $PSScriptRoot 'FastTunnel.Desktop.csproj'
-$packageName = 'FastTunnel-Desktop-win-x64'
+if (!$ClientVersion) {
+    $defaultVersion = dotnet msbuild $project -nologo -getProperty:Version
+    if ($LASTEXITCODE -ne 0) { throw 'Unable to resolve the desktop version.' }
+    $ClientVersion = [version]$defaultVersion
+}
+$packageName = "FastTunnel-Desktop-v$ClientVersion-Portable-windows-x64"
 $workspace = New-Item -ItemType Directory -Path (Join-Path ([IO.Path]::GetTempPath()) ([Guid]::NewGuid().ToString('N')))
 $payload = Join-Path $workspace.FullName $packageName
 $wintunArchive = Join-Path $workspace.FullName 'wintun.zip'
 
+function Remove-PdbFiles([string] $Path) {
+    $pdbs = @(Get-ChildItem -LiteralPath $Path -File -Recurse -Filter '*.pdb')
+    $bytes = ($pdbs | Measure-Object -Property Length -Sum).Sum
+    $pdbs | Remove-Item -Force
+    Write-Host ("Removed {0} PDB files ({1:N1} MB uncompressed) from payload." -f $pdbs.Count, ($bytes / 1MB))
+    @(Get-ChildItem -LiteralPath $Path -File -Recurse -Filter '*.pdb').Count | ForEach-Object {
+        if ($_ -gt 0) { throw "$_ PDB file(s) survived payload cleanup." }
+    }
+}
+
 try {
-    $versionArgs = @()
-    if ($ClientVersion) { $versionArgs += "-p:FastTunnelDesktopVersion=$ClientVersion" }
-    dotnet publish $project -c Release -r win-x64 --self-contained -o $payload @versionArgs
+    dotnet publish $project -c Release -r win-x64 --self-contained -p:PublishAot=true -p:DebugType=none -p:DebugSymbols=false "-p:FastTunnelDesktopVersion=$ClientVersion" -o $payload
     if ($LASTEXITCODE -ne 0) { throw 'Desktop publish failed.' }
 
     Invoke-WebRequest https://www.wintun.net/builds/wintun-0.14.1.zip -OutFile $wintunArchive
@@ -23,9 +36,19 @@ try {
     Expand-Archive -LiteralPath $wintunArchive -DestinationPath $workspace.FullName
     Copy-Item -LiteralPath (Join-Path $workspace.FullName 'wintun/bin/amd64/wintun.dll') -Destination $payload
     Copy-Item -LiteralPath (Join-Path $workspace.FullName 'wintun/LICENSE.txt') -Destination (Join-Path $payload 'WINTUN-LICENSE.txt')
+    Remove-PdbFiles $payload
+    Get-ChildItem -LiteralPath $payload -File -Filter 'aspnetcorev2_inprocess.dll' | Remove-Item -Force
     New-Item -ItemType Directory -Path $OutputDirectory -Force | Out-Null
     $archive = Join-Path $OutputDirectory "$packageName.zip"
-    Compress-Archive -LiteralPath $payload -DestinationPath $archive -Force
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $compression = if ([Enum]::IsDefined([IO.Compression.CompressionLevel], 'SmallestSize')) {
+        [IO.Compression.CompressionLevel]::SmallestSize
+    } else {
+        [IO.Compression.CompressionLevel]::Optimal
+    }
+    $stagedArchive = Join-Path $workspace.FullName "$packageName.zip"
+    [IO.Compression.ZipFile]::CreateFromDirectory($payload, $stagedArchive, $compression, $true)
+    Copy-Item -LiteralPath $stagedArchive -Destination $archive -Force
     Get-Item -LiteralPath $archive
 }
 finally {

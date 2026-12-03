@@ -1,6 +1,8 @@
 using System.Buffers.Binary;
 using System.IO.Pipes;
 using System.Text.Json;
+using System.Text.Json.Serialization;
+using System.Text.Json.Serialization.Metadata;
 using Microsoft.Win32;
 using System.Runtime.Versioning;
 
@@ -22,7 +24,7 @@ internal static class MeshServiceProtocol
         return root.OpenSubKey(RegistryPath, writable);
     }
 
-    internal static async Task<T?> ReadAsync<T>(PipeStream pipe, CancellationToken token)
+    internal static async Task<T?> ReadAsync<T>(PipeStream pipe, JsonTypeInfo<T> type, CancellationToken token)
     {
         var header = new byte[4];
         await pipe.ReadExactlyAsync(header, token);
@@ -31,13 +33,13 @@ internal static class MeshServiceProtocol
             throw new InvalidDataException("Invalid mesh message length.");
         var payload = new byte[length];
         await pipe.ReadExactlyAsync(payload, token);
-        try { return JsonSerializer.Deserialize<T>(payload); }
+        try { return JsonSerializer.Deserialize(payload, type); }
         finally { Array.Clear(payload); }
     }
 
-    internal static async Task WriteAsync<T>(PipeStream pipe, T value, CancellationToken token)
+    internal static async Task WriteAsync<T>(PipeStream pipe, T value, JsonTypeInfo<T> type, CancellationToken token)
     {
-        var payload = JsonSerializer.SerializeToUtf8Bytes(value);
+        var payload = JsonSerializer.SerializeToUtf8Bytes(value, type);
         try
         {
             if (payload.Length > MaxFrame)
@@ -55,3 +57,7 @@ internal static class MeshServiceProtocol
     internal sealed record Request(string Operation, Settings? Settings = null);
     internal sealed record Reply(bool Ok, string Status, bool Unattended = false);
 }
+
+[JsonSerializable(typeof(MeshServiceProtocol.Request))]
+[JsonSerializable(typeof(MeshServiceProtocol.Reply))]
+internal sealed partial class MeshProtocolJsonContext : JsonSerializerContext;

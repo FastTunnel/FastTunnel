@@ -25,7 +25,7 @@ public sealed partial class MainWindow
         {
             if (File.Exists(NodePath))
             {
-                node = JsonSerializer.Deserialize<NodeCredential>(File.ReadAllText(NodePath));
+                node = JsonSerializer.Deserialize(File.ReadAllText(NodePath), DesktopJsonContext.Default.NodeCredential);
                 if (node is not null && TryNodeAddress(node.Address, out _) && !string.IsNullOrWhiteSpace(node.Token))
                 {
                     NodeAddress.Text = node.Address;
@@ -67,7 +67,7 @@ public sealed partial class MainWindow
     {
         try
         {
-            CloudDeviceFiles.WritePrivate(NodePath, JsonSerializer.SerializeToUtf8Bytes(value));
+            CloudDeviceFiles.WritePrivate(NodePath, JsonSerializer.SerializeToUtf8Bytes(value, DesktopJsonContext.Default.NodeCredential));
             node = value;
             NodeAddress.Text = value.Address;
             NodeFingerprint.Text = value.Fingerprint;
@@ -405,7 +405,7 @@ public sealed partial class MainWindow
         return value.Length == 0 || value.Length == 64 && value.All(char.IsAsciiHexDigit);
     }
 
-    private sealed record NodeCredential(string Address, string Token, string Fingerprint, string? DeviceId = null)
+    internal sealed record NodeCredential(string Address, string Token, string Fingerprint, string? DeviceId = null)
     {
         public SuiDaoServer ToServer()
         {

@@ -30,7 +30,8 @@ public static class WebSocketExtensions
 
     /// <summary>发送结构化消息，序列化为 JSON 后写入 payload。</summary>
     public static Task SendMessageAsync<T>(this WebSocket socket, MessageType type, T payload, CancellationToken cancellationToken)
-        => SendRawAsync(socket, type, JsonSerializer.Serialize(payload, ControlProtocol.JsonOptions), cancellationToken);
+        => SendRawAsync(socket, type, JsonSerializer.Serialize(payload, ProtocolJsonContext.Default.GetTypeInfo(typeof(T))
+            ?? throw new System.NotSupportedException($"No JSON metadata for {typeof(T)}.")), cancellationToken);
 
     private static async Task SendRawAsync(WebSocket socket, MessageType type, string content, CancellationToken cancellationToken)
     {

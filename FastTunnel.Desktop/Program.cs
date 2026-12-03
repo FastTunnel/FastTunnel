@@ -21,7 +21,11 @@ internal static class Program
             }
             catch (ArgumentException) { }
         }
-        AppBuilder.Configure<DesktopApplication>().UsePlatformDetect().StartWithClassicDesktopLifetime(args);
+        AppBuilder.Configure<DesktopApplication>()
+            .UseWin32()
+            .UseSkia()
+            .UseHarfBuzz()
+            .StartWithClassicDesktopLifetime(args);
     }
 }
 

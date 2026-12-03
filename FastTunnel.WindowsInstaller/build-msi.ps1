@@ -33,6 +33,16 @@ function Invoke-Tool {
     if ($LASTEXITCODE -ne 0) { throw "$Command failed with exit code $LASTEXITCODE" }
 }
 
+function Remove-PdbFiles([string] $Path) {
+    $pdbs = @(Get-ChildItem -LiteralPath $Path -File -Recurse -Filter '*.pdb')
+    $bytes = ($pdbs | Measure-Object -Property Length -Sum).Sum
+    $pdbs | Remove-Item -Force
+    Write-Host ("Removed {0} PDB files ({1:N1} MB uncompressed) from payload." -f $pdbs.Count, ($bytes / 1MB))
+    @(Get-ChildItem -LiteralPath $Path -File -Recurse -Filter '*.pdb').Count | ForEach-Object {
+        if ($_ -gt 0) { throw "$_ PDB file(s) survived payload cleanup." }
+    }
+}
+
 function Sign-File([string] $Path) {
     Invoke-Tool $SignTool @('sign', '/sha1', $CertificateThumbprint, '/fd', 'SHA256', '/tr', $TimestampUrl, '/td', 'SHA256', $Path)
     Invoke-Tool $SignTool @('verify', '/pa', $Path)
@@ -40,9 +50,9 @@ function Sign-File([string] $Path) {
 
 try {
     Invoke-Tool dotnet @('publish', (Join-Path $repository 'FastTunnel.Desktop/FastTunnel.Desktop.csproj'),
-        '-c', 'Release', '-r', 'win-x64', '--self-contained', "-p:FastTunnelDesktopVersion=$version", '-o', $desktop)
+        '-c', 'Release', '-r', 'win-x64', '--self-contained', '-p:PublishAot=true', '-p:DebugType=none', '-p:DebugSymbols=false', "-p:FastTunnelDesktopVersion=$version", '-o', $desktop)
     Invoke-Tool dotnet @('publish', (Join-Path $repository 'FastTunnel.WindowsService/FastTunnel.WindowsService.csproj'),
-        '-c', 'Release', '-r', 'win-x64', '--self-contained', '-o', $service)
+        '-c', 'Release', '-r', 'win-x64', '--self-contained', '-p:PublishAot=true', '-p:DebugType=none', '-p:DebugSymbols=false', '-o', $service)
 
     $wintun = Join-Path $workspace.FullName 'wintun.zip'
     Invoke-WebRequest 'https://www.wintun.net/builds/wintun-0.14.1.zip' -OutFile $wintun
@@ -52,6 +62,10 @@ try {
     Expand-Archive -LiteralPath $wintun -DestinationPath $workspace.FullName
     Copy-Item -LiteralPath (Join-Path $workspace.FullName 'wintun/bin/amd64/wintun.dll') -Destination $service
     Copy-Item -LiteralPath (Join-Path $workspace.FullName 'wintun/LICENSE.txt') -Destination (Join-Path $service 'WINTUN-LICENSE.txt')
+
+    Remove-PdbFiles $desktop
+    Remove-PdbFiles $service
+    Get-ChildItem -LiteralPath $desktop,$service -File -Filter 'aspnetcorev2_inprocess.dll' | Remove-Item -Force
 
     if ($SignTool) {
         foreach ($file in Get-ChildItem -LiteralPath $desktop,$service -File -Recurse) {
@@ -77,7 +91,7 @@ try {
 
     New-Item -ItemType Directory -Force -Path $OutputDirectory | Out-Null
     $suffix = if ($SignTool) { '' } else { '-unsigned' }
-    $output = Join-Path $OutputDirectory "FastTunnel-Setup-$version-win-x64$suffix.msi"
+    $output = Join-Path $OutputDirectory "FastTunnel-Desktop-v$version-Setup-windows-x64$suffix.msi"
     Copy-Item -LiteralPath $msi.FullName -Destination $output -Force
     Get-Item -LiteralPath $output
 }

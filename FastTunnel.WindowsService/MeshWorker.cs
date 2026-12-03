@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Security.Principal;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using FastTunnel.Core.Config;
 using FastTunnel.Core.P2P;
 using FastTunnel.Desktop;
@@ -14,7 +15,7 @@ using static FastTunnel.Desktop.MeshServiceProtocol;
 
 namespace FastTunnel.WindowsService;
 
-internal sealed class MeshWorker(ILoggerFactory logs, ILogger<MeshWorker> logger) : BackgroundService
+internal sealed partial class MeshWorker(ILoggerFactory logs, ILogger<MeshWorker> logger) : BackgroundService
 {
     private readonly SemaphoreSlim gate = new(1);
     private Settings? active;
@@ -48,7 +49,7 @@ internal sealed class MeshWorker(ILoggerFactory logs, ILogger<MeshWorker> logger
                     var bytes = ProtectedData.Unprotect(encrypted, null, DataProtectionScope.CurrentUser);
                     try
                     {
-                        var persisted = JsonSerializer.Deserialize<StoredSettings>(bytes);
+                        var persisted = JsonSerializer.Deserialize(bytes, StoredSettingsJsonContext.Default.StoredSettings);
                         if (persisted?.Owner == owner.Value && persisted.Settings.Unattended)
                         {
                             using var certificate = Validate(persisted.Settings);
@@ -76,13 +77,13 @@ internal sealed class MeshWorker(ILoggerFactory logs, ILogger<MeshWorker> logger
                     timeout.CancelAfter(TimeSpan.FromSeconds(15));
                     try
                     {
-                        var request = await ReadAsync<Request>(pipe, timeout.Token);
+                        var request = await ReadAsync(pipe, MeshProtocolJsonContext.Default.Request, timeout.Token);
                         string? caller = null;
                         pipe.RunAsClient(() => { using var identity = WindowsIdentity.GetCurrent(); caller = identity.User?.Value; });
                         if (caller == owner.Value && request is not null)
                         {
                             var reply = await HandleAsync(request, owner, registry, stoppingToken);
-                            await WriteAsync(pipe, reply, timeout.Token);
+                            await WriteAsync(pipe, reply, MeshProtocolJsonContext.Default.Reply, timeout.Token);
                         }
                     }
                     catch (Exception error) when (error is IOException or JsonException or OperationCanceledException
@@ -121,7 +122,7 @@ internal sealed class MeshWorker(ILoggerFactory logs, ILogger<MeshWorker> logger
                         using (Validate(requested)) { }
                         if (requested.Unattended)
                         {
-                            var bytes = JsonSerializer.SerializeToUtf8Bytes(new StoredSettings(owner.Value, requested));
+                            var bytes = JsonSerializer.SerializeToUtf8Bytes(new StoredSettings(owner.Value, requested), StoredSettingsJsonContext.Default.StoredSettings);
                             try
                             {
                                 registry.SetValue(StateValue, ProtectedData.Protect(bytes, null, DataProtectionScope.CurrentUser),
@@ -243,7 +244,10 @@ internal sealed class MeshWorker(ILoggerFactory logs, ILogger<MeshWorker> logger
         Volatile.Write(ref status, "L3 未开启。");
     }
 
-    private sealed record StoredSettings(string Owner, Settings Settings);
+    internal sealed record StoredSettings(string Owner, Settings Settings);
+
+    [JsonSerializable(typeof(StoredSettings))]
+    private sealed partial class StoredSettingsJsonContext : JsonSerializerContext;
     private sealed class ClientOptions(DefaultClientConfig config) : IOptionsMonitor<DefaultClientConfig>
     {
         public DefaultClientConfig CurrentValue => config;
