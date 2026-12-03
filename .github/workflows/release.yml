@@ -172,7 +172,7 @@ jobs:
           if-no-files-found: error
 
   desktop:
-    name: desktop-win-x64
+    name: desktop
     uses: ./.github/workflows/desktop.yml
     with:
       release-tag: ${{ inputs.version || github.ref_name }}
@@ -218,6 +218,10 @@ jobs:
             "packages/FastTunnel-Desktop-$version-Portable-windows-x64.zip"
           cp "$desktop/FastTunnel-Desktop-$desktop_version-Setup-windows-x64-unsigned.msi" \
             "packages/FastTunnel-Desktop-$version-Setup-windows-x64-unsigned.msi"
+          cp "staging/desktop-linux-x64/FastTunnel-Desktop-$desktop_version-Portable-linux-x64.tar.gz" \
+            "packages/FastTunnel-Desktop-$version-Portable-linux-x64.tar.gz"
+          cp "staging/desktop-osx-arm64/FastTunnel-Desktop-$desktop_version-Portable-macos-arm64.zip" \
+            "packages/FastTunnel-Desktop-$version-Portable-macos-arm64.zip"
 
           work="$(mktemp -d)"
           for d in staging/dependent-*/ staging/aot-*/; do

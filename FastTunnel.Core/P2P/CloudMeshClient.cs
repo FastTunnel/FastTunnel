@@ -17,7 +17,7 @@ public static class CloudMeshClient
         await client.RunCloudAsync(certificate, status, token);
     }
 
-    /// <summary>Runs only the self-hosted L3 channel for a Windows service.</summary>
+    /// <summary>Runs a self-hosted L3 channel in a desktop worker or service.</summary>
     public static async Task RunSelfHostedAsync(DefaultClientConfig config, Action<PeerNetworkRoster?, string?> status,
         ILoggerFactory loggerFactory, CancellationToken token)
     {

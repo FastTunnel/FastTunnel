@@ -4,6 +4,7 @@
     <OutputType>Exe</OutputType>
     <GeneratePackageOnBuild>false</GeneratePackageOnBuild>
     <IsPackable>false</IsPackable>
+    <Version Condition="'$(FastTunnelWindowsServiceVersion)' != ''">$(FastTunnelWindowsServiceVersion)</Version>
   </PropertyGroup>
   <PropertyGroup Condition="'$(PublishAot)' == 'true'">
     <OptimizationPreference>Size</OptimizationPreference>

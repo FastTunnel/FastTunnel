@@ -35,6 +35,7 @@ internal static class PeerProtocol
     internal const string MeshServiceHeader = "X-FastTunnel-Peer-Service";
     internal const string MeshProviderHeader = "X-FastTunnel-Peer-Provider";
     internal const string MeshVisitorsHeader = "X-FastTunnel-Peer-Visitors";
+    internal const string MeshDirectHeader = "X-FastTunnel-Peer-Direct";
     internal const string DirectVersion = "4";
     internal const int ChunkSize = 16 * 1024;
     internal const int MaxSignalSize = 48 * 1024;

@@ -48,14 +48,23 @@ internal sealed class PeerClient(IOptionsMonitor<DefaultClientConfig> options, I
     /// <summary>策略驱动的 SOCKS5 默认端口；用户显式配置 <c>P2P:Socks5</c> 时以配置为准。</summary>
     private const int DefaultSocks5Port = 1080;
 
-    internal Task RunCloudAsync(X509Certificate2 certificate, Action<PeerNetworkRoster?, string?> status, CancellationToken token)
+    internal async Task RunCloudAsync(X509Certificate2 certificate, Action<PeerNetworkRoster?, string?> status, CancellationToken token)
     {
         var config = options.CurrentValue;
-        return RunL3Async(config, [config.Server], false, token, certificate, status);
+        if (config.P2P is { EnableDirect: true, EnableUdpDirect: true })
+        {
+            try { udp = new PeerUdpHub(config.P2P.DirectUdpPort); }
+            catch (SocketException ex) { logger.LogWarning("P2P UDP 端口无法绑定 Socket错误={SocketError}", ex.SocketErrorCode); }
+        }
+        await using var udpLifetime = udp;
+        if (udp != null && config.P2P.AutoMapPort)
+            gateway = new PeerGatewayMapper(udp.Port, logger, token);
+        await using var gatewayLifetime = gateway;
+        await RunL3Async(config, [config.Server], udp != null, token, certificate, status);
     }
 
     internal Task RunManagedL3Async(DefaultClientConfig config, Action<PeerNetworkRoster?, string?> status, CancellationToken token) =>
-        RunAsync(config, [config.Server], policy: null, token, status);
+        RunAsync(config, [config.Server, .. config.P2P.AdditionalRelays], policy: null, token, status);
 
     protected override async Task ExecuteAsync(CancellationToken token)
     {
@@ -502,7 +511,7 @@ internal sealed class PeerClient(IOptionsMonitor<DefaultClientConfig> options, I
             if (certificate is not null)
             {
                 var entry = Array.Find(roster.Peers, item => item.Id == peer)!;
-                links.Add(MaintainCloudLinkAsync(config, servers[0], entry, certificate, network, lifetime.Token));
+                links.Add(MaintainCloudLinkAsync(config, servers[0], entry, certificate, network, udp, lifetime.Token));
                 continue;
             }
             if (IsDialer(roster.Self, peer))
@@ -568,27 +577,93 @@ internal sealed class PeerClient(IOptionsMonitor<DefaultClientConfig> options, I
         }
     }
 
-    private async Task MaintainCloudLinkAsync(DefaultClientConfig config, SuiDaoServer server, PeerNetworkEntry peer,
-        X509Certificate2 certificate, PeerNetwork network, CancellationToken token)
+    internal async Task MaintainCloudLinkAsync(DefaultClientConfig config, SuiDaoServer server, PeerNetworkEntry peer,
+        X509Certificate2 certificate, PeerNetwork network, PeerUdpHub? hub, CancellationToken token)
     {
         var dialer = IsDialer(network.SelfId, peer.Id);
+        var relayNext = false;
         while (!token.IsCancellationRequested)
         {
             try
             {
                 using var socket = await ConnectAsync(server, config.Token, PeerProtocol.MeshService,
-                    dialer ? peer.Id : null, dialer ? null : [peer.Id], false, token);
+                    dialer ? peer.Id : null, dialer ? null : [peer.Id],
+                    hub is not null && peer.CertificateFingerprint is not null && (!dialer || !relayNext), token);
                 using var registration = CancellationTokenSource.CreateLinkedTokenSource(token);
                 if (dialer)
                     registration.CancelAfter(TimeSpan.FromSeconds(5));
-                if (await PeerProtocol.ReceiveTextAsync(socket, registration.Token) == "relay")
+                var mode = await PeerProtocol.ReceiveTextAsync(socket, registration.Token);
+                if (mode == "direct" && hub is not null)
+                {
+                    relayNext = true;
+                    await RunCloudDirectLinkAsync(socket, dialer, peer, certificate, network, hub, server,
+                        config.P2P.StunServers, token);
+                }
+                else if (mode == "relay")
+                {
+                    relayNext = false;
                     await RunCloudLinkAsync(socket, dialer, peer, certificate, network, token);
+                }
             }
-            catch (Exception error) when (error is IOException or WebSocketException or AuthenticationException or OperationCanceledException)
+            catch (Exception error) when (error is IOException or WebSocketException or AuthenticationException
+                or OperationCanceledException or SocketException or CryptographicException or FormatException)
             {
                 logger.LogDebug(error, "个人私网到 {Peer} 的连接已断开", peer.Id);
             }
             await Task.Delay(TimeSpan.FromMilliseconds(Random.Shared.Next(750, 1500)), token);
+        }
+    }
+
+    internal async Task RunCloudDirectLinkAsync(ClientWebSocket socket, bool dialer, PeerNetworkEntry peer,
+        X509Certificate2 certificate, PeerNetwork network, PeerUdpHub hub, SuiDaoServer server,
+        string[] stunServers, CancellationToken token)
+    {
+        if (peer.CertificateFingerprint is not { } fingerprint)
+            throw new IOException("对端组网成员缺少设备证书指纹");
+
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(token);
+        using var signalling = new PeerWebSocket(socket);
+        var control = new PeerDirectControl(dialer);
+        var signals = signalling.RunAsync(control.Receive, lifetime.Token);
+        var directLink = EstablishAsync();
+        try { await await Task.WhenAny(signals, directLink); }
+        finally
+        {
+            lifetime.Cancel();
+            await Task.WhenAll(signals, directLink).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        }
+
+        async Task EstablishAsync()
+        {
+            using var start = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+            start.CancelAfter(TimeSpan.FromSeconds(5));
+            if (dialer)
+                await RunAttemptAsync(control.Start());
+            else
+                await foreach (var attempt in control.ReadAttemptsAsync(start.Token))
+                {
+                    await RunAttemptAsync(attempt);
+                    break;
+                }
+        }
+
+        async Task RunAttemptAsync(PeerDirectControl.Attempt attempt)
+        {
+            var diagnostic = new PeerAttemptLog(logger, "UDP", PeerProtocol.MeshService, dialer, 1, attempt.Generation);
+            var authentication = new PeerUdpAuthentication(certificate, fingerprint, IPAddress.Parse(peer.Ip));
+            await PeerUdpConnection.RunAsync(hub, attempt, signalling, stunServers, [server], gateway, dialer,
+                diagnostic, async (pipe, wire) =>
+                {
+                    using var link = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+                    var traffic = RunCloudMuxAsync(pipe, dialer, peer, network, link.Token);
+                    try { await await Task.WhenAny(traffic, wire); }
+                    finally
+                    {
+                        link.Cancel();
+                        await traffic.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+                    }
+                }, lifetime.Token, lifetime.Token, authentication,
+                _ => logger.LogInformation("个人私网到 {Peer} 使用 UDP 直连", peer.Id));
         }
     }
 
@@ -623,6 +698,13 @@ internal sealed class PeerClient(IOptionsMonitor<DefaultClientConfig> options, I
 
         var transport = new TlsDuplexPipe(PipeReader.Create(tls, new StreamPipeReaderOptions(leaveOpen: true)),
             PipeWriter.Create(tls, new StreamPipeWriterOptions(leaveOpen: true)));
+        logger.LogInformation("个人私网到 {Peer} 使用 WSS 中继", peer.Id);
+        await RunCloudMuxAsync(transport, dialer, peer, network, token);
+    }
+
+    private async Task RunCloudMuxAsync(IDuplexPipe transport, bool dialer, PeerNetworkEntry peer,
+        PeerNetwork network, CancellationToken token)
+    {
         await using var mux = new MuxSession(transport, isServer: dialer, logger, dialer ? null : async (stream, target) =>
         {
             await using var incoming = stream;
@@ -670,7 +752,7 @@ internal sealed class PeerClient(IOptionsMonitor<DefaultClientConfig> options, I
                     if (mode is "direct" or "relay")
                     {
                         sessions.RemoveWhere(task => task.IsCompleted);
-                        sessions.Add(RunIpSessionAsync(socket, network, config.P2P, direct, index, token));
+                        sessions.Add(RunIpSessionAsync(socket, network, config.P2P, mode == "direct", index, token));
                         transferred = true;
                         continue;
                     }
@@ -714,7 +796,7 @@ internal sealed class PeerClient(IOptionsMonitor<DefaultClientConfig> options, I
             MuxStream? stream = null;
             try
             {
-                stream = await OpenVisitorStreamAsync(path, network.NewTarget(), logConnectionPath, token);
+                stream = await OpenVisitorStreamAsync(path, network.NewTarget(), logConnectionPath, token, preferDirect: true);
                 if (stream != null)
                     await network.ServeAsync(peerId, stream, token);
             }
@@ -865,7 +947,7 @@ internal sealed class PeerClient(IOptionsMonitor<DefaultClientConfig> options, I
             if (visitors != null)
                 socket.Options.SetRequestHeader(mesh ? PeerProtocol.MeshVisitorsHeader : PeerProtocol.Visitors, string.Join(',', visitors));
             if (direct)
-                socket.Options.SetRequestHeader(PeerProtocol.Direct, PeerProtocol.DirectVersion);
+                socket.Options.SetRequestHeader(mesh ? PeerProtocol.MeshDirectHeader : PeerProtocol.Direct, PeerProtocol.DirectVersion);
 
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
             timeout.CancelAfter(TimeSpan.FromSeconds(5));
@@ -895,7 +977,7 @@ internal sealed class PeerClient(IOptionsMonitor<DefaultClientConfig> options, I
                 udpControl?.Receive(message);
         }, lifetime.Token);
         var relayMux = relay.RunAsync();
-        path?.SetRelay(index, relay);
+        path?.SetRelay(index, relay, probing: udpControl != null || tcpControl != null);
         logger.LogInformation("P2P WSS 中继已就绪");
         var udpMux = udpControl == null ? Task.CompletedTask
             : MaintainDirectAsync(udpControl, transport, options, serviceName, service, network, path, index, false,
@@ -1070,11 +1152,12 @@ internal sealed class PeerClient(IOptionsMonitor<DefaultClientConfig> options, I
 
     /// <summary>按 UDP 直连 → TCP/TLS 直连 → WSS 中继的顺序开一条流；一条都开不出时返回 null。</summary>
     private async Task<MuxStream?> OpenVisitorStreamAsync(PeerPath path, SwapRequest target,
-        bool logConnectionPath, CancellationToken token)
+        bool logConnectionPath, CancellationToken token, bool preferDirect = false)
     {
+        var routes = preferDirect ? await path.GetAsync(token, preferDirect: true) : null;
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
         timeout.CancelAfter(TimeSpan.FromSeconds(5));
-        var routes = await path.GetAsync(timeout.Token);
+        routes ??= await path.GetAsync(timeout.Token);
         for (var i = 0; i < routes.Length; i++)
         {
             var route = routes[i];
@@ -1091,7 +1174,7 @@ internal sealed class PeerClient(IOptionsMonitor<DefaultClientConfig> options, I
             }
 
             logger.Log(logConnectionPath ? LogLevel.Information : LogLevel.Debug,
-                "P2P TCP 连接使用 {Path}", route.Transport);
+                preferDirect ? "P2P L3 通道使用 {Path}" : "P2P TCP 连接使用 {Path}", route.Transport);
             return stream;
         }
 
@@ -1146,55 +1229,72 @@ internal sealed class PeerClient(IOptionsMonitor<DefaultClientConfig> options, I
         private readonly MuxSession?[] relays = new MuxSession?[count];
         private readonly MuxSession?[] direct = new MuxSession?[count];
         private readonly MuxSession?[] tcpDirect = new MuxSession?[count];
-        private TaskCompletionSource ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly long[] probeUntil = new long[count];
+        private TaskCompletionSource changed = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        internal void SetRelay(int index, MuxSession? session)
+        internal void SetRelay(int index, MuxSession? session, bool probing = false)
         {
             lock (gate)
             {
                 relays[index] = session;
+                // UDP 打洞最长 12 秒，给 L3 长连接留出一轮探测时间。
+                probeUntil[index] = probing ? Environment.TickCount64 + 12_000 : 0;
                 if (session == null)
                 {
                     direct[index] = null;
                     tcpDirect[index] = null;
-                    if (ready.Task.IsCompleted && !relays.Any(IsOpen))
-                        ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
                 }
-                else
-                    ready.TrySetResult();
+                SignalChange();
             }
         }
 
         internal void SetDirect(int index, bool useTcp, MuxSession? session)
         {
             lock (gate)
+            {
                 (useTcp ? tcpDirect : direct)[index] = IsOpen(relays[index]) ? session : null;
+                if (session != null)
+                    probeUntil[index] = 0;
+                SignalChange();
+            }
         }
 
-        internal async Task<(MuxSession Session, string Transport)[]> GetAsync(CancellationToken token)
+        internal async Task<(MuxSession Session, string Transport)[]> GetAsync(CancellationToken token, bool preferDirect = false)
         {
             while (true)
             {
                 Task waiting;
+                long delay = 0;
                 lock (gate)
                 {
                     if (relays.Any(IsOpen))
                     {
+                        if (preferDirect && !direct.Any(IsOpen) && !tcpDirect.Any(IsOpen))
+                            delay = Enumerable.Range(0, relays.Length).Where(i => IsOpen(relays[i]))
+                                .Select(i => probeUntil[i]).DefaultIfEmpty(0).Max() - Environment.TickCount64;
                         var routes = direct.Select(session => (Session: session, Transport: "UDP 直连"))
                             .Concat(tcpDirect.Select(session => (Session: session, Transport: "TCP/TLS 直连")))
                             .Concat(relays.Select(session => (Session: session, Transport: "WSS")))
                             .Where(route => IsOpen(route.Session))
                             .Select(route => (route.Session!, route.Transport)).ToArray();
-                        if (routes.Length != 0)
+                        if (delay <= 0 && routes.Length != 0)
                             return routes;
                     }
 
-                    if (ready.Task.IsCompleted)
-                        ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
-                    waiting = ready.Task;
+                    waiting = changed.Task;
                 }
-                await waiting.WaitAsync(token);
+                try
+                {
+                    await waiting.WaitAsync(delay > 0 ? TimeSpan.FromMilliseconds(delay) : Timeout.InfiniteTimeSpan, token);
+                }
+                catch (TimeoutException) { }
             }
+        }
+
+        private void SignalChange()
+        {
+            changed.TrySetResult();
+            changed = new(TaskCreationOptions.RunContinuationsAsynchronously);
         }
 
         private static bool IsOpen(MuxSession? session) => session is { IsClosed: false };

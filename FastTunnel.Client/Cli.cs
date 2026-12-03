@@ -73,9 +73,10 @@ internal static class Cli
         "mesh" => Print(() =>
         {
             Console.WriteLine("先在各台设备运行 login 登录同一账号，然后运行 mesh。");
-            Console.WriteLine("支持 Windows 和 Linux，需要创建虚拟网卡的权限。按 Ctrl+C 退出。");
+            Console.WriteLine("支持 Windows、Linux 和 macOS，需要创建虚拟网卡的权限。按 Ctrl+C 退出。");
             Console.WriteLine("Windows：在管理员 PowerShell 里运行 .\\ftc mesh。");
             Console.WriteLine("Linux：sudo env XDG_DATA_HOME=\"${XDG_DATA_HOME:-$HOME/.local/share}\" ./ftc mesh");
+            Console.WriteLine("macOS：先运行 sudo -H ./ftc login，再运行 sudo -H ./ftc mesh。");
         }),
         "start" => Print(() =>
         {

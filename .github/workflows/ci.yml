@@ -18,7 +18,7 @@ env:
 
 jobs:
   desktop:
-    name: desktop-win-x64
+    name: desktop
     uses: ./.github/workflows/desktop.yml
 
   test:

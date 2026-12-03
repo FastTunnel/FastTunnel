@@ -37,7 +37,10 @@ internal sealed class PeerBroker
         var mesh = cloudPort || service == PeerProtocol.MeshService;
         var provider = context.Request.Headers[mesh ? PeerProtocol.MeshProviderHeader : PeerProtocol.Provider].ToString();
         var visitors = context.Request.Headers[mesh ? PeerProtocol.MeshVisitorsHeader : PeerProtocol.Visitors].ToString();
-        var direct = cloudPort ? PeerProtocol.DirectVersion : mesh ? string.Empty : context.Request.Headers[PeerProtocol.Direct].ToString();
+        var direct = cloudPort ? PeerProtocol.DirectVersion
+            : context.Request.Headers[mesh ? PeerProtocol.MeshDirectHeader : PeerProtocol.Direct].ToString();
+        if (service == PeerProtocol.MeshService && direct != PeerProtocol.DirectVersion)
+            direct = string.Empty;
         if (!PeerProtocol.IsName(service) || !PeerProtocol.IsName(credential.Id)
             || (provider.Length == 0 ? visitors.Length > 4096 : !PeerProtocol.IsName(provider) || visitors.Length != 0))
         {
@@ -199,8 +202,9 @@ internal sealed class PeerBroker
 
             using var providerWrite = new SemaphoreSlim(1);
             using var visitorWrite = new SemaphoreSlim(1);
-            var uplink = CopyAsync(visitor, slot.Socket, providerWrite, session.Token, signalsOnly: cloudPort);
-            var downlink = CopyAsync(slot.Socket, visitor, visitorWrite, session.Token, slot, signalsOnly: cloudPort);
+            var signalsOnly = cloudPort || (key.Item2 == PeerProtocol.MeshService && paired == "direct");
+            var uplink = CopyAsync(visitor, slot.Socket, providerWrite, session.Token, signalsOnly: signalsOnly);
+            var downlink = CopyAsync(slot.Socket, visitor, visitorWrite, session.Token, slot, signalsOnly: signalsOnly);
             var authorization = MonitorAsync(slot.Credential, credential, key.Item2, authorized, granted, session.Token);
             try
             {

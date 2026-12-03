@@ -242,7 +242,7 @@ public sealed class IdentityOptionsSection
     /// <summary>浏览器批准流程的挑战有效期。CLI 登录等待用户操作，给 5 分钟。</summary>
     public int ChallengeMinutes { get; set; } = 5;
 
-    public int MinPasswordLength { get; set; } = 12;
+    public int MinPasswordLength { get; set; } = 6;
 
     public int MaxFailedLogins { get; set; } = 8;
 

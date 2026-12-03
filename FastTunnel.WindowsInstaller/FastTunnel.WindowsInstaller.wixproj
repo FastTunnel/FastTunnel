@@ -3,9 +3,9 @@
     <OutputType>Package</OutputType>
     <Cultures>zh-CN</Cultures>
     <InstallerPlatform>x64</InstallerPlatform>
-    <MsiVersion>3.10.15</MsiVersion>
+    <MsiVersion>3.10.16</MsiVersion>
     <OutputName>FastTunnel-Setup-win-x64</OutputName>
-    <DefineConstants>DesktopPayload=$(DesktopPayload);ServicePayload=$(ServicePayload);MsiVersion=$(MsiVersion);LicenseRtf=$(LicenseRtf);DesktopIcon=$(MSBuildThisFileDirectory)..\FastTunnel.Desktop\Assets\FastTunnel.ico</DefineConstants>
+    <DefineConstants>DesktopPayload=$(DesktopPayload);ServicePayload=$(ServicePayload);MsiVersion=$(MsiVersion);LicenseRtf=$(LicenseRtf);DesktopIcon=$(MSBuildThisFileDirectory)..\FastTunnel.Desktop\Assets\FastTunnel.ico;ShortcutIcon=$(ShortcutIcon)</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="WixToolset.UI.wixext" Version="6.0.2" />

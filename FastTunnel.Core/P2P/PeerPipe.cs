@@ -3,10 +3,10 @@ using System.Net.WebSockets;
 
 namespace FastTunnel.Core.P2P;
 
-internal sealed class PeerPipe : IDuplexPipe
+internal sealed class PeerPipe(PipeOptions? options = null) : IDuplexPipe
 {
-    internal Pipe Inbound { get; } = new();
-    internal Pipe Outbound { get; } = new();
+    internal Pipe Inbound { get; } = new(options ?? PipeOptions.Default);
+    internal Pipe Outbound { get; } = new(options ?? PipeOptions.Default);
     public PipeReader Input => Inbound.Reader;
     public PipeWriter Output => Outbound.Writer;
 

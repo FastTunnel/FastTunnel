@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Net.Sockets;
+using System.Net.WebSockets;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Threading.Channels;
@@ -57,9 +58,11 @@ public class PeerNetworkPumpTests
         Assert.Empty(await visitor.ListAsync(token));
 
         using var sharing = CancellationTokenSource.CreateLinkedTokenSource(token);
+        using var resharing = CancellationTokenSource.CreateLinkedTokenSource(token);
         using var connecting = CancellationTokenSource.CreateLinkedTokenSource(token);
         var registered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var publication = provider.PublishAsync(port, online => { if (online) registered.TrySetResult(); }, sharing.Token);
+        Task republication = Task.CompletedTask;
         Task connection = Task.CompletedTask;
         try
         {
@@ -71,6 +74,8 @@ public class PeerNetworkPumpTests
             await Assert.ThrowsAsync<IOException>(() => outsider.ConnectAsync(entry, _ => Assert.Fail("Cross-account direct path"), token));
 
             var established = new TaskCompletionSource<CloudPeerConnection>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var reestablished = new TaskCompletionSource<CloudPeerConnection>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var retry = new TaskCompletionSource<IPEndPoint>(TaskCreationOptions.RunContinuationsAsynchronously);
             var reservation = new TcpListener(IPAddress.Loopback, 0);
             reservation.Start();
             var visitorPort = ((IPEndPoint)reservation.LocalEndpoint).Port;
@@ -84,10 +89,14 @@ public class PeerNetworkPumpTests
                 reservation.Stop();
             }
 
-            connection = visitor.ConnectAsync(entry, visitorPort, result => established.TrySetResult(result), connecting.Token);
+            connection = visitor.ConnectAsync(entry, 0, connected =>
+            {
+                if (!established.TrySetResult(connected))
+                    reestablished.TrySetResult(connected);
+            }, (address, _) => retry.TrySetResult(address), connecting.Token);
             var result = await established.Task.WaitAsync(token);
             Assert.True(IPAddress.IsLoopback(result.LocalAddress.Address));
-            Assert.Equal(visitorPort, result.LocalAddress.Port);
+            Assert.NotEqual(0, result.LocalAddress.Port);
             Assert.NotEqual(0, result.RemoteUdpAddress.Port);
             using var local = new TcpClient();
             await local.ConnectAsync(result.LocalAddress, token);
@@ -103,25 +112,33 @@ public class PeerNetworkPumpTests
 
             sharing.Cancel();
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => publication);
-            for (var attempt = 0; attempt < 50; attempt++)
-            {
-                if ((await visitor.ListAsync(token)).Length == 0)
-                    return;
-                await Task.Delay(50, token);
-            }
-            Assert.Fail("Unshared port remained discoverable");
+            Assert.Empty(await visitor.ListAsync(token));
+            Assert.Equal(result.LocalAddress, await retry.Task.WaitAsync(token));
+
+            using var reconnected = new TcpClient();
+            await reconnected.ConnectAsync(result.LocalAddress, token);
+            republication = provider.PublishAsync(port, _ => { }, resharing.Token);
+            Assert.Equal(result.LocalAddress, (await reestablished.Task.WaitAsync(token)).LocalAddress);
+            using var upstreamAfterRetry = await target.AcceptTcpClientAsync(token);
+            await reconnected.GetStream().WriteAsync(sent, token);
+            await upstreamAfterRetry.GetStream().ReadExactlyAsync(received, token);
+            Assert.Equal(sent, received);
         }
         finally
         {
             sharing.Cancel();
+            resharing.Cancel();
             connecting.Cancel();
-            await Task.WhenAll(publication, connection).WaitAsync(Timeout)
+            await Task.WhenAll(publication, republication, connection).WaitAsync(Timeout)
                 .ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
         }
     }
 
-    [Fact]
-    public async Task CloudAgentsAutomaticallyExchangePacketsWithTheSameAccountOverTheRelay()
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    public async Task CloudAgentsExchangePacketsOverDirectUdpOrRelay(bool direct, bool interruptDirect)
     {
         const string first = "mesh-000001";
         const string second = "mesh-000002";
@@ -145,23 +162,33 @@ public class PeerNetworkPumpTests
         Assert.Equal(HttpStatusCode.Forbidden, legacy.StatusCode);
 
         using var peer = new PeerClient(new TestOptionsMonitor<DefaultClientConfig>(new()), NullLogger<PeerClient>.Instance);
-        using var provider = await peer.ConnectAsync(server.Node(), secondToken, PeerProtocol.MeshService, null, [first, outsider], false, token);
-        using (var untrusted = await peer.ConnectAsync(server.Node(), outsiderToken, PeerProtocol.MeshService, second, null, false, token))
+        using var provider = await peer.ConnectAsync(server.Node(), secondToken, PeerProtocol.MeshService, null, [first, outsider], true, token);
+        using (var untrusted = await peer.ConnectAsync(server.Node(), outsiderToken, PeerProtocol.MeshService, second, null, true, token))
             Assert.Null(await PeerProtocol.ReceiveTextAsync(untrusted, token));
-        using var visitor = await peer.ConnectAsync(server.Node(), firstToken, PeerProtocol.MeshService, second, null, false, token);
-        Assert.Equal("relay", await PeerProtocol.ReceiveTextAsync(visitor, token));
-        Assert.Equal("relay", await PeerProtocol.ReceiveTextAsync(provider, token));
-
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(token);
         await using var left = new FakeTun();
         await using var right = new FakeTun();
         await using var a = new PeerNetwork(roster1, left, NullLogger.Instance);
         await using var b = new PeerNetwork(roster2, right, NullLogger.Instance);
-        var work = Task.WhenAll(a.RunAsync(lifetime.Token), b.RunAsync(lifetime.Token),
-            peer.RunCloudLinkAsync(visitor, true, roster1.Peers[1], firstCert, a, lifetime.Token),
-            peer.RunCloudLinkAsync(provider, false, roster2.Peers[0], secondCert, b, lifetime.Token));
+        await using var leftUdp = direct || interruptDirect ? new PeerUdpHub(0) : null;
+        await using var rightUdp = direct ? new PeerUdpHub(0) : null;
+        using var visitor = interruptDirect ? null : await peer.ConnectAsync(server.Node(), firstToken,
+            PeerProtocol.MeshService, second, null, direct, token);
+        var diallerLink = visitor is null
+            ? peer.MaintainCloudLinkAsync(new DefaultClientConfig { Token = firstToken }, server.Node(),
+                roster1.Peers[1], firstCert, a, leftUdp, lifetime.Token)
+            : Task.CompletedTask;
+        var work = diallerLink;
         try
         {
+            var mode = direct || interruptDirect ? "direct" : "relay";
+            Assert.Equal(mode, await PeerProtocol.ReceiveTextAsync(provider, token));
+            if (visitor is not null)
+            {
+                Assert.Equal(mode, await PeerProtocol.ReceiveTextAsync(visitor, token));
+                diallerLink = RunLinkAsync(visitor, true, roster1.Peers[1], firstCert, a, leftUdp);
+            }
+            work = Task.WhenAll(a.RunAsync(lifetime.Token), b.RunAsync(lifetime.Token), diallerLink, RunProviderAsync());
             Assert.True(await PumpFixture.WaitUntilAsync(() => a.HasChannel(second) && b.HasChannel(first)));
             var outbound = TestPackets.Ipv4(PeerIpPacket.ProtocolUdp, a.VirtualIp, b.VirtualIp, [0x04, 0xb0, 0x00, 0x35]);
             var inbound = TestPackets.Ipv4(PeerIpPacket.ProtocolTcp, b.VirtualIp, a.VirtualIp, [0x00, 0x35, 0x04, 0xb0]);
@@ -175,6 +202,26 @@ public class PeerNetworkPumpTests
             lifetime.Cancel();
             await work.WaitAsync(Timeout).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
         }
+
+        async Task RunProviderAsync()
+        {
+            if (!interruptDirect)
+            {
+                await RunLinkAsync(provider, false, roster2.Peers[0], secondCert, b, rightUdp);
+                return;
+            }
+
+            await provider.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, null, lifetime.Token);
+            using var replacement = await peer.ConnectAsync(server.Node(), secondToken, PeerProtocol.MeshService,
+                null, [first], true, lifetime.Token);
+            Assert.Equal("relay", await PeerProtocol.ReceiveTextAsync(replacement, lifetime.Token));
+            await RunLinkAsync(replacement, false, roster2.Peers[0], secondCert, b, null);
+        }
+
+        Task RunLinkAsync(ClientWebSocket socket, bool dialer, PeerNetworkEntry entry, X509Certificate2 certificate,
+            PeerNetwork network, PeerUdpHub? udp) => udp is null
+            ? peer.RunCloudLinkAsync(socket, dialer, entry, certificate, network, lifetime.Token)
+            : peer.RunCloudDirectLinkAsync(socket, dialer, entry, certificate, network, udp, server.Node(), [], lifetime.Token);
 
         async Task<PeerNetworkRoster> FetchRosterAsync(string credential)
         {

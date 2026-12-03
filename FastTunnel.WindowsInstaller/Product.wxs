@@ -8,6 +8,7 @@
     <Property Id="WIXUI_EXITDIALOGOPTIONALTEXT" Value="安装完成后，可从开始菜单打开 FastTunnel。" />
     <Property Id="MSIDEPLOYMENTCOMPLIANT" Value="1" />
     <Icon Id="FastTunnel.ico" SourceFile="$(var.DesktopIcon)" />
+    <Icon Id="FastTunnelShortcut.exe" SourceFile="$(var.ShortcutIcon)" />
     <Property Id="ARPPRODUCTICON" Value="FastTunnel.ico" />
 
     <Property Id="EXISTING_MESH_OWNER">
@@ -48,7 +49,8 @@
           <Component Id="DesktopApplication" Guid="5232C192-E5DA-4AE5-B502-C2BD1C5539A9">
             <File Id="DesktopExe" Source="$(var.DesktopPayload)\FastTunnel.Desktop.exe" KeyPath="yes" />
             <Shortcut Id="StartMenuShortcut" Directory="ProgramMenuFolder" Name="FastTunnel"
-                      WorkingDirectory="FASTTUNNELDESKTOPDIR" Advertise="yes" />
+                      WorkingDirectory="FASTTUNNELDESKTOPDIR" Advertise="yes"
+                      Icon="FastTunnelShortcut.exe" IconIndex="0" />
           </Component>
         </Directory>
         <Directory Id="ServiceFolder" Name="Service">

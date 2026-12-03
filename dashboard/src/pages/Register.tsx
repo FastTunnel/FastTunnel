@@ -18,8 +18,8 @@ import { useBrowserTitle } from '../components/ui'
  * 控制面对注册/重发统一返回防枚举文案，页面原样展示接口给的 message，不额外声称邮件已送达。
  */
 
-/** 密码口径对齐控制面 Program.cs 的 Identity 配置：默认最短 12、要求大小写与数字、不要求特殊字符。 */
-const PASSWORD_RULES = '密码至少 12 个字符，需包含大写、小写字母和数字（不要求特殊字符）。'
+/** 密码口径对齐控制面 Program.cs 的 Identity 配置：默认最短 6、要求小写与数字、不要求大写与特殊字符。 */
+const PASSWORD_RULES = '密码至少 6 个字符，需包含小写字母和数字（不要求大写与特殊字符）。'
 
 function errorText(reason: unknown): string {
   if (reason instanceof ControlError) {

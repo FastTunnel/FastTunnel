@@ -7,11 +7,19 @@ namespace FastTunnel.Core.P2P;
 public static class CloudDeviceFiles
 {
     public static X509Certificate2 OpenCertificate(string directory) =>
-        OpenCertificate(directory, OperatingSystem.IsWindows() ? X509KeyStorageFlags.UserKeySet : X509KeyStorageFlags.EphemeralKeySet);
+        OpenCertificate(directory, OperatingSystem.IsWindows() ? X509KeyStorageFlags.UserKeySet : SigningStorage);
 
-    /// <summary>Loads the existing device identity for signing without importing a key into the user key store.</summary>
+    /// <summary>Loads the device identity for signing without persisting it in the user key store.</summary>
     public static X509Certificate2 OpenSigningCertificate(string directory) =>
-        OpenCertificate(directory, X509KeyStorageFlags.EphemeralKeySet);
+        OpenCertificate(directory, SigningStorage);
+
+    /// <summary>Loads a device identity received from the desktop without persisting it in the user key store.</summary>
+    public static X509Certificate2 LoadSigningCertificate(ReadOnlySpan<byte> pkcs12) =>
+        X509CertificateLoader.LoadPkcs12(pkcs12, ReadOnlySpan<char>.Empty, SigningStorage);
+
+    // macOS uses a temporary keychain for DefaultKeySet and rejects EphemeralKeySet when loading PKCS#12.
+    private static X509KeyStorageFlags SigningStorage => OperatingSystem.IsMacOS()
+        ? X509KeyStorageFlags.DefaultKeySet : X509KeyStorageFlags.EphemeralKeySet;
 
     private static X509Certificate2 OpenCertificate(string directory, X509KeyStorageFlags storage)
     {

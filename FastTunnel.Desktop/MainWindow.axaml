@@ -738,11 +738,15 @@
                   <WrapPanel Orientation="Horizontal">
                     <ToggleSwitch x:Name="NodePeerSwitch" Content="入网 P2P" IsCheckedChanged="PrivateOptionsChanged" Margin="0,0,18,0" />
                     <ToggleSwitch x:Name="NodeL3Switch" Content="自托管 L3" IsCheckedChanged="PrivateOptionsChanged" />
+                    <TextBlock x:Name="NodeMeshStatus" Classes="hint" IsVisible="False" />
+                    <Button x:Name="NodeMeshPermissionButton" Classes="action" Click="GrantUnixMeshPermission" Content="授权创建虚拟网卡" IsVisible="False" />
                   </WrapPanel>
                   <TextBlock Text="配置文件" Classes="sectionTitle" Margin="0,6,0,0" />
                   <Button x:Name="OpenConfigButton" Classes="action" Click="OpenConfig" Content="选择文件…" />
                   <ToggleSwitch x:Name="ConfigSwitch" Content="运行配置文件" IsCheckedChanged="ConfigChanged" />
                   <TextBlock x:Name="ConfigStatus" Classes="hint" />
+                  <TextBlock x:Name="ConfigMeshStatus" Classes="hint" IsVisible="False" />
+                  <Button x:Name="ConfigMeshPermissionButton" Classes="action" Click="GrantUnixMeshPermission" Content="授权创建虚拟网卡" IsVisible="False" />
                   <TextBlock Classes="hint" Text="运行 INI 或 JSON 配置中的公网映射、自托管 P2P、SOCKS5 或虚拟网卡选项。" />
                 </StackPanel>
               </Border>

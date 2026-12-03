@@ -108,6 +108,7 @@ public sealed partial class MainWindow : Window
     /// </summary>
     private async void OnWindowOpened(object? sender, EventArgs e)
     {
+        Opened -= OnWindowOpened;
         MatchNativeTitleBarColors();
         if (TryRestoreL3WithElevation())
             return;
@@ -269,6 +270,8 @@ public sealed partial class MainWindow : Window
         }
         RebuildRows();
         UpdateControls();
+        if (UnixMeshProcess.IsSupported)
+            ApplyUnixMesh();
         ReconcileSession();
     }
 
@@ -459,6 +462,7 @@ public sealed partial class MainWindow : Window
         AvatarSignOutButton.IsEnabled = !closing && !signingOut;
         AvatarSecurityButton.IsVisible = signedIn;
         MeshPermissionButton.IsEnabled = !closing && !pairing;
+        NodeMeshPermissionButton.IsEnabled = ConfigMeshPermissionButton.IsEnabled = !closing && !nodeBusy;
         AccountHint.Text = signedIn ? savedAccount ?? "已登录" : "未登录";
         AccountMenuCaption.Text = signedIn ? "FastTunnel 工作空间" : "登录后可发现同账号设备";
         var hasAvatarInitial = signedIn && !string.IsNullOrWhiteSpace(savedAccount);
@@ -683,7 +687,7 @@ public sealed partial class MainWindow : Window
         if (preferences.CloudPeer && token is not null && peerPorts is null)
             StartPeerPorts(token);
 
-        if (restart || !preferences.CloudL3 || token is null)
+        if (!UnixMeshProcess.IsSupported && (restart || !preferences.CloudL3 || token is null))
         {
             meshLifetime?.Cancel();
             meshLifetime = null;
@@ -701,6 +705,11 @@ public sealed partial class MainWindow : Window
             PeerListStatus.Text = "登录后显示共享端口。";
         }
         SharePeerButton.IsEnabled = peerPorts is not null;
+        if (UnixMeshProcess.IsSupported)
+        {
+            ApplyUnixMesh();
+            return;
+        }
         if (installedMesh)
         {
             ApplyInstalledMesh();
@@ -808,12 +817,13 @@ public sealed partial class MainWindow : Window
         savedToken = null;
         pairingLoop?.Cancel();
         signInUrl = null;
-        var disableConfig = preferences.ConfigEnabled && (sessionUsesAccount || configMeshToken == token);
+        var disableConfig = preferences.ConfigEnabled && (sessionUsesAccount || configMeshToken == token || unixConfigMesh?.Token == token);
         if (disableConfig)
         {
             configNeedsL3 = false;
             configMeshServer = null;
             configMeshToken = null;
+            unixConfigMesh = null;
         }
         if (sessionUsesAccount)
         {
@@ -863,7 +873,13 @@ public sealed partial class MainWindow : Window
         return !new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator);
     }
 
-    private void GrantMeshPermission(object? sender, RoutedEventArgs e) => RelaunchForMesh();
+    private void GrantMeshPermission(object? sender, RoutedEventArgs e)
+    {
+        if (UnixMeshProcess.IsSupported)
+            GrantUnixMeshPermission(sender, e);
+        else
+            RelaunchForMesh();
+    }
 
     private bool RelaunchForMesh()
     {
@@ -938,7 +954,8 @@ public sealed partial class MainWindow : Window
         }
         var server = SelfHosted ? node?.ToServer() : agent;
         var token = SelfHosted ? node?.Token : savedToken;
-        if (drafts.Length == 0 && (!SelfHosted || !preferences.NodePeer && (!preferences.NodeL3 || CanElevateMesh() || installedMesh)))
+        var inProcessL3 = SelfHosted && preferences.NodeL3 && !installedMesh && !UnixMeshProcess.IsSupported && !CanElevateMesh();
+        if (drafts.Length == 0 && (!SelfHosted || !preferences.NodePeer && !inProcessL3))
         {
             SetStatus("未启动", "开启隧道后将在这里显示公网地址。");
             return;
@@ -959,7 +976,7 @@ public sealed partial class MainWindow : Window
             P2P = new PeerOptions
             {
                 Enrolled = selfHosted && preferences.NodePeer && node?.DeviceId is not null,
-                EnableL3 = selfHosted && preferences.NodeL3 && !installedMesh && !CanElevateMesh(),
+                EnableL3 = inProcessL3,
             },
             Webs = drafts.Where(draft => draft.Protocol == "HTTP").Select(draft =>
             {

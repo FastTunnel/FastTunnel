@@ -20,6 +20,7 @@ internal sealed class PeerUdpHub : IAsyncDisposable
     internal PeerUdpHub(int port)
     {
         udp = NetUtil.BindUdp(IPAddress.IPv6Any, port);
+        udp.Client.ReceiveBufferSize = Math.Max(udp.Client.ReceiveBufferSize, 512 * 1024);
         receiver = ReceiveAsync();
     }
 
@@ -52,7 +53,7 @@ internal sealed class PeerUdpHub : IAsyncDisposable
     internal ChannelReader<UdpReceiveResult> Register(Guid route)
     {
         var packets = Channel.CreateBounded<UdpReceiveResult>(
-            new BoundedChannelOptions(256) { FullMode = BoundedChannelFullMode.DropWrite, SingleReader = true });
+            new BoundedChannelOptions(512) { FullMode = BoundedChannelFullMode.DropWrite, SingleReader = true });
         if (!routes.TryAdd(route, packets))
             throw new InvalidOperationException("Duplicate P2P UDP route");
         return packets.Reader;

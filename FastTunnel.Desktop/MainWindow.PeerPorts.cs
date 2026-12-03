@@ -247,11 +247,12 @@ public sealed partial class MainWindow
         {
             try
             {
-                await state.Client.PublishAsync(port, online => Dispatcher.UIThread.Post(() =>
+                // Keep the provider's network continuations off Avalonia's dispatcher.
+                await Task.Run(() => state.Client.PublishAsync(port, online => Dispatcher.UIThread.Post(() =>
                 {
                     if (peerPorts == state && active == lifetime && !lifetime.IsCancellationRequested)
                         details.Text = online ? $"TCP {port} · 已共享给同账号设备" : $"TCP {port} · 正在重新注册…";
-                }), lifetime.Token);
+                }), lifetime.Token), lifetime.Token);
             }
             catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
             catch (Exception error) when (error is IOException or HttpRequestException or CryptographicException or WebSocketException)
@@ -334,18 +335,37 @@ public sealed partial class MainWindow
     private async Task RunPeerConnectionAsync(PeerPortsSession state, CloudPeerPort target, int localPort, CancellationTokenSource lifetime)
     {
         var message = "P2P 连接已结束。";
+        string? lastDisconnect = null;
+        var connectedPreviously = false;
         try
         {
-            await state.Client.ConnectAsync(target, localPort, connected => Dispatcher.UIThread.Post(() =>
+            // Only the status updates belong on the UI thread.
+            await Task.Run(() => state.Client.ConnectAsync(target, localPort, connected => Dispatcher.UIThread.Post(() =>
             {
                 if (peerPorts == state && ReferenceEquals(state.Connection, lifetime) && !lifetime.IsCancellationRequested)
                 {
+                    connectedPreviously = true;
                     state.Address = connected.LocalAddress.ToString();
                     PeerConnectionStatus.Text = $"连接已建立\n本机入口 {state.Address}\n"
                         + $"目标 {connected.Target.DeviceId} · TCP {connected.Target.Port}";
+                    if (lastDisconnect is not null)
+                        PeerConnectionStatus.Text += $"\n上次中断：{lastDisconnect}";
                     PeerCopyAddress.IsVisible = true;
                 }
-            }), lifetime.Token);
+            }), (address, reason) => Dispatcher.UIThread.Post(() =>
+            {
+                if (peerPorts == state && ReferenceEquals(state.Connection, lifetime) && !lifetime.IsCancellationRequested)
+                {
+                    if (connectedPreviously)
+                    {
+                        lastDisconnect = reason;
+                        connectedPreviously = false;
+                    }
+                    state.Address = address.ToString();
+                    PeerConnectionStatus.Text = $"{reason}\n正在重连 {target.DeviceId} · TCP {target.Port}\n本机入口 {state.Address}";
+                    PeerCopyAddress.IsVisible = true;
+                }
+            }), lifetime.Token), lifetime.Token);
         }
         catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
         catch (IOException error)

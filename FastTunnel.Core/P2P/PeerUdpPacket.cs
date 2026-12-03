@@ -9,6 +9,7 @@ internal sealed class PeerUdpPacket(ReadOnlySpan<byte> sendKey, ReadOnlySpan<byt
 {
     private const int Header = 24;
     private const int Tag = 16;
+    private const int ReplayWindow = 512;
     internal const int Overhead = Header + Tag + 9;
     internal const int MaxSize = 1200;
     internal const int MaxPayload = MaxSize - Overhead;
@@ -16,7 +17,8 @@ internal sealed class PeerUdpPacket(ReadOnlySpan<byte> sendKey, ReadOnlySpan<byt
     private readonly AesGcm receive = new(receiveKey, Tag);
     private long nextNonce;
     private ulong highest;
-    private ulong recent;
+    // Use nonce modulo the window to retain replay protection for reordered packets.
+    private readonly ulong[] recent = new ulong[ReplayWindow / 64];
 
     internal byte[] Write(PeerPacketType type, ulong sequence, ReadOnlySpan<byte> payload)
     {
@@ -49,7 +51,8 @@ internal sealed class PeerUdpPacket(ReadOnlySpan<byte> sendKey, ReadOnlySpan<byt
 
         var number = BinaryPrimitives.ReadUInt64BigEndian(packet[16..]);
         var behind = highest >= number ? highest - number : 0;
-        if (number == 0 || (highest >= number && (behind >= 64 || (recent & (1UL << (int)behind)) != 0)))
+        if (number == 0 || (highest >= number &&
+            (behind >= ReplayWindow || (recent[WordIndex(number)] & Bit(number)) != 0)))
             return false;
 
         Span<byte> nonce = stackalloc byte[12];
@@ -65,18 +68,26 @@ internal sealed class PeerUdpPacket(ReadOnlySpan<byte> sendKey, ReadOnlySpan<byt
         if (number > highest)
         {
             var shift = number - highest;
-            recent = shift >= 64 ? 1 : (recent << (int)shift) | 1;
+            if (shift >= ReplayWindow)
+                Array.Clear(recent);
+            else
+                for (ulong advance = 1; advance <= shift; advance++)
+                {
+                    var next = highest + advance;
+                    recent[WordIndex(next)] &= ~Bit(next);
+                }
             highest = number;
         }
-        else
-        {
-            recent |= 1UL << (int)behind;
-        }
+        recent[WordIndex(number)] |= Bit(number);
 
         type = (PeerPacketType)plaintext[0];
         sequence = BinaryPrimitives.ReadUInt64BigEndian(plaintext[1..]);
         return true;
     }
+
+    private static int WordIndex(ulong nonce) => (int)((nonce % ReplayWindow) / 64);
+
+    private static ulong Bit(ulong nonce) => 1UL << (int)(nonce % 64);
 
     public void Dispose()
     {

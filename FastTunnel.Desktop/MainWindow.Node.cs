@@ -76,6 +76,8 @@ public sealed partial class MainWindow
             NodeStatus.Text = DescribeNode(value);
             ConnectionMode.SelectedIndex = 1;
             UpdateControls();
+            if (UnixMeshProcess.IsSupported)
+                ApplyUnixMesh();
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
@@ -102,6 +104,8 @@ public sealed partial class MainWindow
             NodeAddress.Text = NodeFingerprint.Text = NodeToken.Text = EnrollmentCode.Text = "";
             NodeStatus.Text = "已清除本机节点凭据。";
             UpdateControls();
+            if (UnixMeshProcess.IsSupported)
+                ApplyUnixMesh();
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
@@ -228,6 +232,7 @@ public sealed partial class MainWindow
         configNeedsL3 = false;
         configMeshServer = null;
         configMeshToken = null;
+        unixConfigMesh = null;
         ApplyPrivateOptions();
         UpdateControls();
         UpdateConfigStatus();
@@ -239,8 +244,13 @@ public sealed partial class MainWindow
 
     private void StartSavedConfig()
     {
+        unixConfigMesh = null;
         if (preferences.ConfigPath is not { } path)
+        {
+            if (UnixMeshProcess.IsSupported)
+                ApplyUnixMesh();
             return;
+        }
         try
         {
             using var stream = File.OpenRead(path);
@@ -320,6 +330,15 @@ public sealed partial class MainWindow
                 ConfigStatus.Text = "配置文件没有可运行的隧道或 P2P 设置。";
                 return;
             }
+            if (UnixMeshProcess.IsSupported && config.P2P.EnableL3)
+            {
+                unixConfigMesh = UnixMeshTarget.From(UnixMeshSource.Config, config.Server, config.Token, config.P2P);
+                config.P2P.EnableL3 = false;
+                ConfigStatus.Text = $"使用配置文件 {fileName}。";
+                if (HasConfiguredChannels(config))
+                    StartSession(config);
+                return;
+            }
             if (installedMesh && config.P2P.EnableL3)
             {
                 if (!config.Server.UseTls || config.Server.AllowUntrustedCertificate)
@@ -353,6 +372,11 @@ public sealed partial class MainWindow
             or InvalidOperationException or ArgumentException or NotSupportedException)
         {
             ConfigStatus.Text = "无法读取配置，请检查路径、INI/JSON 格式、节点地址及令牌。";
+        }
+        finally
+        {
+            if (UnixMeshProcess.IsSupported)
+                ApplyUnixMesh();
         }
     }
 

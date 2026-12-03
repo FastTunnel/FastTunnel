@@ -55,6 +55,19 @@ try {
     finally { $service.Dispose() }
     $registration = Get-ItemProperty -LiteralPath $registryPath
     if (!(Test-Path -LiteralPath $registration.DesktopPath)) { throw 'Missing installed desktop application.' }
+    $servicePath = (Get-CimInstance Win32_Service -Filter "Name='$serviceName'").PathName.Trim('"')
+    $desktopVersion = (Get-Item -LiteralPath $registration.DesktopPath).VersionInfo.FileVersionRaw
+    $serviceVersion = (Get-Item -LiteralPath $servicePath).VersionInfo.FileVersionRaw
+    if ($serviceVersion -ne $desktopVersion) {
+        throw "Desktop version $desktopVersion does not match L3 service version $serviceVersion."
+    }
+    $shortcutPath = Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'FastTunnel.lnk'
+    if (!(Test-Path -LiteralPath $shortcutPath -PathType Leaf)) { throw 'Missing FastTunnel Start menu shortcut.' }
+    $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($shortcutPath)
+    $iconPath = $shortcut.IconLocation -replace ',\s*-?\d+$', ''
+    if (!$iconPath -or !(Test-Path -LiteralPath $iconPath -PathType Leaf)) {
+        throw 'Missing icon for the FastTunnel Start menu shortcut.'
+    }
     $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
     try {
         if ($identity.User.Value -ne 'S-1-5-18') {

@@ -7,14 +7,18 @@ using System.Threading.Channels;
 namespace FastTunnel.Core.P2P;
 
 // A bounded, cumulative-ACK byte stream for the existing MUX protocol.
-// Congestion limits grow after acknowledged batches and fall after loss.
+// Refill the send window as ACKs advance and retransmit the oldest unacknowledged packet after loss.
 internal sealed class PeerUdpTransport(PeerUdpHub hub, IPEndPoint endpoint, PeerUdpPacket codec,
     ChannelReader<UdpReceiveResult> incoming, bool visitor)
 {
-    private const int MaxWindow = 32;
+    private const int LegacyWindow = 32;
+    private const int ExtendedWindow = 192;
+    internal const int PipePauseThreshold = 384 * 1024;
+    private int sendLimit = LegacyWindow;
     private readonly Channel<ulong> acknowledgements = Channel.CreateBounded<ulong>(
-        new BoundedChannelOptions(MaxWindow) { FullMode = BoundedChannelFullMode.DropOldest, SingleReader = true, SingleWriter = true });
-    internal PeerPipe Pipe { get; } = new();
+        new BoundedChannelOptions(ExtendedWindow) { FullMode = BoundedChannelFullMode.DropOldest, SingleReader = true, SingleWriter = true });
+    internal PeerPipe Pipe { get; } = new(new PipeOptions(
+        pauseWriterThreshold: PipePauseThreshold, resumeWriterThreshold: PipePauseThreshold / 2, useSynchronizationContext: false));
 
     internal async Task RunAsync(CancellationToken token)
     {
@@ -23,6 +27,10 @@ internal sealed class PeerUdpTransport(PeerUdpHub hub, IPEndPoint endpoint, Peer
         var io = Pipe.RunAsync((writer, ct) => ReceiveAsync(writer, lifetime, ct), SendAsync, lifetime.Token);
         var ping = KeepAliveAsync(lifetime.Token);
         try { await await Task.WhenAny(io, ping); }
+        catch (OperationCanceledException error) when (!token.IsCancellationRequested && lifetime.IsCancellationRequested)
+        {
+            throw new IOException("UDP 直连 15 秒内未收到对端数据或保活响应。", error);
+        }
         finally
         {
             lifetime.Cancel();
@@ -35,18 +43,26 @@ internal sealed class PeerUdpTransport(PeerUdpHub hub, IPEndPoint endpoint, Peer
         var plaintext = new byte[PeerUdpPacket.MaxSize];
         var reordered = new Dictionary<ulong, byte[]>();
         ulong expected = 0;
+        Task<FlushResult>? pendingFlush = null;
         await foreach (var packet in incoming.ReadAllAsync(token))
         {
             if (!packet.RemoteEndPoint.Equals(endpoint)
                 || !codec.TryRead(packet.Buffer, plaintext, out var type, out var number))
                 continue;
             lifetime.CancelAfter(TimeSpan.FromSeconds(15));
+            if (pendingFlush is { IsCompleted: true })
+            {
+                var flush = await pendingFlush;
+                pendingFlush = null;
+                if (flush.IsCompleted || flush.IsCanceled)
+                    return;
+            }
 
             var size = packet.Buffer.Length - PeerUdpPacket.Overhead;
             switch (type)
             {
                 case PeerPacketType.Data when size > 0:
-                    if (number == expected)
+                    if (number == expected && pendingFlush is null)
                     {
                         writer.Write(plaintext.AsSpan(9, size));
                         expected++;
@@ -55,11 +71,10 @@ internal sealed class PeerUdpTransport(PeerUdpHub hub, IPEndPoint endpoint, Peer
                             writer.Write(data);
                             expected++;
                         }
-                        var flush = await writer.FlushAsync(token);
-                        if (flush.IsCompleted || flush.IsCanceled)
-                            return;
+                        // Backpressure pauses inbound data, but ACKs and keepalives must still be read.
+                        pendingFlush = writer.FlushAsync(token).AsTask();
                     }
-                    else if (number > expected && number - expected < MaxWindow && !reordered.ContainsKey(number))
+                    else if (number > expected && number - expected < ExtendedWindow && !reordered.ContainsKey(number))
                         reordered.Add(number, plaintext.AsSpan(9, size).ToArray());
                     await SendPacketAsync(PeerPacketType.Ack, expected, ReadOnlyMemory<byte>.Empty, token);
                     break;
@@ -67,7 +82,13 @@ internal sealed class PeerUdpTransport(PeerUdpHub hub, IPEndPoint endpoint, Peer
                     acknowledgements.Writer.TryWrite(number);
                     break;
                 case PeerPacketType.Ping when size == 0:
-                    await SendPacketAsync(PeerPacketType.Pong, 0, ReadOnlyMemory<byte>.Empty, token);
+                    if (number == ExtendedWindow)
+                        Volatile.Write(ref sendLimit, ExtendedWindow);
+                    await SendPacketAsync(PeerPacketType.Pong, number == ExtendedWindow ? number : 0, ReadOnlyMemory<byte>.Empty, token);
+                    break;
+                case PeerPacketType.Pong when size == 0 && number == ExtendedWindow:
+                    // Older peers reply with zero and keep using the legacy window.
+                    Volatile.Write(ref sendLimit, ExtendedWindow);
                     break;
             }
         }
@@ -77,6 +98,8 @@ internal sealed class PeerUdpTransport(PeerUdpHub hub, IPEndPoint endpoint, Peer
     {
         ulong sequence = 0;
         var window = 4;
+        var credit = 0;
+        var slowStartLimit = ExtendedWindow;
         var chunk = new byte[PeerUdpPacket.MaxPayload];
 
         while (true)
@@ -91,43 +114,74 @@ internal sealed class PeerUdpTransport(PeerUdpHub hub, IPEndPoint endpoint, Peer
 
                 if (!buffer.IsEmpty)
                 {
-                    var bytes = (int)Math.Min(buffer.Length, window * chunk.Length);
-                    var count = (bytes + chunk.Length - 1) / chunk.Length;
-                    var batch = buffer.Slice(0, bytes);
-                    var acked = 0;
+                    var count = (buffer.Length - 1) / chunk.Length + 1;
+                    long acked = 0;
+                    long sent = 0;
                     var retries = 0;
                     while (acked < count)
                     {
-                        var deadline = TimeSpan.FromMilliseconds(Math.Min(240 * (1 << retries), 2400));
-                        for (var i = acked; i < count; i++)
+                        var limit = Math.Min(count, acked + window);
+                        while (sent < limit)
                         {
-                            var offset = i * chunk.Length;
-                            var size = Math.Min(chunk.Length, bytes - offset);
-                            batch.Slice(offset, size).CopyTo(chunk);
-                            await SendPacketAsync(PeerPacketType.Data, sequence + (ulong)i, chunk.AsMemory(0, size), token);
-                            if (i % 8 == 7 && i < count - 1)
+                            await SendChunkAsync(sent++);
+                            if (sent % 16 == 0 && sent < limit)
                                 await Task.Delay(1, token);
                         }
 
                         using var wait = CancellationTokenSource.CreateLinkedTokenSource(token);
-                        wait.CancelAfter(deadline);
+                        wait.CancelAfter(TimeSpan.FromMilliseconds(Math.Min(240 * (1 << retries), 2400)));
                         try
                         {
-                            while (acked < count && await acknowledgements.Reader.WaitToReadAsync(wait.Token))
-                                while (acknowledgements.Reader.TryRead(out var ack))
-                                    if (ack > sequence + (ulong)acked && ack <= sequence + (ulong)count)
-                                        acked = (int)(ack - sequence);
+                            var next = acked;
+                            while (next == acked)
+                            {
+                                var ack = await acknowledgements.Reader.ReadAsync(wait.Token);
+                                if (ack > sequence + (ulong)acked && ack <= sequence + (ulong)sent)
+                                    next = (long)(ack - sequence);
+                            }
+                            while (acknowledgements.Reader.TryRead(out var ack))
+                                if (ack > sequence + (ulong)next && ack <= sequence + (ulong)sent)
+                                    next = (long)(ack - sequence);
+
+                            retries = 0;
+                            var acknowledgedNow = (int)(next - acked);
+                            var maxWindow = Volatile.Read(ref sendLimit);
+                            if (maxWindow == ExtendedWindow && window < slowStartLimit)
+                            {
+                                window = Math.Min(window + acknowledgedNow, slowStartLimit);
+                            }
+                            else
+                            {
+                                credit += acknowledgedNow;
+                                if (credit >= window)
+                                {
+                                    credit -= window;
+                                    window = Math.Min(window + 1, maxWindow);
+                                }
+                            }
+                            acked = next;
                         }
                         catch (OperationCanceledException) when (!token.IsCancellationRequested)
                         {
-                            if (retries++ >= 6)
-                                throw new IOException("P2P UDP acknowledgement timed out");
+                            if (++retries > 6)
+                                throw new IOException("UDP 数据重传后仍未收到新的确认。");
+                            window = Math.Max(window / 2, 1);
+                            slowStartLimit = window;
+                            credit = 0;
+                            await SendChunkAsync(acked);
                         }
                     }
 
-                    window = retries == 0 ? Math.Min(window + 1, MaxWindow) : Math.Max(window / 2, 1);
                     sequence += (ulong)count;
-                    consumed = batch.End;
+                    consumed = buffer.End;
+
+                    Task SendChunkAsync(long index)
+                    {
+                        var offset = index * chunk.Length;
+                        var size = (int)Math.Min(chunk.Length, buffer.Length - offset);
+                        buffer.Slice(offset, size).CopyTo(chunk);
+                        return SendPacketAsync(PeerPacketType.Data, sequence + (ulong)index, chunk.AsMemory(0, size), token);
+                    }
                 }
             }
             finally { reader.AdvanceTo(consumed, consumed); }
@@ -140,10 +194,10 @@ internal sealed class PeerUdpTransport(PeerUdpHub hub, IPEndPoint endpoint, Peer
     private async Task KeepAliveAsync(CancellationToken token)
     {
         if (visitor)
-            await SendPacketAsync(PeerPacketType.Ping, 0, ReadOnlyMemory<byte>.Empty, token);
+            await SendPacketAsync(PeerPacketType.Ping, ExtendedWindow, ReadOnlyMemory<byte>.Empty, token);
         using var timer = new PeriodicTimer(TimeSpan.FromSeconds(3));
         while (await timer.WaitForNextTickAsync(token))
-            await SendPacketAsync(PeerPacketType.Ping, 0, ReadOnlyMemory<byte>.Empty, token);
+            await SendPacketAsync(PeerPacketType.Ping, ExtendedWindow, ReadOnlyMemory<byte>.Empty, token);
     }
 
     private Task SendPacketAsync(PeerPacketType type, ulong number, ReadOnlyMemory<byte> payload, CancellationToken token)

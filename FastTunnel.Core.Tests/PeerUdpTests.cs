@@ -235,7 +235,112 @@ public class PeerUdpTests
     }
 
     [Fact]
-    public async Task ReliableStreamRecoversDroppedAndReorderedDatagrams()
+    public void ReplayWindowAcceptsReorderingWithinAnExtendedFlightOnlyOnce()
+    {
+        var (a, b, forward, backward) = Keys();
+        using var sender = new PeerUdpPacket(forward, backward, a, b);
+        using var receiver = new PeerUdpPacket(backward, forward, b, a);
+        var packets = Enumerable.Range(0, 600)
+            .Select(i => sender.Write(PeerPacketType.Data, (ulong)i, [1])).ToArray();
+        var plaintext = new byte[PeerUdpPacket.MaxSize];
+
+        Assert.True(receiver.TryRead(packets[^1], plaintext, out _, out _));
+        Assert.True(receiver.TryRead(packets[^192], plaintext, out _, out var delayed));
+        Assert.Equal(408UL, delayed);
+        Assert.False(receiver.TryRead(packets[^192], plaintext, out _, out _));
+        Assert.False(receiver.TryRead(packets[^513], plaintext, out _, out _));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ExtendedWindowRequiresAnAuthenticatedOfferResponse(bool acceptsExtendedWindow)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        var token = timeout.Token;
+        await using var hub = new PeerUdpHub(0);
+        using var remote = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
+        var (a, b, forward, backward) = Keys();
+        using var sender = new PeerUdpPacket(forward, backward, a, b);
+        using var receiver = new PeerUdpPacket(backward, forward, b, a);
+        var transport = new PeerUdpTransport(hub, (IPEndPoint)remote.Client.LocalEndPoint!, sender, hub.Register(a), visitor: true);
+        var loop = transport.RunAsync(token);
+        var local = new IPEndPoint(IPAddress.Loopback, hub.Port);
+        var plaintext = new byte[PeerUdpPacket.MaxSize];
+
+        try
+        {
+            var offer = await remote.ReceiveAsync(token);
+            Assert.True(receiver.TryRead(offer.Buffer, plaintext, out var type, out var offeredWindow));
+            Assert.Equal(PeerPacketType.Ping, type);
+            await remote.SendAsync(receiver.Write(PeerPacketType.Pong, acceptsExtendedWindow ? offeredWindow : 0, []),
+                local, token);
+            await transport.Pipe.Output.WriteAsync(new byte[256 * PeerUdpPacket.MaxPayload], token);
+
+            const ulong lastAck = 96;
+            var unacknowledged = new HashSet<ulong>();
+            while (true)
+            {
+                var datagram = await remote.ReceiveAsync(token);
+                if (!receiver.TryRead(datagram.Buffer, plaintext, out type, out var number) || type != PeerPacketType.Data)
+                    continue;
+                if (number < lastAck)
+                    await remote.SendAsync(receiver.Write(PeerPacketType.Ack, number + 1, []), local, token);
+                else if (!unacknowledged.Add(number))
+                    break;
+            }
+
+            if (acceptsExtendedWindow)
+                Assert.True(unacknowledged.Count > 32);
+            else
+                Assert.True(unacknowledged.Count <= 32);
+        }
+        finally
+        {
+            timeout.Cancel();
+            await loop.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        }
+    }
+
+    [Fact]
+    public async Task ASlowReceiverDoesNotBlockTrafficInTheOtherDirection()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        var token = timeout.Token;
+        await using var a = new PeerUdpHub(0);
+        await using var b = new PeerUdpHub(0);
+        var (aId, bId, forward, backward) = Keys();
+        using var aCodec = new PeerUdpPacket(forward, backward, aId, bId);
+        using var bCodec = new PeerUdpPacket(backward, forward, bId, aId);
+        var left = new PeerUdpTransport(a, new IPEndPoint(IPAddress.Loopback, b.Port), aCodec, a.Register(aId), visitor: true);
+        var right = new PeerUdpTransport(b, new IPEndPoint(IPAddress.Loopback, a.Port), bCodec, b.Register(bId), visitor: false);
+        var leftLoop = left.RunAsync(token);
+        var rightLoop = right.RunAsync(token);
+        var bulk = RandomNumberGenerator.GetBytes(PeerUdpTransport.PipePauseThreshold + 96 * 1024);
+        var bulkWrite = left.Pipe.Output.WriteAsync(bulk, token).AsTask();
+
+        try
+        {
+            // Keep the forward direction paused at the pipe's backpressure threshold.
+            var unread = await right.Pipe.Input.ReadAtLeastAsync(PeerUdpTransport.PipePauseThreshold, token);
+            right.Pipe.Input.AdvanceTo(unread.Buffer.Start);
+            var input = RandomNumberGenerator.GetBytes(12 * 1024);
+            await right.Pipe.Output.WriteAsync(input, token);
+            Assert.Equal(input, await TestPipes.ReadExactAsync(left.Pipe.Input, input.Length, token));
+            Assert.Equal(bulk, await TestPipes.ReadExactAsync(right.Pipe.Input, bulk.Length, token));
+            await bulkWrite;
+        }
+        finally
+        {
+            timeout.Cancel();
+            await Task.WhenAll(leftLoop, rightLoop, bulkWrite).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ReliableStreamRecoversDroppedAndReorderedDatagrams(bool dropWindowTail)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         await using var a = new PeerUdpHub(0);
@@ -247,10 +352,13 @@ public class PeerUdpTests
         var (aId, bId, forward, backward) = Keys();
         using var aCodec = new PeerUdpPacket(forward, backward, aId, bId);
         using var bCodec = new PeerUdpPacket(backward, forward, bId, aId);
+        using var inspector = new PeerUdpPacket(backward, forward, bId, aId);
         var left = new PeerUdpTransport(a, via, aCodec, a.Register(aId), visitor: true);
         var right = new PeerUdpTransport(b, via, bCodec, b.Register(bId), visitor: false);
         var leftLoop = left.RunAsync(timeout.Token);
         var rightLoop = right.RunAsync(timeout.Token);
+        var tailRetransmitted = false;
+        var refilledBeforeRetransmit = false;
         var network = ForwardAsync();
 
         try
@@ -258,6 +366,8 @@ public class PeerUdpTests
             var payload = RandomNumberGenerator.GetBytes(48 * 1024);
             await left.Pipe.Output.WriteAsync(payload, timeout.Token);
             Assert.Equal(payload, await TestPipes.ReadExactAsync(right.Pipe.Input, payload.Length, timeout.Token));
+            if (dropWindowTail)
+                Assert.True(refilledBeforeRetransmit, "A delayed packet stalled every send in the next window.");
         }
         finally
         {
@@ -269,12 +379,27 @@ public class PeerUdpTests
         {
             var sent = 0;
             var acks = 0;
+            var droppedTail = false;
+            var plaintext = new byte[PeerUdpPacket.MaxSize];
             while (true)
             {
                 var packet = await bridge.ReceiveAsync(timeout.Token);
                 var fromLeft = aEndpoint.Equals(packet.RemoteEndPoint);
-                if (fromLeft && packet.Buffer.Length > PeerUdpPacket.Overhead && ++sent == 1
-                    || !fromLeft && ++acks == 3)
+                if (dropWindowTail && fromLeft && inspector.TryRead(packet.Buffer, plaintext, out var type, out var sequence)
+                    && type == PeerPacketType.Data)
+                {
+                    if (sequence == 3 && !droppedTail)
+                    {
+                        droppedTail = true;
+                        continue;
+                    }
+                    if (sequence == 3)
+                        tailRetransmitted = true;
+                    if (sequence > 3 && !tailRetransmitted)
+                        refilledBeforeRetransmit = true;
+                }
+                if (!dropWindowTail && (fromLeft && packet.Buffer.Length > PeerUdpPacket.Overhead && ++sent == 1
+                    || !fromLeft && ++acks == 3))
                     continue;
 
                 await bridge.SendAsync(packet.Buffer, fromLeft ? bEndpoint : aEndpoint, timeout.Token);

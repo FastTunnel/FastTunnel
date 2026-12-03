@@ -4,7 +4,7 @@ using Microsoft.Extensions.Logging;
 namespace FastTunnel.Core.P2P;
 
 /// <summary>
-/// 按平台创建虚拟网卡：Linux 直接 ioctl <c>/dev/net/tun</c>，Windows 走 wintun.dll。
+/// 按平台创建虚拟网卡：Linux 使用 <c>/dev/net/tun</c>，Windows 使用 Wintun，macOS 使用 utun。
 /// 其余平台、权限不足或缺少驱动时返回 null，调用方只会少掉 L3 功能，其余 P2P 能力不受影响。
 /// </summary>
 internal static class PeerTun
@@ -28,7 +28,8 @@ internal static class PeerTun
             return null;
         }
 
-        var requested = string.IsNullOrWhiteSpace(options.L3Interface)
+        var macOS = OperatingSystem.IsMacOS();
+        var requested = macOS ? "utun" : string.IsNullOrWhiteSpace(options.L3Interface)
             ? (OperatingSystem.IsWindows() ? WindowsDefaultName : LinuxDefaultName)
             : options.L3Interface.Trim();
         if (!IsInterfaceName(requested))
@@ -42,6 +43,11 @@ internal static class PeerTun
             : null;
         var setup = new TunSetup(requested, own.Ip, memberRoutes ? "255.255.255.255" : cidr.NetMask().ToString(),
             memberRoutes ? 32 : cidr.PrefixLength, Mtu(options), options.L3Dns, routes);
+        if (macOS)
+        {
+            return MacTun.TryCreate(setup, cidr.Text, logger);
+        }
+
         if (OperatingSystem.IsLinux())
         {
             return LinuxTun.TryCreate(setup, logger);

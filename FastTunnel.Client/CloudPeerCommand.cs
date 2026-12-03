@@ -142,8 +142,8 @@ internal static class CloudPeerCommand
 
     internal static Task<int> RunMeshAsync() => RunCommandAsync("L3 组网", async token =>
     {
-        if (!OperatingSystem.IsWindows() && !OperatingSystem.IsLinux())
-            throw new IOException("L3 虚拟网卡目前支持 Windows 和 Linux。");
+        if (!OperatingSystem.IsWindows() && !OperatingSystem.IsLinux() && !OperatingSystem.IsMacOS())
+            throw new IOException("L3 虚拟网卡目前支持 Windows、Linux 和 macOS。");
         // Windows 上缺权限是 mesh 最常见的失败原因：开跑前先挡下来，别让人等了半天才看到一句笼统提示。
         if (OperatingSystem.IsWindows() && !IsElevated())
             throw new IOException("创建虚拟网卡需要管理员权限：请在管理员 PowerShell 里运行 .\\ftc mesh。");

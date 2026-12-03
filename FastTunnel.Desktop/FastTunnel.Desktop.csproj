@@ -14,10 +14,14 @@
   </PropertyGroup>
   <ItemGroup>
     <AvaloniaResource Include="$(ApplicationIcon)" />
-    <PackageReference Include="Avalonia.HarfBuzz" Version="12.2.0" />
-    <PackageReference Include="Avalonia.Skia" Version="12.2.0" />
-    <PackageReference Include="Avalonia.Win32" Version="12.2.0" />
+    <PackageReference Include="Avalonia.HarfBuzz" Version="12.2.0" Condition="'$(RuntimeIdentifier)' == 'win-x64'" />
+    <PackageReference Include="Avalonia.Skia" Version="12.2.0" Condition="'$(RuntimeIdentifier)' == 'win-x64'" />
+    <PackageReference Include="Avalonia.Win32" Version="12.2.0" Condition="'$(RuntimeIdentifier)' == 'win-x64'" />
+    <PackageReference Include="Avalonia.Desktop" Version="12.2.0" Condition="'$(RuntimeIdentifier)' != 'win-x64'" />
     <PackageReference Include="Avalonia.Themes.Fluent" Version="12.2.0" />
     <ProjectReference Include="..\FastTunnel.Core\FastTunnel.Core.csproj" />
   </ItemGroup>
+  <PropertyGroup Condition="'$(RuntimeIdentifier)' == 'win-x64'">
+    <DefineConstants>$(DefineConstants);WINDOWS_DESKTOP_ONLY</DefineConstants>
+  </PropertyGroup>
 </Project>

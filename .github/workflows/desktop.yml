@@ -1,4 +1,4 @@
-name: Windows desktop packages
+name: Desktop packages
 
 on:
   workflow_call:
@@ -59,5 +59,72 @@ jobs:
           path: |
             dist/desktop/FastTunnel-Desktop-v*-Setup-windows-x64-unsigned.msi
             dist/desktop/FastTunnel-Desktop-v*-Portable-windows-x64.zip
+          if-no-files-found: error
+          compression-level: 0
+
+  unix:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            rid: linux-x64
+            platform: linux-x64
+            extension: tar.gz
+          - os: macos-15
+            rid: osx-arm64
+            platform: macos-arm64
+            extension: zip
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '11.0.x'
+
+      - name: Publish ${{ matrix.platform }} desktop
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ inputs.release-tag }}
+          RID: ${{ matrix.rid }}
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          set -euo pipefail
+          if [[ -n "$RELEASE_TAG" ]]; then
+            [[ "$RELEASE_TAG" =~ ^v?([0-9]+\.[0-9]+\.[0-9]+)([-+][0-9A-Za-z.+-]+)?$ ]]
+            version="${BASH_REMATCH[1]}"
+          else
+            version="$(dotnet msbuild FastTunnel.Desktop/FastTunnel.Desktop.csproj -getProperty:Version)"
+          fi
+          stage="$(mktemp -d)"
+          mkdir -p dist/desktop
+          package="FastTunnel-Desktop-v$version-Portable-$PLATFORM"
+          if [[ "$RID" == osx-* ]]; then
+            bundle="$stage/FastTunnel.app"
+            output="$bundle/Contents/MacOS"
+          else
+            output="$stage/FastTunnel"
+          fi
+          dotnet publish FastTunnel.Desktop/FastTunnel.Desktop.csproj -c Release -r "$RID" \
+            --self-contained true -p:PublishAot=false -p:GeneratePackageOnBuild=false \
+            -p:FastTunnelDesktopVersion="$version" -o "$output"
+          test -x "$output/FastTunnel.Desktop"
+          cp LICENSE "$output/"
+          if [[ "$RID" == osx-* ]]; then
+            cp FastTunnel.Desktop/Assets/Info.plist "$bundle/Contents/Info.plist"
+            /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $version" "$bundle/Contents/Info.plist"
+            /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $version" "$bundle/Contents/Info.plist"
+            codesign --force --deep --sign - "$bundle"
+            codesign --verify --deep --strict "$bundle"
+            ditto -c -k --keepParent "$bundle" "dist/desktop/$package.zip"
+          else
+            tar -czf "dist/desktop/$package.tar.gz" -C "$stage" FastTunnel
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-${{ matrix.rid }}
+          path: dist/desktop/*.${{ matrix.extension }}
           if-no-files-found: error
           compression-level: 0

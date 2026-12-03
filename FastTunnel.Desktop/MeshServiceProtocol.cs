@@ -1,5 +1,4 @@
 using System.Buffers.Binary;
-using System.IO.Pipes;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
@@ -24,7 +23,7 @@ internal static class MeshServiceProtocol
         return root.OpenSubKey(RegistryPath, writable);
     }
 
-    internal static async Task<T?> ReadAsync<T>(PipeStream pipe, JsonTypeInfo<T> type, CancellationToken token)
+    internal static async Task<T?> ReadAsync<T>(Stream pipe, JsonTypeInfo<T> type, CancellationToken token)
     {
         var header = new byte[4];
         await pipe.ReadExactlyAsync(header, token);
@@ -37,7 +36,7 @@ internal static class MeshServiceProtocol
         finally { Array.Clear(payload); }
     }
 
-    internal static async Task WriteAsync<T>(PipeStream pipe, T value, JsonTypeInfo<T> type, CancellationToken token)
+    internal static async Task WriteAsync<T>(Stream pipe, T value, JsonTypeInfo<T> type, CancellationToken token)
     {
         var payload = JsonSerializer.SerializeToUtf8Bytes(value, type);
         try

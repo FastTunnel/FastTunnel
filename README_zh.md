@@ -52,10 +52,19 @@ Windows 安装版 `FastTunnel-Desktop-v<version>-Setup-windows-x64-unsigned.msi`
 在各台设备用同一账号登录并开启「P2P 自动发现」，即可查看在线设备和共享端口。选择远端服务后，可填写本机监听端口。留空由系统分配，连接成功后会显示本机访问地址。
 
 每条公网隧道可单独开关。账号 P2P、L3、自托管入网和配置文件也有各自的开关。
+关闭桌面窗口时，FastTunnel 会隐藏到系统托盘（macOS 在菜单栏），已开启的通道继续运行。要退出应用，请右键托盘图标并选择「退出 FastTunnel」（macOS 点击菜单栏图标打开菜单）。Linux 缺少托盘宿主时，关闭窗口会最小化到任务栏，桌面需要支持系统托盘才能使用退出菜单。
 打开「开机自启」后，登录 Windows 时会恢复已开启的通道。L3 需要管理员权限时会弹出 Windows 授权确认。
 手动 P2P 配对使用本次会话的邀请和应答，重启后需要交换新的配对码。
 
 在 Windows x64 上执行 `pwsh -File FastTunnel.Desktop/publish-win.ps1` 可生成同一发布包。
+
+## Linux 和 macOS 桌面客户端
+
+- Linux x64 下载 `FastTunnel-Desktop-v<version>-Portable-linux-x64.tar.gz`，解压后运行 `FastTunnel/FastTunnel.Desktop`。L3 需要 `/dev/net/tun`、`iproute2` 和有认证代理的 polkit 桌面会话。
+- macOS Apple Silicon 下载 `FastTunnel-Desktop-v<version>-Portable-macos-arm64.zip`，解压后打开 `FastTunnel.app`。该构建使用临时签名，公开分发所需的 Developer ID 签名和 Apple 公证需要单独配置。
+
+打开「L3 私网」或「自托管 L3」后，点「授权创建虚拟网卡」。已有 INI 或 JSON 配置时，可从「运行配置文件」处授权配置中的 L3。
+管理员权限仅用于独立 L3 进程。关闭开关或退出桌面时会停止组网。macOS 通过成员虚拟 IP 访问，系统 `.ft` 域名解析暂未接入。
 
 ## 自托管下载
 
@@ -553,7 +562,7 @@ SSH 就是 `dev.home.ft:22`，无需再为每个端口登记监听。只写 `提
 
 | 配置 | 默认 | 说明 |
 | --- | --- | --- |
-| `L3Interface` | Linux `ft0`、Windows `FastTunnel` | 网卡名，只允许字母、数字和 `- _ .`，最长 15 字符 |
+| `L3Interface` | Linux `ft0`、Windows `FastTunnel` | 网卡名，只允许字母、数字和 `- _ .`，最长 15 字符。macOS 由系统分配 `utunN` |
 | `L3Mtu` | `1400` | 给直连封装留出首部余量；超出 576–1500 会被收敛到边界 |
 | `L3Dns` | `true` | 占住本端虚拟地址的 53 端口应答 `.ft`，其余域名转给系统 DNS |
 
@@ -572,7 +581,8 @@ smbclient //100.64.0.2/视频
 
 **权限**：Linux 需要能读写 `/dev/net/tun` 并有 `CAP_NET_ADMIN`（`sudo` 运行即可）；Windows 需要
 管理员权限。Windows 精简包已经将 `wintun.dll` 放在客户端同目录。缺权限或缺 DLL 时只留一条 warning，
-不会拖垮其他 P2P 功能。
+不会拖垮其他 P2P 功能。macOS 需要以管理员权限运行 CLI。个人私网先用 `sudo -H ./ftc login`
+登录，再用 `sudo -H ./ftc mesh` 启动，按 Ctrl+C 退出。自托管组网可用 `sudo ./ftc start` 读取启用 L3 的客户端配置。
 
 **`.ft` 域名解析**：本端占住自己虚拟地址的 `:53`——目的地址是本机自己的包由内核就地投递，
 不经网卡，所以这里是真的监听一个端口。查 `成员ID.ft` 直接得到它的虚拟 IP，成员名是纯 ASCII 时
@@ -584,6 +594,7 @@ smbclient //100.64.0.2/视频
 内网地址的注册和 DNSSEC 校验）；Linux 用 `resolvectl dns` + `resolvectl domain ~ft` 做后缀分流，
 绝不直接改 `/etc/resolv.conf`。机器上没有 systemd-resolved（部分容器和精简发行版）时这一步会失败
 并留 warning——把 `100.64.0.1` 加进系统 DNS 即可用上 `.ft`，或者直接按虚拟 IP 连接。
+macOS 不会自动配置系统 `.ft` 解析，请直接使用成员虚拟 IP。
 不想让客户端碰系统解析配置就设 `"L3Dns": false`，组网仍按 IP 全端口互通。
 
 ### 打洞排障

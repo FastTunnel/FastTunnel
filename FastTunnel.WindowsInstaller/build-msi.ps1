@@ -52,7 +52,8 @@ try {
     Invoke-Tool dotnet @('publish', (Join-Path $repository 'FastTunnel.Desktop/FastTunnel.Desktop.csproj'),
         '-c', 'Release', '-r', 'win-x64', '--self-contained', '-p:PublishAot=true', '-p:DebugType=none', '-p:DebugSymbols=false', "-p:FastTunnelDesktopVersion=$version", '-o', $desktop)
     Invoke-Tool dotnet @('publish', (Join-Path $repository 'FastTunnel.WindowsService/FastTunnel.WindowsService.csproj'),
-        '-c', 'Release', '-r', 'win-x64', '--self-contained', '-p:PublishAot=true', '-p:DebugType=none', '-p:DebugSymbols=false', '-o', $service)
+        '-c', 'Release', '-r', 'win-x64', '--self-contained', '-p:PublishAot=true', '-p:DebugType=none', '-p:DebugSymbols=false',
+        "-p:FastTunnelWindowsServiceVersion=$version", '-o', $service)
 
     $wintun = Join-Path $workspace.FullName 'wintun.zip'
     Invoke-WebRequest 'https://www.wintun.net/builds/wintun-0.14.1.zip' -OutFile $wintun
@@ -82,9 +83,27 @@ try {
     }
     Set-Content -LiteralPath $licenseRtf -Encoding ascii -Value ('{\rtf1\ansi\deff0{\fonttbl{\f0 Segoe UI;}}\f0\fs20 ' + ($licenseLines -join '\par ') + '}')
 
+    # Advertised shortcuts need a PE icon file. A small managed PE keeps the desktop binary out of the Icon table.
+    $iconProject = Join-Path $workspace.FullName 'ShortcutIcon.csproj'
+    @'
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <UseAppHost>false</UseAppHost>
+  </PropertyGroup>
+</Project>
+'@ | Set-Content -LiteralPath $iconProject -Encoding ascii
+    Set-Content -LiteralPath (Join-Path $workspace.FullName 'Program.cs') -Encoding ascii -Value 'return;'
+    $iconOutput = Join-Path $workspace.FullName 'ShortcutIcon'
+    $desktopIcon = Join-Path $repository 'FastTunnel.Desktop/Assets/FastTunnel.ico'
+    Invoke-Tool dotnet @('build', $iconProject, '-c', 'Release', '-o', $iconOutput, '-p:GeneratePackageOnBuild=false',
+        "-p:DirectoryBuildPropsPath=$(Join-Path $repository 'Directory.Build.props')", "-p:ApplicationIcon=$desktopIcon")
+    $shortcutIcon = Join-Path $iconOutput 'ShortcutIcon.dll'
+
     $build = Join-Path $workspace.FullName Msi
     Invoke-Tool dotnet @('build', $installerProject, '-c', 'Release',
-        "-p:DesktopPayload=$desktop", "-p:ServicePayload=$service", "-p:LicenseRtf=$licenseRtf", "-p:MsiVersion=$version", "-p:OutputPath=$build")
+        "-p:DesktopPayload=$desktop", "-p:ServicePayload=$service", "-p:LicenseRtf=$licenseRtf",
+        "-p:ShortcutIcon=$shortcutIcon", "-p:MsiVersion=$version", "-p:OutputPath=$build")
     $msi = Get-ChildItem -LiteralPath $build -Recurse -Filter 'FastTunnel-Setup-win-x64.msi' | Select-Object -First 1
     if (!$msi) { throw 'WiX did not produce an MSI.' }
     if ($SignTool) { Sign-File $msi.FullName }

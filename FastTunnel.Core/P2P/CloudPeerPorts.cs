@@ -103,7 +103,12 @@ public sealed class CloudPeerPorts(SuiDaoServer server, string credential, X509C
         ConnectAsync(target, 0, onConnected, token);
 
     /// <summary>Connects with a fixed loopback port, or an automatically assigned port if zero.</summary>
-    public async Task ConnectAsync(CloudPeerPort target, int localPort, Action<CloudPeerConnection> onConnected, CancellationToken token)
+    public Task ConnectAsync(CloudPeerPort target, int localPort, Action<CloudPeerConnection> onConnected, CancellationToken token) =>
+        ConnectAsync(target, localPort, onConnected, null, token);
+
+    /// <summary>When a retry callback is supplied, retains the loopback listener across reconnects.</summary>
+    public async Task ConnectAsync(CloudPeerPort target, int localPort, Action<CloudPeerConnection> onConnected,
+        Action<IPEndPoint, string>? onRetry, CancellationToken token)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(localPort);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(localPort, 65535);
@@ -113,19 +118,48 @@ public sealed class CloudPeerPorts(SuiDaoServer server, string credential, X509C
         var service = PeerProtocol.CloudPortService(target.Port);
         using var listener = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
         listener.Bind(new IPEndPoint(IPAddress.Loopback, localPort));
-        using var socket = await OpenAsync(service, target.DeviceId, token);
-        using var handshake = CancellationTokenSource.CreateLinkedTokenSource(token);
-        handshake.CancelAfter(TimeSpan.FromSeconds(8));
-        var introduction = await PeerProtocol.ReceiveTextAsync(socket, handshake.Token);
-        if (introduction is null)
-            throw new IOException("该端口已离线或暂不可用，请刷新列表后重试。");
-        var peer = ParseIntroduction(introduction);
-        if (peer.Id != target.DeviceId)
-            throw new IOException("协调节点返回了不同的目标设备。");
-        await RunDirectAsync(socket, target.Port, peer, listener, endpoint =>
+        listener.Listen(128);
+        var local = (IPEndPoint)listener.LocalEndPoint!;
+        while (true)
         {
-            onConnected(new CloudPeerConnection(target, (IPEndPoint)listener.LocalEndPoint!, endpoint));
-        }, token);
+            var reason = "UDP 直连已结束。";
+            try
+            {
+                await ConnectOnceAsync();
+            }
+            catch (Exception error) when (onRetry is not null && !token.IsCancellationRequested &&
+                error is IOException or SocketException or WebSocketException or OperationCanceledException)
+            {
+                reason = error switch
+                {
+                    IOException => error.Message,
+                    OperationCanceledException => "等待协调节点响应超时。",
+                    _ => "与协调节点的连接中断。",
+                };
+                logger.LogDebug(error, "P2P 端口 {Port} 连接中断，将使用同一本机入口重试", target.Port);
+            }
+
+            if (onRetry is null)
+                return;
+            token.ThrowIfCancellationRequested();
+            onRetry(local, reason);
+            await Task.Delay(TimeSpan.FromSeconds(2), token);
+        }
+
+        async Task ConnectOnceAsync()
+        {
+            using var socket = await OpenAsync(service, target.DeviceId, token);
+            using var handshake = CancellationTokenSource.CreateLinkedTokenSource(token);
+            handshake.CancelAfter(TimeSpan.FromSeconds(8));
+            var introduction = await PeerProtocol.ReceiveTextAsync(socket, handshake.Token);
+            if (introduction is null)
+                throw new IOException("对端共享暂未就绪，等待重新登记。");
+            var peer = ParseIntroduction(introduction);
+            if (peer.Id != target.DeviceId)
+                throw new IOException("协调节点返回了不同的目标设备。");
+            await RunDirectAsync(socket, target.Port, peer, listener, endpoint =>
+                onConnected(new CloudPeerConnection(target, local, endpoint)), token);
+        }
     }
 
     private Task<ClientWebSocket> OpenAsync(string service, string? provider, CancellationToken token) =>
@@ -161,8 +195,9 @@ public sealed class CloudPeerPorts(SuiDaoServer server, string credential, X509C
         {
             var first = await Task.WhenAny(signalling, direct);
             await first;
-            if (first == signalling && !token.IsCancellationRequested && connected is not null && remote is null)
-                throw new IOException("打洞完成前对端已断开。");
+            if (first == signalling && !token.IsCancellationRequested && connected is not null)
+                throw new IOException(relay.PolicyClosed ? "协调节点关闭了会话授权。" :
+                    remote is null ? "打洞完成前对端已断开。" : "协调信令已断开，UDP 直连已结束。");
         }
         catch (PeerPathException error)
         {
@@ -170,7 +205,7 @@ public sealed class CloudPeerPorts(SuiDaoServer server, string credential, X509C
         }
         catch (OperationCanceledException error) when (!token.IsCancellationRequested)
         {
-            throw new IOException("UDP 打洞超时，请重试。", error);
+            throw new IOException(remote is null ? "UDP 打洞超时。" : "UDP 直连未收到对端响应，连接超时。", error);
         }
         finally
         {
@@ -208,7 +243,6 @@ public sealed class CloudPeerPorts(SuiDaoServer server, string credential, X509C
                 }
                 else
                 {
-                    listener.Listen(128);
                     connected?.Invoke(remote!);
                     using var acceptLifetime = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
                     var accept = PeerManualPair.AcceptAsync(listener, mux, acceptLifetime.Token);
@@ -219,6 +253,15 @@ public sealed class CloudPeerPorts(SuiDaoServer server, string credential, X509C
                         await accept.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
                     }
                 }
+
+                lifetime.Token.ThrowIfCancellationRequested();
+                // The UDP pipe can report EOF to MUX just before the transport publishes its exception.
+                if (await Task.WhenAny(wire, Task.Delay(250, lifetime.Token)) == wire)
+                {
+                    await wire;
+                    throw new IOException("UDP 传输已结束。");
+                }
+                throw new IOException("直连的 TCP 转发会话已关闭。");
             }
             finally
             {
