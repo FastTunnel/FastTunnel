@@ -6,7 +6,10 @@ using System.Net.WebSockets;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
+using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
@@ -22,6 +25,7 @@ public sealed partial class MainWindow
     private PeerPortsSession? peerPorts;
     private Task peerPortsStopped = Task.CompletedTask;
     private int peerPortsGeneration;
+    private string? peerDeviceFilter;
 
     private async void StartPeerPorts(string token)
     {
@@ -36,6 +40,8 @@ public sealed partial class MainWindow
         PeerCopyAddress.IsVisible = false;
         PeerConnectionStatus.Text = "";
         PeerDeviceStatus.Text = "正在发现同账号设备…";
+        PeerDeviceChips.Children.Clear();
+        peerDeviceFilter = null;
         PeerListStatus.Text = "";
         try
         {
@@ -65,6 +71,8 @@ public sealed partial class MainWindow
             PeerRemotePorts.IsVisible = false;
             PeerCopyAddress.IsVisible = false;
             PeerConnectionStatus.Text = "";
+            PeerDeviceChips.Children.Clear();
+            peerDeviceFilter = null;
             UpdatePeerConnectButton();
             peerPortsStopped = Task.WhenAll(peerPortsStopped, state.StopAsync());
         }
@@ -100,14 +108,32 @@ public sealed partial class MainWindow
             var online = devices.Concat(results.Select(port => port.DeviceId)).Distinct().Order(StringComparer.Ordinal).ToArray();
             PeerDeviceStatus.Text = online.Length == 0
                 ? "暂未发现其他设备。在另一台电脑登录同一账号并开启 P2P。"
-                : $"在线设备（{online.Length}）  {string.Join("、", online)}";
-            var ports = results.Select(port => new PeerPortChoice(port)).ToArray();
-            var selected = preferences.PeerTarget is { } target ? new PeerPortChoice(target) : PeerRemotePorts.SelectedItem as PeerPortChoice;
-            if (PeerRemotePorts.ItemsSource is not PeerPortChoice[] current || !current.SequenceEqual(ports))
+                : $"在线设备（{online.Length}）";
+            PeerDeviceChips.Children.Clear();
+            foreach (var deviceId in online)
             {
-                PeerRemotePorts.ItemsSource = ports;
-                PeerRemotePorts.SelectedItem = Array.Find(ports, choice => choice == selected);
+                var chip = new Button
+                {
+                    Content = deviceId,
+                    Tag = deviceId,
+                    Classes = { "deviceChip" },
+                    Margin = new Thickness(4, 2),
+                };
+                chip.Click += OpenPeerDeviceConnect;
+                AutomationProperties.SetName(chip, $"连接 {deviceId} 的共享端口");
+                PeerDeviceChips.Children.Add(chip);
             }
+
+            var visible = results.Where(port => peerDeviceFilter is null || port.DeviceId == peerDeviceFilter)
+                .Select(port => new PeerPortChoice(port)).ToArray();
+            var selected = preferences.PeerTarget is { } target ? new PeerPortChoice(target) : PeerRemotePorts.SelectedItem as PeerPortChoice;
+            if (PeerRemotePorts.ItemsSource is not PeerPortChoice[] current || !current.SequenceEqual(visible))
+            {
+                PeerRemotePorts.ItemsSource = visible;
+                PeerRemotePorts.SelectedItem = Array.Find(visible, choice => choice == selected);
+            }
+            if (PeerRemotePorts.SelectedItem is null && visible.Length > 0)
+                PeerRemotePorts.SelectedIndex = 0;
             if (preferences.PeerTarget is { } configured && state.Connection is null)
             {
                 if (results.Contains(configured))
@@ -115,8 +141,10 @@ public sealed partial class MainWindow
                 else
                     PeerConnectionStatus.Text = $"等待 {configured.DeviceId} · TCP {configured.Port} 上线。";
             }
-            PeerRemotePorts.IsVisible = ports.Length > 0;
-            PeerListStatus.Text = ports.Length == 0 ? "暂无共享端口。" : "";
+            PeerRemotePorts.IsVisible = visible.Length > 0;
+            PeerListStatus.Text = visible.Length == 0
+                ? peerDeviceFilter is not null ? "这个设备暂未共享端口。" : "暂无共享端口。"
+                : "";
         }
         catch (OperationCanceledException) when (state.Lifetime.IsCancellationRequested) { }
         catch (Exception error) when (error is HttpRequestException or OperationCanceledException or JsonException)
@@ -274,6 +302,17 @@ public sealed partial class MainWindow
 
     private void PeerPortSelectionChanged(object? sender, SelectionChangedEventArgs e) => UpdatePeerConnectButton();
 
+    private void OpenPeerDeviceConnect(object? sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: string deviceId })
+            return;
+        peerDeviceFilter = deviceId;
+        ShowPeerSection("connect", PeerConnectAction);
+        if (PeerRemotePorts.ItemsSource is PeerPortChoice[] ports && ports.Length > 0)
+            PeerRemotePorts.SelectedIndex = 0;
+        PeerConnectButton.Focus();
+    }
+
     private void UpdatePeerConnectButton()
     {
         if (PeerConnectButton is null)
@@ -363,6 +402,8 @@ public sealed partial class MainWindow
                     }
                     state.Address = address.ToString();
                     PeerConnectionStatus.Text = $"{reason}\n正在重连 {target.DeviceId} · TCP {target.Port}\n本机入口 {state.Address}";
+                    if (lastDisconnect is not null && lastDisconnect != reason)
+                        PeerConnectionStatus.Text += $"\n首次中断提示：{lastDisconnect}";
                     PeerCopyAddress.IsVisible = true;
                 }
             }), lifetime.Token), lifetime.Token);

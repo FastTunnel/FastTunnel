@@ -158,9 +158,9 @@ internal static class CloudPeerCommand
         Console.WriteLine("正在加入个人私网，按 Ctrl+C 退出。");
         string? last = null;
         // 组网内核的具体失败原因走 Warning 日志（缺 Wintun、netsh 失败等），必须打到终端而不是空日志。
-        await CloudMeshClient.RunAsync(new MeshOptions(config), certificate, (roster, error) =>
+        await CloudMeshClient.RunAsync(new MeshOptions(config), certificate, (roster, error, links) =>
         {
-            var status = error ?? FormatRoster(roster!);
+            var status = error ?? FormatRoster(roster!, links);
             if (status != last)
                 Console.WriteLine(status);
             last = status;
@@ -198,8 +198,24 @@ internal static class CloudPeerCommand
         }
     }
 
-    private static string FormatRoster(PeerNetworkRoster roster) => string.Join(Environment.NewLine,
-        roster.Peers.Select(peer => $"{(peer.Id == roster.Self ? "本机" : "成员")} {peer.Name}.ft  {peer.Ip}"));
+    /// <summary>
+    /// 目录里有成员不等于本机能把包交到它手上：通道没建起来的照实说未连通，建起来的说明走直连还是
+    /// 经服务器中继，文案取自 <see cref="MeshLinkModes"/>，与桌面端同一份口径。
+    /// </summary>
+    private static string FormatRoster(PeerNetworkRoster roster, MeshLink[] links)
+    {
+        var state = new Dictionary<string, MeshLink>(StringComparer.OrdinalIgnoreCase);
+        foreach (var link in links)
+            state[link.PeerId] = link;
+        return string.Join(Environment.NewLine, roster.Peers.Select(peer =>
+        {
+            if (peer.Id == roster.Self)
+                return $"本机 {peer.Name}.ft  {peer.Ip}";
+            var link = state.GetValueOrDefault(peer.Id);
+            var status = link?.Ready == true ? link.Mode.Text() : "未连通：本机到它的通道还没建起来";
+            return $"成员 {peer.Name}.ft  {peer.Ip}  {status}";
+        }));
+    }
 
     private sealed class MeshOptions(DefaultClientConfig config) : IOptionsMonitor<DefaultClientConfig>
     {

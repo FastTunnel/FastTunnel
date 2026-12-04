@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
+using FastTunnel.Core.P2P;
 using Microsoft.Win32;
 using System.Runtime.Versioning;
 
@@ -54,9 +55,39 @@ internal static class MeshServiceProtocol
     internal sealed record Settings(string Host, int Port, string Token, string? Certificate, string? NodeFingerprint,
         bool Unattended);
     internal sealed record Request(string Operation, Settings? Settings = null);
-    internal sealed record Reply(bool Ok, string Status, bool Unattended = false);
+
+    /// <summary>
+    /// 组网目录里的一个成员，桌面端据此维护在线列表。<c>Hostname</c> 是虚拟网卡上可用的主机名。
+    /// <c>Ready</c> 是本端到该成员的通道是否真的可用，<c>Dropped</c> 是自上次通道就绪以来因无通道而丢弃的包数，
+    /// <c>Mode</c> 是流量走 <c>direct</c>（直连）还是 <c>relay</c>（经服务器）；两者为 null 表示对端进程还没上报
+    /// （本机自身也从不标注），界面宁可什么都不标，也不能把它说成未连通或服务端中继。
+    /// </summary>
+    internal sealed record MeshPeer(string Id, string Hostname, string Ip, bool Local, bool? Ready = null,
+        long? Dropped = null, string? Mode = null);
+
+    /// <summary><c>Peers</c> 为当前成员表：<c>null</c> 表示本条消息不改动列表，空数组表示清空。</summary>
+    internal sealed record Reply(bool Ok, string Status, bool Unattended = false, MeshPeer[]? Peers = null);
+
+    /// <summary>
+    /// 目录给出成员和虚拟地址，通道实况给出这台机器此刻能不能把包交到对方手上、走的是哪条链路，
+    /// 三者合成界面要显示的一行。
+    /// </summary>
+    internal static MeshPeer[] MeshPeersOf(PeerNetworkRoster roster, MeshLink[] links)
+    {
+        var state = new Dictionary<string, MeshLink>(StringComparer.OrdinalIgnoreCase);
+        foreach (var link in links)
+            state[link.PeerId] = link;
+        return [.. roster.Peers.Select(peer =>
+        {
+            var link = state.GetValueOrDefault(peer.Id);
+            return new MeshPeer(peer.Id, $"{peer.Name}.ft", peer.Ip,
+                string.Equals(peer.Id, roster.Self, StringComparison.OrdinalIgnoreCase), link?.Ready, link?.Dropped,
+                link?.Mode is { } mode ? mode.Token() : null);
+        })];
+    }
 }
 
 [JsonSerializable(typeof(MeshServiceProtocol.Request))]
 [JsonSerializable(typeof(MeshServiceProtocol.Reply))]
+[JsonSerializable(typeof(MeshServiceProtocol.MeshPeer[]))]
 internal sealed partial class MeshProtocolJsonContext : JsonSerializerContext;

@@ -5,6 +5,7 @@ using System.Text.Json;
 using Avalonia.Interactivity;
 using FastTunnel.Core.Config;
 using FastTunnel.Core.P2P;
+using static FastTunnel.Desktop.MeshServiceProtocol;
 
 namespace FastTunnel.Desktop;
 
@@ -51,18 +52,18 @@ public sealed partial class MainWindow
         var cloud = GetUnixMeshTarget(UnixMeshSource.Cloud);
         var selfHosted = GetUnixMeshTarget(UnixMeshSource.Node);
         var imported = GetUnixMeshTarget(UnixMeshSource.Config);
-        MeshStatus.IsVisible = preferences.CloudL3;
+        MeshStatusGroup.IsVisible = preferences.CloudL3;
         if (activeUnixMesh?.Source != UnixMeshSource.Cloud)
-            MeshStatus.Text = cloud is null ? "L3 等待已开通私网的账号登录。" : "授权后加入个人私网。";
+            SetMeshStatus(CloudMeshView, cloud is null ? "L3 等待已开通私网的账号登录。" : "授权后加入个人私网。");
         MeshPermissionButton.IsVisible = cloud is not null && activeUnixMesh?.Source != UnixMeshSource.Cloud;
         NodeMeshPermissionButton.IsVisible = selfHosted is not null && activeUnixMesh?.Source != UnixMeshSource.Node;
         ConfigMeshPermissionButton.IsVisible = imported is not null && activeUnixMesh?.Source != UnixMeshSource.Config;
-        NodeMeshStatus.IsVisible = selfHosted is not null;
-        ConfigMeshStatus.IsVisible = imported is not null;
+        NodeMeshStatusGroup.IsVisible = selfHosted is not null;
+        ConfigMeshStatusGroup.IsVisible = imported is not null;
         if (activeUnixMesh?.Source != UnixMeshSource.Node)
-            NodeMeshStatus.Text = "授权后启动自托管 L3。";
+            SetMeshStatus(NodeMeshView, "授权后启动自托管 L3。");
         if (activeUnixMesh?.Source != UnixMeshSource.Config)
-            ConfigMeshStatus.Text = "授权后启动配置文件中的 L3。";
+            SetMeshStatus(ConfigMeshView, "授权后启动配置文件中的 L3。");
     }
 
     private void GrantUnixMeshPermission(object? sender, RoutedEventArgs e)
@@ -79,18 +80,19 @@ public sealed partial class MainWindow
         var lifetime = new CancellationTokenSource();
         meshLifetime = lifetime;
         activeUnixMesh = target;
-        var status = source switch
+        var view = source switch
         {
-            UnixMeshSource.Node => NodeMeshStatus,
-            UnixMeshSource.Config => ConfigMeshStatus,
-            _ => MeshStatus,
+            UnixMeshSource.Node => NodeMeshView,
+            UnixMeshSource.Config => ConfigMeshView,
+            _ => CloudMeshView,
         };
-        status.Text = "正在等待管理员授权…";
+        SetMeshStatus(view, "正在等待管理员授权…");
         ApplyUnixMesh();
-        meshTask = RunUnixMeshAsync(meshTask, target, message => status.Text = message, lifetime);
+        meshTask = RunUnixMeshAsync(meshTask, target, (message, peers) => SetMeshStatus(view, message, peers), lifetime);
     }
 
-    private async Task RunUnixMeshAsync(Task previous, UnixMeshTarget target, Action<string> report, CancellationTokenSource lifetime)
+    private async Task RunUnixMeshAsync(Task previous, UnixMeshTarget target, Action<string, MeshPeer[]?> report,
+        CancellationTokenSource lifetime)
     {
         var token = lifetime.Token;
         byte[]? certificate = null;
@@ -123,12 +125,12 @@ public sealed partial class MainWindow
                 L3Dns = options?.L3Dns ?? true,
             };
             var settings = new UnixMeshProcess.Settings(target.CreateServer(), target.Token, peer, cloud, certificate);
-            var progress = new Progress<string>(message =>
+            var progress = new Progress<(string Message, MeshPeer[]? Peers)>(update =>
             {
                 if (meshLifetime == lifetime)
-                    report(message);
+                    report(update.Message, update.Peers);
             });
-            await UnixMeshProcess.RunAsync(settings, ((IProgress<string>)progress).Report, token);
+            await UnixMeshProcess.RunAsync(settings, (message, peers) => ((IProgress<(string, MeshPeer[]?)>)progress).Report((message, peers)), token);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (OperationCanceledException) { failure = "管理员授权超时，请重试。"; }
@@ -147,7 +149,7 @@ public sealed partial class MainWindow
                 activeUnixMesh = null;
                 ApplyUnixMesh();
                 if (failure is not null)
-                    report(failure);
+                    report(failure, []);
             }
             lifetime.Dispose();
         }

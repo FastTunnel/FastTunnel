@@ -27,6 +27,10 @@ internal static class Program
             }
             catch (ArgumentException) { }
         }
+
+        if (OperatingSystem.IsWindows() && !SingleInstanceGuard.TryBecomePrimary())
+            return;
+
         AppBuilder.Configure<DesktopApplication>()
 #if WINDOWS_DESKTOP_ONLY
             .UseWin32()

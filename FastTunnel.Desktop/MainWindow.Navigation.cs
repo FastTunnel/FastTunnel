@@ -91,6 +91,11 @@ public sealed partial class MainWindow
         if (sender is not Button { Tag: string section } action)
             return;
 
+        ShowPeerSection(section, action);
+    }
+
+    private void ShowPeerSection(string section, Button? action)
+    {
         PeerOverviewPane.IsVisible = section == "overview";
         PeerSharePane.IsVisible = section == "share";
         PeerConnectPane.IsVisible = section == "connect";

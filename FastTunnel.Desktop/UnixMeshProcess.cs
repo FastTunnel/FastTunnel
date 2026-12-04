@@ -22,7 +22,7 @@ internal static partial class UnixMeshProcess
 
     internal sealed record Settings(SuiDaoServer Server, string Token, PeerOptions Options, bool Cloud, byte[]? Certificate = null);
 
-    internal static async Task RunAsync(Settings settings, Action<string> report, CancellationToken token)
+    internal static async Task RunAsync(Settings settings, Action<string, MeshPeer[]?> report, CancellationToken token)
     {
         if (OperatingSystem.IsWindows() || !IsSupported)
             throw new PlatformNotSupportedException();
@@ -80,7 +80,7 @@ internal static partial class UnixMeshProcess
                         var status = await ReadAsync(stream, MeshProtocolJsonContext.Default.Reply, token);
                         if (status is null || !status.Ok)
                             throw new IOException(status?.Status ?? "L3 进程已退出。");
-                        report(status.Status);
+                        report(status.Status, status.Peers);
                     }
                 }
                 catch (EndOfStreamException) when (!token.IsCancellationRequested)
@@ -178,17 +178,16 @@ internal static partial class UnixMeshProcess
             return 1;
         using var lifetime = new CancellationTokenSource();
         var token = lifetime.Token;
-        var updates = Channel.CreateBounded<string>(new BoundedChannelOptions(8) { FullMode = BoundedChannelFullMode.DropOldest });
-        using var logs = new MeshLogs(message => updates.Writer.TryWrite(message));
+        var updates = Channel.CreateBounded<Reply>(new BoundedChannelOptions(8) { FullMode = BoundedChannelFullMode.DropOldest });
+        using var logs = new MeshLogs(message => updates.Writer.TryWrite(new Reply(true, message)));
         var disconnected = stream.ReadAsync(new byte[1], token).AsTask();
         var reporting = ReportAsync();
-        var mesh = StartMeshAsync(settings, (roster, error) =>
+        var mesh = StartMeshAsync(settings, (roster, error, links) =>
         {
             if (error is not null)
-                updates.Writer.TryWrite(error);
+                updates.Writer.TryWrite(new Reply(true, error, Peers: []));
             else if (roster is not null)
-                updates.Writer.TryWrite(string.Join('\n', roster.Peers.Select(peer =>
-                    $"{(peer.Id == roster.Self ? "本机" : peer.Name)}  {peer.Ip}")));
+                updates.Writer.TryWrite(new Reply(true, "本机 L3 已就绪。", Peers: MeshPeersOf(roster, links)));
         }, logs, token);
         var completed = await Task.WhenAny(mesh, disconnected, reporting);
         await lifetime.CancelAsync();
@@ -204,12 +203,12 @@ internal static partial class UnixMeshProcess
 
         async Task ReportAsync()
         {
-            await foreach (var message in updates.Reader.ReadAllAsync(token))
-                await WriteAsync(stream, new Reply(true, message), MeshProtocolJsonContext.Default.Reply, token);
+            await foreach (var update in updates.Reader.ReadAllAsync(token))
+                await WriteAsync(stream, update, MeshProtocolJsonContext.Default.Reply, token);
         }
     }
 
-    private static async Task StartMeshAsync(Settings settings, Action<PeerNetworkRoster?, string?> report,
+    private static async Task StartMeshAsync(Settings settings, MeshStatusAction report,
         ILoggerFactory logs, CancellationToken token)
     {
         var config = new DefaultClientConfig { Server = settings.Server, Token = settings.Token, P2P = settings.Options };

@@ -11,15 +11,18 @@ namespace FastTunnel.Core.P2P;
 
 internal static class PeerUdpConnection
 {
+    /// <summary>一轮打洞的时间窗：候选地址交换、探测、选择、提交都要在里面完成。</summary>
+    internal static readonly TimeSpan PunchWindow = TimeSpan.FromSeconds(12);
+
     internal static async Task RunAsync(PeerUdpHub hub, PeerDirectControl.Attempt attempt,
         PeerWebSocket relay, string[] stunServers, SuiDaoServer[] coordinators, PeerGatewayMapper? gateway, bool visitor,
         PeerAttemptLog diagnostics, Func<PeerPipe, Task, Task> useTransport, CancellationToken token, CancellationToken directToken,
-        PeerUdpAuthentication? authentication = null, Action<IPEndPoint>? onPath = null)
+        PeerUdpAuthentication? authentication = null, Action<IPEndPoint>? onPath = null, TimeSpan? punchWindow = null)
     {
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(token);
         using var wireLifetime = CancellationTokenSource.CreateLinkedTokenSource(directToken);
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
-        deadline.CancelAfter(TimeSpan.FromSeconds(12));
+        deadline.CancelAfter(punchWindow ?? PunchWindow);
         var local = Guid.NewGuid();
         var incoming = hub.Register(local);
         try

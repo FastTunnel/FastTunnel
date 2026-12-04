@@ -21,6 +21,7 @@ using FastTunnel.Core.Config;
 using FastTunnel.Core.Models;
 using FastTunnel.Core.P2P;
 using Microsoft.Extensions.Logging.Abstractions;
+using static FastTunnel.Desktop.MeshServiceProtocol;
 
 namespace FastTunnel.Desktop;
 
@@ -143,8 +144,8 @@ public sealed partial class MainWindow : Window
                     await SignInAsync();
                 return;
             }
-            MeshStatus.IsVisible = true;
-            MeshStatus.Text = "暂时无法连接门户，正在重试。";
+            MeshStatusGroup.IsVisible = true;
+            SetMeshStatus(CloudMeshView, "暂时无法连接门户，正在重试。");
             await Task.Delay(TimeSpan.FromSeconds(10));
         }
     }
@@ -715,28 +716,28 @@ public sealed partial class MainWindow : Window
             ApplyInstalledMesh();
             return;
         }
-        MeshStatus.IsVisible = preferences.CloudL3 || nodeL3;
+        MeshStatusGroup.IsVisible = preferences.CloudL3 || nodeL3;
         MeshPermissionButton.IsVisible = (nodeL3 || preferences.CloudL3 && token is not null) && CanElevateMesh();
         if (MeshPermissionButton.IsVisible && nodeL3 && !preferences.CloudL3)
-            MeshStatus.Text = "自托管 L3 需要管理员权限。";
+            SetMeshStatus(CloudMeshView, "自托管 L3 需要管理员权限。");
         if (!preferences.CloudL3)
             return;
         if (token is null)
         {
-            MeshStatus.Text = "L3 等待已开通私网的账号登录。";
+            SetMeshStatus(CloudMeshView, "L3 等待已开通私网的账号登录。");
             return;
         }
         if (meshLifetime is not null)
             return;
         if (CanElevateMesh())
         {
-            MeshStatus.Text = "L3 需要管理员权限。";
+            SetMeshStatus(CloudMeshView, "L3 需要管理员权限。");
             MeshPermissionButton.IsVisible = true;
             return;
         }
         var lifetime = new CancellationTokenSource();
         meshLifetime = lifetime;
-        MeshStatus.Text = "正在加入个人私网…";
+        SetMeshStatus(CloudMeshView, "正在加入个人私网…");
         var config = new DefaultClientConfig
         {
             Server = new SuiDaoServer { ServerAddr = agent.ServerAddr, ServerPort = agent.ServerPort },
@@ -748,11 +749,11 @@ public sealed partial class MainWindow : Window
 
     private async Task RunMeshAsync(Task previous, DefaultClientConfig config, CancellationTokenSource lifetime)
     {
-        void Report(string message, bool needsPermission = false) => Dispatcher.UIThread.Post(() =>
+        void Report(string message, MeshPeer[]? peers = null, bool needsPermission = false) => Dispatcher.UIThread.Post(() =>
         {
             if (ReferenceEquals(meshLifetime, lifetime))
             {
-                MeshStatus.Text = message;
+                SetMeshStatus(CloudMeshView, message, peers);
                 MeshPermissionButton.IsVisible = needsPermission && CanElevateMesh();
             }
         });
@@ -764,17 +765,14 @@ public sealed partial class MainWindow : Window
             await Task.Run(async () =>
             {
                 using var certificate = CredentialStore.MeshCertificate();
-                await CloudMeshClient.RunAsync(new TunnelSession.ClientOptions(config), certificate, (roster, error) =>
+                await CloudMeshClient.RunAsync(new TunnelSession.ClientOptions(config), certificate, (roster, error, links) =>
                 {
                     if (error is not null)
                     {
-                        Report(error, needsPermission: roster is not null);
+                        Report(error, [], needsPermission: roster is not null);
                         return;
                     }
-                    var own = Array.Find(roster!.Peers, entry => entry.Id == roster.Self)!;
-                    var peers = roster.Peers.Where(entry => entry.Id != roster.Self)
-                        .Select(entry => $"{entry.Name}.ft  {entry.Ip}").ToArray();
-                    Report($"本机 {own.Name}.ft  {own.Ip}\n" + (peers.Length == 0 ? "暂无其他在线设备" : string.Join('\n', peers)));
+                    Report("本机 L3 已就绪。", MeshPeersOf(roster!, links));
                 }, NullLoggerFactory.Instance, lifetime.Token);
             }, lifetime.Token);
         }
@@ -782,7 +780,7 @@ public sealed partial class MainWindow : Window
         catch (Exception error)
         {
             Debug.WriteLine(error);
-            Report("个人私网暂时无法启动。");
+            Report("个人私网暂时无法启动。", []);
         }
         finally
         {
@@ -898,7 +896,7 @@ public sealed partial class MainWindow : Window
         }
         catch (Win32Exception)
         {
-            MeshStatus.Text = "未取得管理员权限。允许创建虚拟网卡后即可加入个人私网。";
+            SetMeshStatus(CloudMeshView, "未取得管理员权限。允许创建虚拟网卡后即可加入个人私网。");
             return false;
         }
     }

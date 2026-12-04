@@ -46,10 +46,10 @@ public sealed partial class MainWindow
         MeshPermissionButton.IsVisible = false;
         var cloud = preferences.CloudL3;
         var nodeL3 = SelfHosted && preferences.NodeL3;
-        MeshStatus.IsVisible = cloud || nodeL3 || configMeshServer is not null;
+        MeshStatusGroup.IsVisible = cloud || nodeL3 || configMeshServer is not null;
         if (cloud && (!profileReady || !profileSupportsMesh || savedToken is null))
         {
-            MeshStatus.Text = "L3 等待已开通私网的账号登录。";
+            SetMeshStatus(CloudMeshView, "L3 等待已开通私网的账号登录。");
             // A service already running unattended must survive the profile lookup.
             if (savedToken is not null && !profileReady)
                 return;
@@ -92,13 +92,13 @@ public sealed partial class MainWindow
                 {
                     var reply = await SendAsync(new("start", requested), lifetime.Token);
                     if (installedMeshLifetime == lifetime)
-                        MeshStatus.Text = reply.Status;
+                        SetMeshStatus(CloudMeshView, reply.Status, reply.Peers);
                 }
                 catch (Exception error) when (!lifetime.IsCancellationRequested
                     && (error is IOException or UnauthorizedAccessException or OperationCanceledException))
                 {
                     if (installedMeshLifetime == lifetime)
-                        MeshStatus.Text = "无法连接 FastTunnel L3 服务。请确认服务正在运行，且当前 Windows 用户是安装用户。";
+                        SetMeshStatus(CloudMeshView, "无法连接 FastTunnel L3 服务。请确认服务正在运行，且当前 Windows 用户是安装用户。");
                 }
                 await Task.Delay(TimeSpan.FromSeconds(4), lifetime.Token);
             }
@@ -109,8 +109,8 @@ public sealed partial class MainWindow
         {
             if (installedMeshLifetime == lifetime)
             {
-                MeshStatus.IsVisible = true;
-                MeshStatus.Text = "L3 服务未能应用设置，请检查服务和登录状态。";
+                MeshStatusGroup.IsVisible = true;
+                SetMeshStatus(CloudMeshView, "L3 服务未能应用设置，请检查服务和登录状态。");
             }
         }
         finally

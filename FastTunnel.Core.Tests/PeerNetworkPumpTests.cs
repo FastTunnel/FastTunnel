@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Http.Json;
 using System.Net.Sockets;
@@ -165,13 +166,15 @@ public class PeerNetworkPumpTests
         using var provider = await peer.ConnectAsync(server.Node(), secondToken, PeerProtocol.MeshService, null, [first, outsider], true, token);
         using (var untrusted = await peer.ConnectAsync(server.Node(), outsiderToken, PeerProtocol.MeshService, second, null, true, token))
             Assert.Null(await PeerProtocol.ReceiveTextAsync(untrusted, token));
-        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(token);
+        // 被打断的直连要在同一个会话里重打几轮才建得起来，比服务端的目录窗口更长，单独给时间
+        using var lifetime = interruptDirect ? new CancellationTokenSource(TimeSpan.FromSeconds(45))
+            : CancellationTokenSource.CreateLinkedTokenSource(token);
         await using var left = new FakeTun();
         await using var right = new FakeTun();
         await using var a = new PeerNetwork(roster1, left, NullLogger.Instance);
         await using var b = new PeerNetwork(roster2, right, NullLogger.Instance);
         await using var leftUdp = direct || interruptDirect ? new PeerUdpHub(0) : null;
-        await using var rightUdp = direct ? new PeerUdpHub(0) : null;
+        await using var rightUdp = direct || interruptDirect ? new PeerUdpHub(0) : null;
         using var visitor = interruptDirect ? null : await peer.ConnectAsync(server.Node(), firstToken,
             PeerProtocol.MeshService, second, null, direct, token);
         var diallerLink = visitor is null
@@ -189,7 +192,16 @@ public class PeerNetworkPumpTests
                 diallerLink = RunLinkAsync(visitor, true, roster1.Peers[1], firstCert, a, leftUdp);
             }
             work = Task.WhenAll(a.RunAsync(lifetime.Token), b.RunAsync(lifetime.Token), diallerLink, RunProviderAsync());
-            Assert.True(await PumpFixture.WaitUntilAsync(() => a.HasChannel(second) && b.HasChannel(first)));
+            // 直连被打断后要先重打几轮，所以等通的时间比一轮打洞窗口更长
+            Assert.True(await PumpFixture.WaitUntilAsync(() => a.HasChannel(second) && b.HasChannel(first),
+                interruptDirect ? TimeSpan.FromSeconds(40) : Timeout));
+            // 上报的链路类型要说真话：绕服务器中继的不能标成直连，反之也一样
+            var expected = direct || interruptDirect ? MeshLinkMode.Direct : MeshLinkMode.Relay;
+            Assert.All(new[] { a.Links().Single(), b.Links().Single() }, link =>
+            {
+                Assert.True(link.Ready);
+                Assert.Equal(expected, link.Mode);
+            });
             var outbound = TestPackets.Ipv4(PeerIpPacket.ProtocolUdp, a.VirtualIp, b.VirtualIp, [0x04, 0xb0, 0x00, 0x35]);
             var inbound = TestPackets.Ipv4(PeerIpPacket.ProtocolTcp, b.VirtualIp, a.VirtualIp, [0x00, 0x35, 0x04, 0xb0]);
             await left.SendFromKernelAsync(outbound);
@@ -214,8 +226,9 @@ public class PeerNetworkPumpTests
             await provider.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, null, lifetime.Token);
             using var replacement = await peer.ConnectAsync(server.Node(), secondToken, PeerProtocol.MeshService,
                 null, [first], true, lifetime.Token);
-            Assert.Equal("relay", await PeerProtocol.ReceiveTextAsync(replacement, lifetime.Token));
-            await RunLinkAsync(replacement, false, roster2.Peers[0], secondCert, b, null);
+            Assert.Equal("direct", await PeerProtocol.ReceiveTextAsync(replacement, lifetime.Token));
+            // 拨号方一轮打空不会马上让位中继，被叫方重连时仍是直连，由下一轮打洞把通道真正建起来
+            await RunLinkAsync(replacement, false, roster2.Peers[0], secondCert, b, rightUdp);
         }
 
         Task RunLinkAsync(ClientWebSocket socket, bool dialer, PeerNetworkEntry entry, X509Certificate2 certificate,
@@ -229,6 +242,155 @@ public class PeerNetworkPumpTests
             response.EnsureSuccessStatusCode();
             return (await response.Content.ReadFromJsonAsync(AppJsonContext.Default.PeerNetworkRoster, token))!;
         }
+    }
+
+    /// <summary>
+    /// 一次打洞失败不算数：拨号方要在同一个信令会话里换生成号重打，轮次用完才把失败交回外层。
+    /// 对端用假握手把每一轮当场判死，免得真的等满打洞窗口。
+    /// </summary>
+    [Fact]
+    public async Task CloudDialerPunchesSeveralRoundsBeforeGivingUp()
+    {
+        const string visitorId = "mesh-000001";
+        const string providerId = "mesh-000002";
+        using var visitorCert = MakeDeviceCertificate();
+        using var providerCert = MakeDeviceCertificate();
+        var cloud = new TestCloudGrants();
+        var visitorToken = cloud.Add('a', "tenant-a", "account-a", visitorId, visitorCert);
+        var providerToken = cloud.Add('b', "tenant-b", "account-a", providerId, providerCert);
+        using var server = await PeerNetworkTests.RosterServer.StartAsync(enableL3: false, cloud: cloud);
+        using var lifetime = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var token = lifetime.Token;
+        using var peer = new PeerClient(new TestOptionsMonitor<DefaultClientConfig>(new()), NullLogger<PeerClient>.Instance);
+        // 两边都要先领一次目录把设备登记进台账，否则服务端不认这条组网信令连接
+        using var enrolled = await server.SendAsync(providerToken);
+        enrolled.EnsureSuccessStatusCode();
+        using var rosterResponse = await server.SendAsync(visitorToken);
+        rosterResponse.EnsureSuccessStatusCode();
+        var roster = (await rosterResponse.Content.ReadFromJsonAsync(AppJsonContext.Default.PeerNetworkRoster, token))!;
+        using var provider = await peer.ConnectAsync(server.Node(), providerToken, PeerProtocol.MeshService, null, [visitorId], true, token);
+        using var visitor = await peer.ConnectAsync(server.Node(), visitorToken, PeerProtocol.MeshService, providerId, null, true, token);
+        Assert.Equal("direct", await PeerProtocol.ReceiveTextAsync(provider, token));
+        Assert.Equal("direct", await PeerProtocol.ReceiveTextAsync(visitor, token));
+        await using var tun = new FakeTun();
+        await using var network = new PeerNetwork(roster, tun, NullLogger.Instance);
+        await using var hub = new PeerUdpHub(0);
+        var generations = new List<string>();
+        var noise = RejectEveryRoundAsync(provider, generations, lifetime.Token);
+        try
+        {
+            await Assert.ThrowsAsync<IOException>(() => peer.RunCloudDirectLinkAsync(visitor, true,
+                roster.Peers[1], visitorCert, network, hub, server.Node(), [], lifetime.Token));
+            // 每一轮都换了新的生成号，用完 DirectPunchRounds 轮才把失败交回外层
+            Assert.Equal(Enumerable.Range(1, PeerClient.DirectPunchRounds).Select(static round => round.ToString()), generations);
+        }
+        finally
+        {
+            lifetime.Cancel();
+            await noise;
+        }
+    }
+
+    /// <summary>
+    /// 假对端：每一轮只回一个不合法的握手，把打洞当场判死，测试就不用真的等满打洞窗口。
+    /// 服务端配对时发的模式文本没有生成号前缀，需要的话交给 <paramref name="onMode"/> 记下来。
+    /// </summary>
+    private static async Task RejectEveryRoundAsync(WebSocket socket, List<string> generations, CancellationToken token,
+        Action<string>? onMode = null)
+    {
+        try
+        {
+            while (true)
+            {
+                var signal = await PeerProtocol.ReceiveTextAsync(socket, token);
+                if (signal is null)
+                    return;
+                var split = signal.IndexOf('\n');
+                if (split <= 0)
+                {
+                    onMode?.Invoke(signal);
+                    continue;
+                }
+                if (!signal.AsSpan(split + 1).StartsWith('K'))
+                    continue;
+                generations.Add(signal[..split]);
+                await PeerProtocol.SendTextAsync(socket, signal[..split] + "\nXX", token);
+            }
+        }
+        catch (Exception error) when (error is OperationCanceledException or WebSocketException) { }
+    }
+
+    /// <summary>
+    /// 拨号方一轮都打不通时也不能死磕直连：同一个会话打满 DirectPunchRounds 轮、连续
+    /// DirectFallbackRounds 个会话都没结果，才让服务端改派中继。失败是从异常里抛出来的，
+    /// 记账必须照样发生，否则这台机器永远要不回中继，成员一直停在「未连通」。
+    /// </summary>
+    [Fact]
+    public async Task CloudDialerFallsBackToRelayAfterExhaustingPunchSessions()
+    {
+        const string visitorId = "mesh-000001";
+        const string providerId = "mesh-000002";
+        using var visitorCert = MakeDeviceCertificate();
+        using var providerCert = MakeDeviceCertificate();
+        var cloud = new TestCloudGrants();
+        var visitorToken = cloud.Add('a', "tenant-a", "account-a", visitorId, visitorCert);
+        var providerToken = cloud.Add('b', "tenant-b", "account-a", providerId, providerCert);
+        using var server = await PeerNetworkTests.RosterServer.StartAsync(enableL3: false, cloud: cloud);
+        using var enrolled = await server.SendAsync(providerToken);
+        enrolled.EnsureSuccessStatusCode();
+        using var rosterResponse = await server.SendAsync(visitorToken);
+        rosterResponse.EnsureSuccessStatusCode();
+        var roster = (await rosterResponse.Content.ReadFromJsonAsync(AppJsonContext.Default.PeerNetworkRoster, server.Timeout.Token))!;
+        using var peer = new PeerClient(new TestOptionsMonitor<DefaultClientConfig>(new()), NullLogger<PeerClient>.Instance);
+        await using var tun = new FakeTun();
+        await using var network = new PeerNetwork(roster, tun, NullLogger.Instance);
+        await using var hub = new PeerUdpHub(0);
+        using var lifetime = new CancellationTokenSource(TimeSpan.FromSeconds(40));
+        var modes = new ConcurrentQueue<string>();
+        var provider = AnswerAsBrokenPeerAsync();
+        var dialler = peer.MaintainCloudLinkAsync(new DefaultClientConfig { Token = visitorToken }, server.Node(),
+            roster.Peers[1], visitorCert, network, hub, lifetime.Token);
+        try
+        {
+            Assert.True(await PumpFixture.WaitUntilAsync(() => modes.Count > PeerClient.DirectFallbackRounds),
+                $"拨号方耗尽直连机会后没换成中继，实际收到 {string.Join(',', modes)}");
+            Assert.All(modes.Take(PeerClient.DirectFallbackRounds), mode => Assert.Equal("direct", mode));
+            Assert.Equal("relay", modes.ToArray()[PeerClient.DirectFallbackRounds]);
+        }
+        finally
+        {
+            lifetime.Cancel();
+            await Task.WhenAll(provider, dialler).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        }
+
+        async Task AnswerAsBrokenPeerAsync()
+        {
+            var ignored = new List<string>();
+            while (!lifetime.IsCancellationRequested)
+            {
+                using var socket = await peer.ConnectAsync(server.Node(), providerToken, PeerProtocol.MeshService,
+                    null, [visitorId], true, lifetime.Token);
+                // 一个台账槽位只服务一次配对，会话结束就得重新登记，拨号方才配对得上下一轮
+                await RejectEveryRoundAsync(socket, ignored, lifetime.Token, modes.Enqueue);
+            }
+        }
+    }
+
+    /// <summary>
+    /// 直连让位中继的口径：拨号方要连续几轮打不通才改派中继，而承载过流量的断开属于偶发，不记失败轮次。
+    /// </summary>
+    [Fact]
+    public void CloudDirectLinkKeepsPreferringPunchesAfterASingleFailure()
+    {
+        Assert.True(PeerClient.DirectPunchRounds > 1, "同一个会话里要重打几轮洞");
+        Assert.True(PeerClient.DirectFallbackRounds > 1, "一次失败不能让位中继");
+        for (var misses = 0; misses < PeerClient.DirectFallbackRounds; misses++)
+            Assert.True(PeerClient.PreferDirect(true, misses), $"拨号方连续失败 {misses} 轮后仍应争取直连");
+        Assert.False(PeerClient.PreferDirect(true, PeerClient.DirectFallbackRounds));
+        Assert.All(new[] { 0, 1, 99 }, misses => Assert.True(PeerClient.PreferDirect(false, misses), "被叫方始终按直连注册"));
+        Assert.Equal(1, PeerClient.DirectMissesAfter(0, TimeSpan.FromSeconds(3)));
+        Assert.Equal(PeerClient.DirectFallbackRounds, PeerClient.DirectMissesAfter(PeerClient.DirectFallbackRounds - 1, TimeSpan.Zero));
+        Assert.Equal(0, PeerClient.DirectMissesAfter(PeerClient.DirectFallbackRounds - 1, PeerClient.DirectCarryingWindow));
     }
 
     private static X509Certificate2 MakeDeviceCertificate()
@@ -324,6 +486,58 @@ public class PeerNetworkPumpTests
         Assert.Equal(packet, await fixture.ReceiveFromPeerAsync(Timeout));
     }
 
+    /// <summary>
+    /// 上报的通道实况要区分「目录里有这台设备」和「本机真能把包交到它手上」：
+    /// 没通道时计数递增、链路类型留空，通道就绪后清零并说清走的是直连还是中继。
+    /// </summary>
+    [Theory]
+    [InlineData(MeshLinkMode.Direct)]
+    [InlineData(MeshLinkMode.Relay)]
+    public async Task 通道实况按成员给出就绪状态丢弃计数与链路类型(MeshLinkMode incoming)
+    {
+        await using var fixture = new PumpFixture(incoming);
+        Assert.Equal([new MeshLink(Nas, NasIp, Ready: false, Dropped: 0)], fixture.Network.Links());
+
+        for (var attempt = 0; attempt < 3; attempt++)
+        {
+            await fixture.Tun.SendFromKernelAsync(
+                TestPackets.Ipv4(PeerIpPacket.ProtocolTcp, LaptopIp, NasIp, [0x04, 0xB0, 0x01, 0xBB]));
+        }
+
+        Assert.True(await PumpFixture.WaitUntilAsync(() => fixture.Network.Links()[0].Dropped >= 3),
+            "未就绪成员的丢弃包没有计入上报");
+        Assert.False(fixture.Network.Links()[0].Ready);
+        // 没通道时不能凭空说它走中继，界面才不会把「还没建起来」显示成「绕了服务器」
+        Assert.Null(fixture.Network.Links()[0].Mode);
+
+        await fixture.ConnectAsync();
+        var link = Assert.Single(fixture.Network.Links());
+        Assert.True(link.Ready);
+        Assert.Equal(0, link.Dropped);
+        Assert.Equal(incoming, link.Mode);
+    }
+
+    /// <summary>
+    /// 链路类型只有一个口径来源：管道里的写法、界面文案、换算回去三者必须自洽，
+    /// 旧进程没上报或写了不认识的值时一律换算成 null，由界面什么都不标。
+    /// </summary>
+    [Fact]
+    public void 链路类型的管道写法与界面文案同源()
+    {
+        Assert.Equal("direct", MeshLinkMode.Direct.Token());
+        Assert.Equal("relay", MeshLinkMode.Relay.Token());
+        // 界面与终端只认这一份文案；还没上报链路类型时只能说就绪，不能凭空说它绕了服务器或走了直连
+        Assert.Equal("P2P 直连", MeshLinkModes.Text(MeshLinkMode.Direct));
+        Assert.Equal("服务端中继", MeshLinkModes.Text(MeshLinkMode.Relay));
+        Assert.Equal("通道就绪", MeshLinkModes.Text((MeshLinkMode?)null));
+        Assert.Equal(MeshLinkMode.Direct, MeshLinkModes.Parse(MeshLinkMode.Direct.Token()));
+        Assert.Equal(MeshLinkMode.Relay, MeshLinkModes.Parse(MeshLinkMode.Relay.Token()));
+        Assert.Null(MeshLinkModes.Parse(null));
+        Assert.Null(MeshLinkModes.Parse(""));
+        Assert.Null(MeshLinkModes.Parse("P2P 直连"));
+        Assert.Null(MeshLinkModes.Parse("unknown"));
+    }
+
     [Fact]
     public async Task 成员送来的包交回网卡()
     {
@@ -417,15 +631,18 @@ public class PeerNetworkPumpTests
         await using var answerTun = new FakeTun();
         await using var dialerSide = new PeerNetwork(Roster(), dialerTun, NullLogger.Instance);
         await using var answerSide = new PeerNetwork(NasRoster(), answerTun, NullLogger.Instance);
-        var dialer = PeerClient.CreateMux(dialerPipe, null, null, NullLogger.Instance);
-        var answer = PeerClient.CreateMux(answerPipe, null, answerSide, NullLogger.Instance);
+        var dialer = PeerClient.CreateMux(dialerPipe, null, null, MeshLinkMode.Direct, NullLogger.Instance);
+        var answer = PeerClient.CreateMux(answerPipe, null, answerSide, MeshLinkMode.Direct, NullLogger.Instance);
         var loops = new[] { dialer.RunAsync(), answer.RunAsync(),
             dialerSide.RunAsync(cts.Token), answerSide.RunAsync(cts.Token) };
         try
         {
             var stream = await dialer.OpenStreamAsync(dialerSide.NewTarget(), cts.Token);
-            _ = dialerSide.ServeAsync(Nas, stream, cts.Token);
+            _ = dialerSide.ServeAsync(Nas, stream, MeshLinkMode.Direct, cts.Token);
             Assert.True(await PumpFixture.WaitUntilAsync(() => answerSide.HasChannel(Laptop) && dialerSide.HasChannel(Nas)));
+            // 被叫方的通道是 CreateMux 的接受回调建的，链路类型要跟着会话一起传到底，不能只在本机侧说直连
+            Assert.Equal(MeshLinkMode.Direct, dialerSide.Links().Single().Mode);
+            Assert.Equal(MeshLinkMode.Direct, answerSide.Links().Single().Mode);
 
             var outbound = TestPackets.Ipv4(PeerIpPacket.ProtocolTcp, LaptopIp, NasIp, [0x04, 0xB0, 0x01, 0xBB]);
             await dialerTun.SendFromKernelAsync(outbound);
@@ -455,8 +672,8 @@ public class PeerNetworkPumpTests
         await using var answerTun = new FakeTun();
         await using var dialerSide = new PeerNetwork(Roster(), dialerTun, NullLogger.Instance);
         await using var answerSide = new PeerNetwork(NasRoster(), answerTun, NullLogger.Instance);
-        var dialer = PeerClient.CreateMux(dialerPipe, null, null, NullLogger.Instance);
-        var answer = PeerClient.CreateMux(answerPipe, null, answerSide, NullLogger.Instance);
+        var dialer = PeerClient.CreateMux(dialerPipe, null, null, MeshLinkMode.Direct, NullLogger.Instance);
+        var answer = PeerClient.CreateMux(answerPipe, null, answerSide, MeshLinkMode.Direct, NullLogger.Instance);
         var loops = new[] { dialer.RunAsync(), answer.RunAsync(),
             dialerSide.RunAsync(cts.Token), answerSide.RunAsync(cts.Token) };
         try
@@ -467,7 +684,7 @@ public class PeerNetworkPumpTests
             Assert.False(answerSide.HasChannel(Laptop) || answerSide.HasChannel(Nas));
 
             var stream = await dialer.OpenStreamAsync(dialerSide.NewTarget(), cts.Token);
-            _ = dialerSide.ServeAsync(Nas, stream, cts.Token);
+            _ = dialerSide.ServeAsync(Nas, stream, MeshLinkMode.Direct, cts.Token);
             Assert.True(await PumpFixture.WaitUntilAsync(() => answerSide.HasChannel(Laptop) && dialerSide.HasChannel(Nas)));
         }
         finally
@@ -638,13 +855,14 @@ public class PeerNetworkPumpTests
     /// 虚拟网卡 + 组网泵 + 与生产接线一致的接受路径：先按 SYN 声明的地址认领成员，再交给泵。
     /// 每条被接受的流都留在 <see cref="Local"/> 里，方便断言「哪条被关掉了」。
     /// </summary>
+    /// <param name="incoming">成员连进来时走的是直连还是会话中继，生产里由建会话的那一侧决定。</param>
     private sealed class PumpFixture : IDisposable, IAsyncDisposable
     {
         private readonly CancellationTokenSource cts = new();
         private readonly TestMuxPair pair;
         private MuxStream? peer;
 
-        internal PumpFixture()
+        internal PumpFixture(MeshLinkMode incoming = MeshLinkMode.Direct)
         {
             Network = new PeerNetwork(Roster(), Tun, NullLogger.Instance);
             pair = new TestMuxPair((stream, request) =>
@@ -652,7 +870,7 @@ public class PeerNetworkPumpTests
                 Local.Add(stream);
                 if (Network.TryAdmit(request, out var peerId))
                 {
-                    _ = Network.ServeAsync(peerId, stream, cts.Token);
+                    _ = Network.ServeAsync(peerId, stream, incoming, cts.Token);
                 }
                 else
                 {
@@ -702,9 +920,9 @@ public class PeerNetworkPumpTests
                 ? throw new InvalidOperationException("尚未建立通道")
                 : peer.WriteDatagramAsync(packet, cts.Token).AsTask();
 
-        internal static async Task<bool> WaitUntilAsync(Func<bool> condition)
+        internal static async Task<bool> WaitUntilAsync(Func<bool> condition, TimeSpan? within = null)
         {
-            var deadline = DateTime.UtcNow + Timeout;
+            var deadline = DateTime.UtcNow + (within ?? Timeout);
             while (DateTime.UtcNow < deadline)
             {
                 if (condition())

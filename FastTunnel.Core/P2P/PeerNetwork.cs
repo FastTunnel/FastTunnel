@@ -8,6 +8,61 @@ using Microsoft.Extensions.Logging;
 
 namespace FastTunnel.Core.P2P;
 
+/// <summary>本端到某个组网成员的数据实际走了哪条路。</summary>
+public enum MeshLinkMode
+{
+    /// <summary>UDP 打洞或 TCP/TLS 直达对端，流量不经过服务器。</summary>
+    Direct,
+    /// <summary>流量经服务器的 WSS 连接转发。</summary>
+    Relay,
+}
+
+/// <summary>
+/// 链路口径只写在这里一次：跨进程用 <see cref="MeshLinkModes.Token"/>，给人看用
+/// <see cref="MeshLinkModes.Text"/>，免得桌面端、命令行、服务各留一份会互相漂移的文案。
+/// </summary>
+public static class MeshLinkModes
+{
+    internal const string DirectToken = "direct";
+    internal const string RelayToken = "relay";
+
+    /// <summary>写进管道协议（桌面端与服务之间、主进程与提权子进程之间）的稳定写法。</summary>
+    public static string Token(this MeshLinkMode mode) => mode == MeshLinkMode.Direct ? DirectToken : RelayToken;
+
+    /// <summary>界面与终端共用的说法。链路类型还没上报时只能说「通道就绪」，不猜直连还是中继。</summary>
+    public static string Text(this MeshLinkMode? mode) => mode switch
+    {
+        MeshLinkMode.Direct => "P2P 直连",
+        MeshLinkMode.Relay => "服务端中继",
+        _ => "通道就绪",
+    };
+
+    /// <summary>管道里的写法换算成链路类型；旧版进程没上报或写法不认识时返回 null，界面就什么都不标。</summary>
+    public static MeshLinkMode? Parse(string? token) => token switch
+    {
+        DirectToken => MeshLinkMode.Direct,
+        RelayToken => MeshLinkMode.Relay,
+        _ => null,
+    };
+}
+
+/// <summary>
+/// 某个成员通道的真实状态。目录里有地址、网卡已就绪，都不代表本端能把包交到这个人手上：
+/// 通道没建起来时包会被直接丢弃，界面要把这两件事分开说。
+/// </summary>
+/// <param name="PeerId">成员编号。</param>
+/// <param name="Ip">成员在组网里的虚拟地址。</param>
+/// <param name="Ready">本端是否已有可用通道。</param>
+/// <param name="Dropped">自上次通道就绪以来因没有通道而丢弃的包数。</param>
+/// <param name="Mode">通道实际走的链路；没有通道时为 null。</param>
+public sealed record MeshLink(string PeerId, string Ip, bool Ready, long Dropped, MeshLinkMode? Mode = null);
+
+/// <summary>
+/// L3 状态上报。<paramref name="error"/> 为 null 表示本端已就绪，此时 <paramref name="links"/>
+/// 给出每个成员的通道实况；<paramref name="roster"/> 为 null 表示连目录都没拿到。
+/// </summary>
+public delegate void MeshStatusAction(PeerNetworkRoster? roster, string? error, MeshLink[] links);
+
 /// <summary>
 /// L3 组网泵。本机虚拟网卡上发往网段的 IP 包按目的地址投给对应成员，成员送来的包再交回网卡；
 /// TCP / UDP 状态仍由两端内核负责，这里只搬运完整的 IPv4 包。
@@ -21,6 +76,7 @@ internal sealed class PeerNetwork(PeerNetworkRoster roster, ITunDevice device, I
 
     private readonly ConcurrentDictionary<string, Channel> channels = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, byte> warned = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, long> dropped = new(StringComparer.OrdinalIgnoreCase);
     private readonly PeerNetworkCidr cidr = PeerNetworkCidr.Parse(roster.Cidr)!;
     private readonly IPAddress? self = ParseOwn(roster);
 
@@ -38,6 +94,13 @@ internal sealed class PeerNetwork(PeerNetworkRoster roster, ITunDevice device, I
     internal string[] Peers => [.. roster.Peers
         .Select(x => x.Id)
         .Where(id => !string.Equals(id, roster.Self, StringComparison.OrdinalIgnoreCase))];
+
+    /// <summary>每个成员的通道就绪状态、链路类型与丢弃计数，供上层如实展示；目录顺序即返回顺序。</summary>
+    internal MeshLink[] Links() => [.. roster.Peers
+        .Where(peer => !string.Equals(peer.Id, roster.Self, StringComparison.OrdinalIgnoreCase))
+        .Select(peer => channels.TryGetValue(peer.Id, out var channel)
+            ? new MeshLink(peer.Id, peer.Ip, true, dropped.GetValueOrDefault(peer.Id), channel.Mode)
+            : new MeshLink(peer.Id, peer.Ip, false, dropped.GetValueOrDefault(peer.Id)))];
 
     /// <summary>为某个成员开 MUX 流时要写的目标：把本端地址写在 Host 里，对端据此认领通道。</summary>
     internal SwapRequest NewTarget() => new()
@@ -97,6 +160,7 @@ internal sealed class PeerNetwork(PeerNetworkRoster roster, ITunDevice device, I
 
             if (!channels.TryGetValue(peerId, out var channel))
             {
+                dropped.AddOrUpdate(peerId, 1, static (_, count) => count + 1);
                 if (warned.TryAdd(peerId, 0))
                 {
                     logger.LogInformation("P2P 组网到 {Peer} 的通道未就绪，先丢弃发往 {Host} 的包（内核会自动重传）",
@@ -120,7 +184,8 @@ internal sealed class PeerNetwork(PeerNetworkRoster roster, ITunDevice device, I
     }
 
     /// <summary>承载一个成员的双向通道：对端送来的包写回网卡，本端发出的包由 <see cref="RunAsync"/> 投递。</summary>
-    internal async Task ServeAsync(string peerId, MuxStream stream, CancellationToken token)
+    /// <param name="mode">这条流是从直连还是会话中继上开出来的，界面据此说明流量有没有绕服务器。</param>
+    internal async Task ServeAsync(string peerId, MuxStream stream, MeshLinkMode mode, CancellationToken token)
     {
         var ip = IpOf(peerId);
         if (ip.Length == 0)
@@ -130,7 +195,7 @@ internal sealed class PeerNetwork(PeerNetworkRoster roster, ITunDevice device, I
             return;
         }
 
-        var channel = new Channel(ip, stream);
+        var channel = new Channel(ip, stream, mode);
         if (!channels.TryAdd(peerId, channel))
         {
             // 两端同时主动连接时会出现第二条通道，保留先到的一条，避免同一对成员互相抢路由
@@ -139,7 +204,9 @@ internal sealed class PeerNetwork(PeerNetworkRoster roster, ITunDevice device, I
             return;
         }
 
-        logger.LogInformation("P2P 组网通道已就绪：{Peer}（{Ip}）经 {Device}", peerId, ip, device.Name);
+        dropped.TryRemove(peerId, out _);
+        logger.LogInformation("P2P 组网通道已就绪：{Peer}（{Ip}）经 {Device}，{Mode}",
+            peerId, ip, device.Name, MeshLinkModes.Text(mode));
         Exception? failure = null;
         try
         {
@@ -245,11 +312,14 @@ internal sealed class PeerNetwork(PeerNetworkRoster roster, ITunDevice device, I
     private static string IpOf(PeerNetworkRoster roster, string peerId) => Array
         .Find(roster.Peers, peer => string.Equals(peer.Id, peerId, StringComparison.OrdinalIgnoreCase))?.Ip ?? "";
 
-    private sealed class Channel(string ip, MuxStream stream)
+    private sealed class Channel(string ip, MuxStream stream, MeshLinkMode mode)
     {
         /// <summary>该成员在组网目录里的地址，用于校验对端送来的包的源地址。</summary>
         internal string Ip { get; } = ip;
 
         internal MuxStream Stream { get; } = stream;
+
+        /// <summary>这条通道建立时用的链路，之后不换：流量实际就从它上面走。</summary>
+        internal MeshLinkMode Mode { get; } = mode;
     }
 }

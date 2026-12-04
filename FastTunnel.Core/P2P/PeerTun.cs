@@ -42,7 +42,7 @@ internal static class PeerTun
             ? [.. roster.Peers.Where(peer => peer != own && cidr.TryAddress(peer.Ip, out _)).Select(peer => peer.Ip).Distinct()]
             : null;
         var setup = new TunSetup(requested, own.Ip, memberRoutes ? "255.255.255.255" : cidr.NetMask().ToString(),
-            memberRoutes ? 32 : cidr.PrefixLength, Mtu(options), options.L3Dns, routes);
+            memberRoutes ? 32 : cidr.PrefixLength, Mtu(options), options.L3Dns, routes, cidr.Text);
         if (macOS)
         {
             return MacTun.TryCreate(setup, cidr.Text, logger);

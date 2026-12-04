@@ -233,7 +233,7 @@ public sealed class CloudPeerPorts(SuiDaoServer server, string credential, X509C
         async Task ForwardAsync(PeerPipe pipe, Task wire)
         {
             await using var mux = PeerClient.CreateMux(pipe, visitor ? null : new PeerServiceOptions { LocalPort = port },
-                null, logger);
+                null, MeshLinkMode.Direct, logger);
             var loop = mux.RunAsync();
             try
             {

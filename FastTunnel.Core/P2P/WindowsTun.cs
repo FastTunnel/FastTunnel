@@ -31,10 +31,33 @@ internal sealed class WindowsTun : ITunDevice
     private volatile bool stopped;
     private readonly List<string> memberRoutes = [];
     private bool hasMeshDnsRule;
+    private FirewallRule? meshRule;
 
     private const string MeshDnsLabel = "FastTunnel personal mesh";
     private const string RemoveMeshDns = "Get-DnsClientNrptRule | Where-Object DisplayName -eq '" + MeshDnsLabel
         + "' | ForEach-Object { Remove-DnsClientNrptRule -Name $_.Name -Force }";
+
+    /// <summary>一条防火墙规则的下发与撤销参数：两者共用同一个名字，避免撤销时认错规则。</summary>
+    internal sealed record FirewallRule(string Name, string[] Add, string[] Remove);
+
+    /// <summary>
+    /// 新建的虚拟网卡会被 Windows 归到「未识别的网络」，入站 ICMPv4 默认全丢：隧道明明是通的，
+    /// <c>ping</c> 却只会返回超时。这里给这块网卡放行本网段的 Echo Request，
+    /// 范围和接口都限死，不影响网卡之外的任何流量。网段非法时不生成规则，免得漏出一条 <c>remoteip=any</c>。
+    /// </summary>
+    internal static FirewallRule? MeshFirewallRule(string interfaceName, string? cidr)
+    {
+        if (PeerNetworkCidr.Parse(cidr) is not { } network)
+        {
+            return null;
+        }
+
+        var name = $"FastTunnel L3 ({interfaceName})";
+        return new FirewallRule(name,
+            ["advfirewall", "firewall", "add", "rule", $"name={name}", "dir=in", "action=allow",
+                "protocol=icmpv4:8,any", $"remoteip={network.Text}", $"interface={interfaceName}"],
+            ["advfirewall", "firewall", "delete", "rule", $"name={name}"]);
+    }
 
     private WindowsTun(string name)
     {
@@ -142,6 +165,8 @@ internal sealed class WindowsTun : ITunDevice
             memberRoutes.Add(route);
         }
 
+        ConfigureFirewall(setup, logger);
+
         if (setup.Dns)
         {
             if (setup.MemberRoutes is not null)
@@ -151,6 +176,29 @@ internal sealed class WindowsTun : ITunDevice
         }
 
         return true;
+    }
+
+    /// <summary>放行规则配不上只影响 <c>ping</c>，不影响转发，所以不否决这块网卡。</summary>
+    private void ConfigureFirewall(TunSetup setup, ILogger logger)
+    {
+        if (MeshFirewallRule(setup.Name, setup.Cidr) is not { } rule)
+        {
+            logger.LogWarning("组网网段 {Cidr} 无法用于防火墙规则，未放行 ICMPv4 入站", setup.Cidr);
+            return;
+        }
+
+        // 上一次运行留下的同名规则会叠加，先按名字清一遍再下发
+        TunProcess.Run(Netsh, rule.Remove);
+        var (code, error) = TunProcess.Run(Netsh, rule.Add);
+        if (code != 0)
+        {
+            logger.LogWarning("无法在虚拟网卡 {Name} 上放行组网网段的 ICMPv4 入站：{Error}；到成员的 ping 仍会被系统丢弃",
+                setup.Name, error.Length == 0 ? "无输出" : error);
+            return;
+        }
+
+        meshRule = rule;
+        logger.LogInformation("虚拟网卡 {Name} 已放行来自 {Cidr} 的 ICMPv4 入站", setup.Name, setup.Cidr);
     }
 
     private void ConfigureMeshDns(TunSetup setup, ILogger logger)
@@ -290,6 +338,11 @@ internal sealed class WindowsTun : ITunDevice
         foreach (var route in memberRoutes)
             TunProcess.Run(Netsh, ["interface", "ipv4", "delete", "route", route + "/32", $"interface={Name}", "store=active"]);
         memberRoutes.Clear();
+        if (meshRule is { } rule)
+        {
+            TunProcess.Run(Netsh, rule.Remove);
+            meshRule = null;
+        }
         if (hasMeshDnsRule)
         {
             RunDnsPolicy(RemoveMeshDns);

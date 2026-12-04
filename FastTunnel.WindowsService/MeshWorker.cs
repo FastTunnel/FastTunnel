@@ -22,6 +22,7 @@ internal sealed partial class MeshWorker(ILoggerFactory logs, ILogger<MeshWorker
     private CancellationTokenSource? meshLifetime;
     private Task mesh = Task.CompletedTask;
     private string status = "L3 未开启。";
+    private MeshPeer[]? meshPeers;
     private long lease;
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -141,7 +142,7 @@ internal sealed partial class MeshWorker(ILoggerFactory logs, ILogger<MeshWorker
                 default:
                     return new(false, "不支持的 L3 服务操作。");
             }
-            return new(true, Volatile.Read(ref status), active?.Unattended == true);
+            return new(true, Volatile.Read(ref status), active?.Unattended == true, Volatile.Read(ref meshPeers));
         }
         catch (Exception error) when (error is ArgumentException or CryptographicException or FormatException
             or IOException or UnauthorizedAccessException)
@@ -194,6 +195,7 @@ internal sealed partial class MeshWorker(ILoggerFactory logs, ILogger<MeshWorker
         active = settings;
         lease = Environment.TickCount64 + 20_000;
         Volatile.Write(ref status, "L3 正在连接…");
+        Volatile.Write(ref meshPeers, []);
         meshLifetime = CancellationTokenSource.CreateLinkedTokenSource(token);
         var lifetime = meshLifetime;
         mesh = Task.Run(() => RunMeshAsync(settings, lifetime.Token), CancellationToken.None);
@@ -212,11 +214,10 @@ internal sealed partial class MeshWorker(ILoggerFactory logs, ILogger<MeshWorker
                 P2P = new PeerOptions { EnableL3 = true, L3Dns = true,
                     L3Interface = certificate is null ? "FastTunnel" : CloudMeshClient.InterfaceName },
             };
-            void Report(PeerNetworkRoster? roster, string? error)
+            void Report(PeerNetworkRoster? roster, string? error, MeshLink[] links)
             {
-                var own = roster?.Peers.FirstOrDefault(peer => peer.Id == roster.Self);
-                Volatile.Write(ref status, error ?? $"L3 已连接 · {own?.Ip}\n" +
-                    string.Join('\n', roster?.Peers.Where(peer => peer.Id != roster.Self).Select(peer => $"{peer.Name}.ft  {peer.Ip}") ?? []));
+                Volatile.Write(ref status, error ?? "本机 L3 已就绪。");
+                Volatile.Write(ref meshPeers, error is not null || roster is null ? [] : MeshPeersOf(roster, links));
             }
             if (certificate is null)
                 await CloudMeshClient.RunSelfHostedAsync(config, Report, logs, token);
@@ -228,6 +229,7 @@ internal sealed partial class MeshWorker(ILoggerFactory logs, ILogger<MeshWorker
         {
             logger.LogError("L3 worker failed: {ErrorType}", error.GetType().Name);
             Volatile.Write(ref status, "L3 服务连接已中断，请重新开启。");
+            Volatile.Write(ref meshPeers, []);
         }
     }
 
@@ -242,6 +244,7 @@ internal sealed partial class MeshWorker(ILoggerFactory logs, ILogger<MeshWorker
             meshLifetime = null;
         }
         Volatile.Write(ref status, "L3 未开启。");
+        Volatile.Write(ref meshPeers, []);
     }
 
     internal sealed record StoredSettings(string Owner, Settings Settings);

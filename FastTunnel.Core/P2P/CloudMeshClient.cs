@@ -11,14 +11,14 @@ public static class CloudMeshClient
     public const string InterfaceName = "FastTunnelMesh";
 
     public static async Task RunAsync(IOptionsMonitor<DefaultClientConfig> options, X509Certificate2 certificate,
-        Action<PeerNetworkRoster?, string?> status, ILoggerFactory loggerFactory, CancellationToken token)
+        MeshStatusAction status, ILoggerFactory loggerFactory, CancellationToken token)
     {
         using var client = new PeerClient(options, loggerFactory.CreateLogger<PeerClient>());
         await client.RunCloudAsync(certificate, status, token);
     }
 
     /// <summary>Runs a self-hosted L3 channel in a desktop worker or service.</summary>
-    public static async Task RunSelfHostedAsync(DefaultClientConfig config, Action<PeerNetworkRoster?, string?> status,
+    public static async Task RunSelfHostedAsync(DefaultClientConfig config, MeshStatusAction status,
         ILoggerFactory loggerFactory, CancellationToken token)
     {
         using var client = new PeerClient(OptionsMonitor(config), loggerFactory.CreateLogger<PeerClient>());
