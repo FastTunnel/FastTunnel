@@ -152,6 +152,8 @@ jobs:
             arch="${RID#osx-}"
             lipo "$ROOT/server/FastTunnel.Server" -verify_arch "${arch/x64/x86_64}"
             lipo "$ROOT/client/FastTunnel.Client" -verify_arch "${arch/x64/x86_64}"
+            "$ROOT/server/FastTunnel.Server" p2p-invite-key >/dev/null
+            "$ROOT/client/FastTunnel.Client" --help >/dev/null
           fi
           cp LICENSE "$ROOT/"
           echo "--- ${RID} AOT published ---"
