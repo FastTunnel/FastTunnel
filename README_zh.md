@@ -62,7 +62,7 @@ Windows 安装版 `FastTunnel-Desktop-v<version>-Setup-windows-x64-unsigned.msi`
 ## Linux 和 macOS 桌面客户端
 
 - Linux x64 下载 `FastTunnel-Desktop-v<version>-Portable-linux-x64.tar.gz`，解压后运行 `FastTunnel/FastTunnel.Desktop`。L3 需要 `/dev/net/tun`、`iproute2` 和有认证代理的 polkit 桌面会话。
-- macOS Apple Silicon 下载 `FastTunnel-Desktop-v<version>-Portable-macos-arm64.zip`，解压后打开 `FastTunnel.app`。该构建使用临时签名，公开分发所需的 Developer ID 签名和 Apple 公证需要单独配置。
+- macOS 的 Apple 芯片版为 `FastTunnel-Desktop-v<version>-Portable-macos-arm64.zip`，Intel 芯片版为 `FastTunnel-Desktop-v<version>-Portable-macos-x64.zip`，解压后打开 `FastTunnel.app`。两个包都使用临时签名，公开分发所需的 Developer ID 签名和 Apple 公证需要单独配置。
 
 打开「L3 私网」或「自托管 L3」后，点「授权创建虚拟网卡」。已有 INI 或 JSON 配置时，可从「运行配置文件」处授权配置中的 L3。
 管理员权限仅用于独立 L3 进程。关闭开关或退出桌面时会停止组网。macOS 通过成员虚拟 IP 访问，系统 `.ft` 域名解析暂未接入。
@@ -70,6 +70,7 @@ Windows 安装版 `FastTunnel-Desktop-v<version>-Setup-windows-x64-unsigned.msi`
 ## 自托管下载
 
 服务端使用 `FastTunnel-Server-v<version>-NativeAOT-<系统>-<架构>`，命令行客户端单独下载 `FastTunnel-CLI-v<version>-*`。
+macOS 服务端原生包按芯片选择 `macos-arm64.tar.gz` 或 `macos-x64.tar.gz`。
 如果平台没有对应的原生包，可选 `FastTunnel-Server-v<version>-RequiresDotNet-any.tar.gz`，需要 .NET 11 ASP.NET Core Runtime。
 
 ## 客户端命令（ngrok 风格）
@@ -80,7 +81,8 @@ Linux 和 macOS 用 `./ftc --help`。把客户端目录加入
 
 - Windows x64 用 `FastTunnel-CLI-v<version>-NativeAOT-windows-x64.zip`，解压后 `ftc.exe`、`ftc.ini` 和 `wintun.dll`
   在同一目录。虚拟网卡组网请用管理员 PowerShell 运行 `.\ftc.exe mesh`。
-- Linux x64 和 macOS Apple 芯片分别用 `FastTunnel-CLI-v<version>-NativeAOT-linux-x64.tar.gz` 和 `FastTunnel-CLI-v<version>-NativeAOT-macos-arm64.tar.gz`。
+- Linux x64 用 `FastTunnel-CLI-v<version>-NativeAOT-linux-x64.tar.gz`。
+- macOS 的 Apple 芯片版为 `FastTunnel-CLI-v<version>-NativeAOT-macos-arm64.tar.gz`，Intel 芯片版为 `FastTunnel-CLI-v<version>-NativeAOT-macos-x64.tar.gz`。
 
 第一次先 `login` 保存接入凭据；之后每次只给本机端口即可。不带参数运行 `login` 会自动打开浏览器确认登录，确认后终端自动继续，不需要复制地址；无图形界面时退回打印地址，也可用 `FT_NO_BROWSER=1` 只打印地址。
 

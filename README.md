@@ -37,8 +37,11 @@ v2 docs (archived): [Getting started](https://github.com/SpringHgui/opentask-doc
 
 `FastTunnel-Desktop-v<version>-Setup-windows-x64-unsigned.msi` installs the Windows desktop app and L3 service.
 `FastTunnel-Desktop-v<version>-Portable-windows-x64.zip` runs from an extracted folder.
+On macOS, download `FastTunnel-Desktop-v<version>-Portable-macos-arm64.zip` for Apple silicon or
+`FastTunnel-Desktop-v<version>-Portable-macos-x64.zip` for Intel, then open the extracted `FastTunnel.app`.
 For self-hosting, use `FastTunnel-Server-v<version>-NativeAOT-<os>-<arch>` or
 `FastTunnel-Server-v<version>-RequiresDotNet-any.tar.gz`. For a separate command-line client, use one of the `FastTunnel-CLI-v<version>-*` downloads below.
+The native macOS server archives use the `macos-arm64.tar.gz` and `macos-x64.tar.gz` suffixes.
 
 ## Client shortcut
 
@@ -47,7 +50,9 @@ on Linux and macOS. Add the directory to `PATH` to run `ftc` from anywhere.
 
 - Windows x64 uses `FastTunnel-CLI-v<version>-NativeAOT-windows-x64.zip`, with `ftc.exe`, `ftc.ini`, and `wintun.dll` in one
   directory. Run `.\ftc.exe mesh` from an administrator PowerShell for virtual network mode.
-- Linux x64 and Apple Silicon use `FastTunnel-CLI-v<version>-NativeAOT-linux-x64.tar.gz` and `FastTunnel-CLI-v<version>-NativeAOT-macos-arm64.tar.gz`.
+- Linux x64 uses `FastTunnel-CLI-v<version>-NativeAOT-linux-x64.tar.gz`.
+- macOS uses `FastTunnel-CLI-v<version>-NativeAOT-macos-arm64.tar.gz` on Apple silicon and
+  `FastTunnel-CLI-v<version>-NativeAOT-macos-x64.tar.gz` on Intel.
 
 For persistent tunnels, edit the included [`ftc.ini`](FastTunnel.Client/ftc.ini) and run
 `ftc start` from its directory. Existing `appsettings.ini` and `appsettings.json` files still

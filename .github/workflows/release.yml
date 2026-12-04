@@ -13,9 +13,8 @@ name: release
 # CLI 仅提供各平台的精简 NativeAOT 包。
 # 服务端和命令行客户端分别打包。
 #
-# macOS 原生 AOT 走 osx-arm64（Apple Silicon，macos-15 runner）。GitHub 的 mac runner 历史上偶发
-# 排队超时；aot 矩阵已设 fail-fast:false，但仍需留意 mac leg 失败会阻断整个 release job，届时重跑即可。
-# 服务端在 Intel Mac 等其他架构使用 dependent-any，需要 .NET ASP.NET Core Runtime。
+# macOS 原生包分别在 Apple Silicon 和 Intel runner 上构建。
+# 未提供原生包的平台可以使用 dependent-any，需要 .NET ASP.NET Core Runtime。
 
 on:
   push:
@@ -101,6 +100,8 @@ jobs:
             os: ubuntu-latest
           - rid: osx-arm64
             os: macos-15
+          - rid: osx-x64
+            os: macos-15-intel
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
@@ -147,6 +148,11 @@ jobs:
           COMMON="-c Release -r ${RID} -p:PublishAot=true -p:GeneratePackageOnBuild=false --nologo"
           dotnet publish FastTunnel.Server/FastTunnel.Server.csproj $COMMON -o "$ROOT/server"
           dotnet publish FastTunnel.Client/FastTunnel.Client.csproj $COMMON -o "$ROOT/client"
+          if [[ "$RID" == osx-* ]]; then
+            arch="${RID#osx-}"
+            lipo "$ROOT/server/FastTunnel.Server" -verify_arch "${arch/x64/x86_64}"
+            lipo "$ROOT/client/FastTunnel.Client" -verify_arch "${arch/x64/x86_64}"
+          fi
           cp LICENSE "$ROOT/"
           echo "--- ${RID} AOT published ---"
           du -sh "$ROOT"
@@ -220,8 +226,10 @@ jobs:
             "packages/FastTunnel-Desktop-$version-Setup-windows-x64-unsigned.msi"
           cp "staging/desktop-linux-x64/FastTunnel-Desktop-$desktop_version-Portable-linux-x64.tar.gz" \
             "packages/FastTunnel-Desktop-$version-Portable-linux-x64.tar.gz"
-          cp "staging/desktop-osx-arm64/FastTunnel-Desktop-$desktop_version-Portable-macos-arm64.zip" \
-            "packages/FastTunnel-Desktop-$version-Portable-macos-arm64.zip"
+          for arch in arm64 x64; do
+            cp "staging/desktop-osx-$arch/FastTunnel-Desktop-$desktop_version-Portable-macos-$arch.zip" \
+              "packages/FastTunnel-Desktop-$version-Portable-macos-$arch.zip"
+          done
 
           work="$(mktemp -d)"
           for d in staging/dependent-*/ staging/aot-*/; do
@@ -232,7 +240,7 @@ jobs:
             case "$rid" in
               win-x64) platform=windows-x64; ext=zip ;;
               linux-x64) platform=linux-x64; ext=tar.gz ;;
-              osx-arm64) platform=macos-arm64; ext=tar.gz ;;
+              osx-arm64|osx-x64) platform="macos-${rid#osx-}"; ext=tar.gz ;;
               any) platform=any; ext=tar.gz ;;
               *) echo "Unknown release platform: $rid" >&2; exit 1 ;;
             esac

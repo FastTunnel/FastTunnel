@@ -17,7 +17,7 @@ const releases = 'https://github.com/FastTunnel/FastTunnel/releases'
 const latestReleaseApi = 'https://api.github.com/repos/FastTunnel/FastTunnel/releases/latest'
 type DownloadRelease = { tag_name: string; assets: { name: string }[] }
 
-function releaseDownload(release: DownloadRelease | null, product: 'CLI' | 'Desktop', asset: string, legacy: string[]) {
+function releaseDownload(release: DownloadRelease | null, product: 'CLI' | 'Desktop', asset: string, legacy: readonly string[] = []) {
   if (!release) return releases + '/latest'
 
   const version = 'v' + release.tag_name.replace(/^v/i, '').replaceAll('+', '_')
@@ -28,19 +28,24 @@ function releaseDownload(release: DownloadRelease | null, product: 'CLI' | 'Desk
 }
 const platforms = {
   windows: {
-    label: 'Windows x64', asset: 'NativeAOT-windows-x64.zip', legacy: 'ftc-win-x64.zip', command: '.\\ftc.exe',
+    os: 'windows', label: 'Windows x64', asset: 'NativeAOT-windows-x64.zip', legacy: ['ftc-win-x64.zip'], command: '.\\ftc.exe',
     hint: '解压后，在包含 ftc.exe、ftc.ini 和 wintun.dll 的文件夹里打开 PowerShell。',
   },
   linux: {
-    label: 'Linux x64', asset: 'NativeAOT-linux-x64.tar.gz', legacy: 'ftc-linux-x64.tar.gz', command: './ftc',
+    os: 'linux', label: 'Linux x64', asset: 'NativeAOT-linux-x64.tar.gz', legacy: ['ftc-linux-x64.tar.gz'], command: './ftc',
     hint: '解压后，用终端进入包含 ftc 的文件夹。',
   },
   mac: {
-    label: 'macOS（Apple 芯片）', asset: 'NativeAOT-macos-arm64.tar.gz', legacy: 'ftc-osx-arm64.tar.gz', command: './ftc',
+    os: 'mac', label: 'macOS（Apple 芯片）', asset: 'NativeAOT-macos-arm64.tar.gz', legacy: ['ftc-osx-arm64.tar.gz'], command: './ftc',
+    hint: '解压后，用终端进入包含 ftc 的文件夹。',
+  },
+  macIntel: {
+    os: 'mac', label: 'macOS（Intel 芯片）', asset: 'NativeAOT-macos-x64.tar.gz', legacy: [], command: './ftc',
     hint: '解压后，用终端进入包含 ftc 的文件夹。',
   },
 } as const
 type Platform = keyof typeof platforms
+type ClientOs = (typeof platforms)[Platform]['os']
 type Scenario = 'web' | 'forward' | 'p2p' | 'l3'
 type Protocol = 'tcp' | 'udp'
 
@@ -90,7 +95,6 @@ export function ClientCenter() {
   const scene = scenarios.find(item => item.id === params.get('scenario'))
   const download = platform ? platforms[platform] : null
   const isPrivate = scene?.id === 'p2p' || scene?.id === 'l3'
-  const l3Supported = platform === 'windows' || platform === 'linux'
   const login = window.location.protocol === 'https:' && window.location.origin !== 'https://ft.datawalk.cn'
     ? `login --portal ${window.location.origin}`
     : 'login'
@@ -108,7 +112,7 @@ export function ClientCenter() {
   return <main className="mx-auto grid w-full max-w-5xl gap-5">
     <header className="grid gap-2">
       <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">快速上手</h1>
-      <p className="text-sm text-muted-foreground">下载 Windows 桌面版，或选择场景查看命令行操作步骤。</p>
+      <p className="text-sm text-muted-foreground">下载 Windows 或 macOS 桌面版，或选择场景查看命令行操作步骤。</p>
     </header>
     <section aria-labelledby="desktop-download-title" className="flex flex-wrap items-center justify-between gap-4 rounded-xl border bg-card p-4 sm:p-6">
       <div className="flex min-w-0 items-start gap-3">
@@ -126,6 +130,25 @@ export function ClientCenter() {
         </Button>
         <Button variant="outline" asChild>
           <a href={releaseDownload(release, 'Desktop', 'Portable-windows-x64.zip', ['FastTunnel-Desktop-win-x64.zip'])}>下载便携版（ZIP）</a>
+        </Button>
+      </div>
+    </section>
+    <section aria-labelledby="mac-desktop-download-title" className="flex flex-wrap items-center justify-between gap-4 rounded-xl border bg-card p-4 sm:p-6">
+      <div className="flex min-w-0 items-start gap-3">
+        <span className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+          <Monitor aria-hidden className="size-5" />
+        </span>
+        <div className="grid gap-1">
+          <h2 id="mac-desktop-download-title" className="font-semibold">macOS 桌面版</h2>
+          <p className="text-sm text-muted-foreground">按芯片选择 ZIP，解压后打开 FastTunnel.app。</p>
+        </div>
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <Button variant="outline" asChild>
+          <a href={releaseDownload(release, 'Desktop', 'Portable-macos-arm64.zip')}>下载 Apple 芯片版</a>
+        </Button>
+        <Button variant="outline" asChild>
+          <a href={releaseDownload(release, 'Desktop', 'Portable-macos-x64.zip')}>下载 Intel 芯片版</a>
         </Button>
       </div>
     </section>
@@ -152,25 +175,22 @@ export function ClientCenter() {
               <option value="" disabled>选择系统和架构</option>
               {Object.entries(platforms).map(([key, item]) => <option value={key} key={key}>{item.label}</option>)}
             </select>
-            {download && <Button asChild><a href={releaseDownload(release, 'CLI', download.asset, [download.legacy])}><ArrowDownToLine />下载命令行版</a></Button>}
+            {download && <Button asChild><a href={releaseDownload(release, 'CLI', download.asset, download.legacy)}><ArrowDownToLine />下载命令行版</a></Button>}
           </div>
           {download && <Hint>{download.hint}</Hint>}
-          {isPrivate && <Hint>如果两台设备的系统不同，分别选择对应的系统来查看命令。</Hint>}
+          {isPrivate && <Hint>如果两台设备的系统或芯片不同，分别选择对应的版本。</Hint>}
         </Step>
-        {download && platform && (scene.id === 'l3' && !l3Supported ? <Step number={3} title="选择支持 L3 的客户端">
-          <Hint>请在 Windows 或 Linux 设备上下载原生 CLI。macOS 可以使用 P2P 端口直连。</Hint>
-          <Button type="button" variant="outline" className="w-fit" onClick={() => selectScenario('p2p')}>查看 P2P 端口直连</Button>
-        </Step> : <>
+        {download && <>
           <Step number={3} title={isPrivate ? '两台设备登录同一账号' : '登录 FastTunnel 账号'}>
-            <CopyValue label="复制登录命令" value={`${download.command} ${login}`} showLabel />
+            <CopyValue label="复制登录命令" value={`${scene.id === 'l3' && download.os === 'mac' ? 'sudo -H ' : ''}${download.command} ${login}`} showLabel />
             <Hint>在终端运行命令，打开终端打印的网址，在网页点击「确认登录」，再回到终端。</Hint>
             {tenant && tenant.role !== 'owner' && <Hint>客户端登录需在自己拥有的工作空间确认。</Hint>}
           </Step>
           {scene.id === 'web' && <WebSteps command={download.command} tenantId={tenant?.id ?? (gatewayPreview ? 'preview' : null)} />}
           {scene.id === 'forward' && <ForwardSteps command={download.command} enabled={tenant?.tcpEnabled === true || gatewayPreview} />}
           {scene.id === 'p2p' && <PeerSteps command={download.command} />}
-          {scene.id === 'l3' && <MeshSteps command={download.command} platform={platform} />}
-        </>)}
+          {scene.id === 'l3' && <MeshSteps command={download.command} os={download.os} />}
+        </>}
       </>}
     </div>
     {tenant?.role === 'owner' && <AccessSettings key={tenant.id} tenantId={tenant.id} command={download?.command ?? 'ftc'} />}
@@ -308,15 +328,17 @@ function PeerSteps({ command }: { command: string }) {
   </>
 }
 
-function MeshSteps({ command, platform }: { command: string; platform: Platform }) {
-  const meshCommand = platform === 'linux'
-    ? 'sudo env XDG_DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}" ' + command + ' mesh'
-    : `${command} mesh`
+function MeshSteps({ command, os }: { command: string; os: ClientOs }) {
+  const meshCommand = {
+    windows: `${command} mesh`,
+    linux: 'sudo env XDG_DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}" ' + command + ' mesh',
+    mac: `sudo -H ${command} mesh`,
+  }[os]
   return <>
     <Step number={4} title="准备虚拟网卡权限">
-      {platform === 'windows'
-        ? <Hint>在两台 Windows 设备上，以同一个本机用户打开管理员 PowerShell，再进入 CLI 解压目录。Windows CLI 包随附 Wintun 驱动。</Hint>
-        : <Hint>在每台 Linux 设备上确认已安装 iproute2 并可用 <code>/dev/net/tun</code>。下一步用 sudo 创建网卡，同时沿用刚才登录的凭据。</Hint>}
+      {os === 'windows' && <Hint>在两台 Windows 设备上，以同一个本机用户打开管理员 PowerShell，再进入 CLI 解压目录。Windows CLI 包随附 Wintun 驱动。</Hint>}
+      {os === 'linux' && <Hint>在每台 Linux 设备上确认已安装 iproute2 并可用 <code>/dev/net/tun</code>。下一步用 sudo 创建网卡，同时沿用刚才登录的凭据。</Hint>}
+      {os === 'mac' && <Hint>登录和创建网卡都用 <code>sudo -H</code>，让组网进程读取刚才保存的凭据。</Hint>}
     </Step>
     <Step number={5} title="在两台设备上加入个人私网">
       <CopyValue label="复制组网命令" value={meshCommand} showLabel />

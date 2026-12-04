@@ -75,6 +75,10 @@ jobs:
             rid: osx-arm64
             platform: macos-arm64
             extension: zip
+          - os: macos-15-intel
+            rid: osx-x64
+            platform: macos-x64
+            extension: zip
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
@@ -112,6 +116,8 @@ jobs:
           test -x "$output/FastTunnel.Desktop"
           cp LICENSE "$output/"
           if [[ "$RID" == osx-* ]]; then
+            arch="${RID#osx-}"
+            lipo "$output/FastTunnel.Desktop" -verify_arch "${arch/x64/x86_64}"
             cp FastTunnel.Desktop/Assets/Info.plist "$bundle/Contents/Info.plist"
             /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $version" "$bundle/Contents/Info.plist"
             /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $version" "$bundle/Contents/Info.plist"
