@@ -12,6 +12,7 @@
   <ItemGroup>
     <!-- 连接层中间件（TlsMiddleware / FastTunelProtocol）是 internal，单元测试需要直接构造 -->
     <InternalsVisibleTo Include="FastTunnel.Core.Tests" />
+    <InternalsVisibleTo Include="FastTunnel.WindowsService" />
   </ItemGroup>
   <ItemGroup Condition="'$(TargetFramework)' == 'net5.0'">
     <PackageReference Include="Microsoft.AspNetCore.Mvc.Abstractions" Version="2.2.0" />

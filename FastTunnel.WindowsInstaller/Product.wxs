@@ -32,11 +32,14 @@
                  After="CostFinalize" Sequence="execute" Condition="EXISTING_DESKTOP_EXE" />
     <CustomAction Id="RejectDirectoryChange" Error="升级或修复时请使用原安装目录。如需更换目录，请先卸载再重新安装。" />
     <CustomAction Id="RejectServiceDirectory" Error="桌面安装目录不能与 FastTunnel L3 服务目录重叠。" />
+    <CustomAction Id="RemoveMeshFirewallRules" FileRef="ServiceExe" ExeCommand="--remove-installed-firewall-rules"
+                  Execute="deferred" Impersonate="no" Return="ignore" />
     <InstallExecuteSequence>
       <Custom Action="RejectDirectoryChange" After="SetPLANNED_DESKTOP_EXE"
               Condition='NOT (REMOVE="ALL") AND EXISTING_DESKTOP_EXE AND PLANNED_DESKTOP_EXE ~&lt;&gt; EXISTING_DESKTOP_EXE' />
       <Custom Action="RejectServiceDirectory" After="RejectDirectoryChange"
               Condition='NOT (REMOVE="ALL") AND (FASTTUNNELDESKTOPDIR ~&lt;&lt; ServiceFolder OR ServiceFolder ~&lt;&lt; FASTTUNNELDESKTOPDIR)' />
+      <Custom Action="RemoveMeshFirewallRules" After="StopServices" Condition='REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE' />
     </InstallExecuteSequence>
 
     <StandardDirectory Id="ProgramFiles64Folder">

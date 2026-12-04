@@ -113,8 +113,15 @@ public class PeerNetworkPumpTests
 
             sharing.Cancel();
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => publication);
-            Assert.Empty(await visitor.ListAsync(token));
             Assert.Equal(result.LocalAddress, await retry.Task.WaitAsync(token));
+            var listed = await visitor.ListAsync(token);
+            // The broker removes its publication after it finishes closing the paired session.
+            for (var attempt = 0; listed.Length > 0 && attempt < 20; attempt++)
+            {
+                await Task.Delay(50, token);
+                listed = await visitor.ListAsync(token);
+            }
+            Assert.Empty(listed);
 
             using var reconnected = new TcpClient();
             await reconnected.ConnectAsync(result.LocalAddress, token);
@@ -179,7 +186,7 @@ public class PeerNetworkPumpTests
             PeerProtocol.MeshService, second, null, direct, token);
         var diallerLink = visitor is null
             ? peer.MaintainCloudLinkAsync(new DefaultClientConfig { Token = firstToken }, server.Node(),
-                roster1.Peers[1], firstCert, a, leftUdp, lifetime.Token)
+                roster1.Peers[1], firstCert, a, direct: true, lifetime.Token)
             : Task.CompletedTask;
         var work = diallerLink;
         try
@@ -344,12 +351,11 @@ public class PeerNetworkPumpTests
         using var peer = new PeerClient(new TestOptionsMonitor<DefaultClientConfig>(new()), NullLogger<PeerClient>.Instance);
         await using var tun = new FakeTun();
         await using var network = new PeerNetwork(roster, tun, NullLogger.Instance);
-        await using var hub = new PeerUdpHub(0);
         using var lifetime = new CancellationTokenSource(TimeSpan.FromSeconds(40));
         var modes = new ConcurrentQueue<string>();
         var provider = AnswerAsBrokenPeerAsync();
         var dialler = peer.MaintainCloudLinkAsync(new DefaultClientConfig { Token = visitorToken }, server.Node(),
-            roster.Peers[1], visitorCert, network, hub, lifetime.Token);
+            roster.Peers[1], visitorCert, network, direct: true, lifetime.Token);
         try
         {
             Assert.True(await PumpFixture.WaitUntilAsync(() => modes.Count > PeerClient.DirectFallbackRounds),

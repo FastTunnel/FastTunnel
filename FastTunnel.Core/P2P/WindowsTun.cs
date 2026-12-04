@@ -38,26 +38,50 @@ internal sealed class WindowsTun : ITunDevice
         + "' | ForEach-Object { Remove-DnsClientNrptRule -Name $_.Name -Force }";
 
     /// <summary>一条防火墙规则的下发与撤销参数：两者共用同一个名字，避免撤销时认错规则。</summary>
-    internal sealed record FirewallRule(string Name, string[] Add, string[] Remove);
+    internal sealed record FirewallRule(string Name, string? Add, string Remove);
 
     /// <summary>
-    /// 新建的虚拟网卡会被 Windows 归到「未识别的网络」，入站 ICMPv4 默认全丢：隧道明明是通的，
-    /// <c>ping</c> 却只会返回超时。这里给这块网卡放行本网段的 Echo Request，
-    /// 范围和接口都限死，不影响网卡之外的任何流量。网段非法时不生成规则，免得漏出一条 <c>remoteip=any</c>。
+    /// 同账号私网默认信任目录中成员的虚拟地址。自托管组网只放行本网段的回显请求。
+    /// 规则同时匹配当前网卡和本机虚拟地址，网卡重建时重新下发。
     /// </summary>
-    internal static FirewallRule? MeshFirewallRule(string interfaceName, string? cidr)
+    internal static FirewallRule? MeshFirewallRule(TunSetup setup)
     {
-        if (PeerNetworkCidr.Parse(cidr) is not { } network)
-        {
+        if (!PeerTun.IsInterfaceName(setup.Name) || PeerNetworkCidr.Parse(setup.Cidr) is not { } network
+            || !network.TryAddress(setup.Address, out var local))
             return null;
+
+        var name = FirewallRuleName(setup.Name);
+        var remove = RemoveFirewallRules($"'{name}'");
+        var add = $"New-NetFirewallRule -Name '{name}' -DisplayName 'FastTunnel L3 ({setup.Name})'"
+            + $" -Direction Inbound -Action Allow -Profile Any -Enabled True -EdgeTraversalPolicy Block"
+            + $" -InterfaceAlias '{setup.Name}' -LocalAddress '{PeerNetworkCidr.FromUInt32(local)}'";
+        if (setup.MemberRoutes is null)
+            return new FirewallRule(name, $"{add} -Protocol ICMPv4 -IcmpType 8 -RemoteAddress '{network.Text}'", remove);
+
+        var peers = new HashSet<uint>();
+        foreach (var route in setup.MemberRoutes)
+        {
+            if (network.TryAddress(route, out var peer) && peer != local)
+                peers.Add(peer);
         }
 
-        var name = $"FastTunnel L3 ({interfaceName})";
-        return new FirewallRule(name,
-            ["advfirewall", "firewall", "add", "rule", $"name={name}", "dir=in", "action=allow",
-                "protocol=icmpv4:8,any", $"remoteip={network.Text}", $"interface={interfaceName}"],
-            ["advfirewall", "firewall", "delete", "rule", $"name={name}"]);
+        var remotes = string.Join(',', peers.Select(peer => $"'{PeerNetworkCidr.FromUInt32(peer)}'"));
+        return new FirewallRule(name, peers.Count > 0 ? $"{add} -Protocol Any -RemoteAddress {remotes}" : null, remove);
     }
+
+    internal static int RemoveInstalledFirewallRules()
+    {
+        var names = $"'{FirewallRuleName(CloudMeshClient.InterfaceName)}','{FirewallRuleName(PeerTun.WindowsDefaultName)}'";
+        var (code, error) = RunPowerShell(RemoveFirewallRules(names));
+        if (code != 0)
+            Console.Error.WriteLine(error);
+        return code == 0 ? 0 : 1;
+    }
+
+    private static string FirewallRuleName(string interfaceName) => $"FastTunnel-L3-{interfaceName}";
+
+    private static string RemoveFirewallRules(string names) =>
+        $"Get-NetFirewallRule -Name {names} -ErrorAction SilentlyContinue | Remove-NetFirewallRule";
 
     private WindowsTun(string name)
     {
@@ -178,27 +202,29 @@ internal sealed class WindowsTun : ITunDevice
         return true;
     }
 
-    /// <summary>放行规则配不上只影响 <c>ping</c>，不影响转发，所以不否决这块网卡。</summary>
+    /// <summary>防火墙策略失败时保留网卡，记录错误以便检查 Windows 防火墙。</summary>
     private void ConfigureFirewall(TunSetup setup, ILogger logger)
     {
-        if (MeshFirewallRule(setup.Name, setup.Cidr) is not { } rule)
+        if (MeshFirewallRule(setup) is not { } rule)
         {
-            logger.LogWarning("组网网段 {Cidr} 无法用于防火墙规则，未放行 ICMPv4 入站", setup.Cidr);
+            logger.LogWarning("组网地址 {Address} 或网段 {Cidr} 无法用于防火墙规则", setup.Address, setup.Cidr);
             return;
         }
 
-        // 上一次运行留下的同名规则会叠加，先按名字清一遍再下发
-        TunProcess.Run(Netsh, rule.Remove);
-        var (code, error) = TunProcess.Run(Netsh, rule.Add);
+        var command = rule.Add is null ? rule.Remove : $"{rule.Remove}; {rule.Add} | Out-Null";
+        var (code, error) = RunPowerShell(command);
         if (code != 0)
         {
-            logger.LogWarning("无法在虚拟网卡 {Name} 上放行组网网段的 ICMPv4 入站：{Error}；到成员的 ping 仍会被系统丢弃",
+            logger.LogWarning("无法在虚拟网卡 {Name} 上应用 L3 入站规则：{Error}",
                 setup.Name, error.Length == 0 ? "无输出" : error);
             return;
         }
 
-        meshRule = rule;
-        logger.LogInformation("虚拟网卡 {Name} 已放行来自 {Cidr} 的 ICMPv4 入站", setup.Name, setup.Cidr);
+        if (rule.Add is not null)
+        {
+            meshRule = rule;
+            logger.LogInformation("虚拟网卡 {Name} 已应用 L3 入站规则 {Rule}", setup.Name, rule.Name);
+        }
     }
 
     private void ConfigureMeshDns(TunSetup setup, ILogger logger)
@@ -207,17 +233,17 @@ internal sealed class WindowsTun : ITunDevice
             return;
 
         // Scope Windows DNS policy to the private suffix. Leave the system's default resolvers alone.
-        var command = $"$ErrorActionPreference = 'Stop'; {RemoveMeshDns}; "
+        var command = $"{RemoveMeshDns}; "
             + $"Add-DnsClientNrptRule -Namespace '.ft' -NameServers '{address}' -DisplayName '{MeshDnsLabel}'";
-        var (code, error) = RunDnsPolicy(command);
+        var (code, error) = RunPowerShell(command);
         hasMeshDnsRule = code == 0;
         if (!hasMeshDnsRule)
             logger.LogWarning("未能设置个人私网 DNS：{Error}。仍可使用虚拟 IP", error);
     }
 
-    private static (int Code, string Error) RunDnsPolicy(string command) =>
+    private static (int Code, string Error) RunPowerShell(string command) =>
         TunProcess.Run(Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe"),
-            ["-NoProfile", "-NonInteractive", "-Command", command]);
+            ["-NoProfile", "-NonInteractive", "-Command", $"$ErrorActionPreference = 'Stop'; {command}"]);
 
     /// <summary>
     /// 把这块网卡的解析指向本端虚拟地址，并声明它只负责 <c>.ft</c> 后缀，其余域名照旧走原来的网卡；
@@ -340,12 +366,12 @@ internal sealed class WindowsTun : ITunDevice
         memberRoutes.Clear();
         if (meshRule is { } rule)
         {
-            TunProcess.Run(Netsh, rule.Remove);
+            RunPowerShell(rule.Remove);
             meshRule = null;
         }
         if (hasMeshDnsRule)
         {
-            RunDnsPolicy(RemoveMeshDns);
+            RunPowerShell(RemoveMeshDns);
             hasMeshDnsRule = false;
         }
         if (session != 0)

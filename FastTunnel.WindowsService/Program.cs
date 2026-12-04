@@ -1,9 +1,16 @@
+using FastTunnel.Core.P2P;
 using FastTunnel.Desktop;
 using FastTunnel.WindowsService;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 
 Environment.CurrentDirectory = AppContext.BaseDirectory;
+if (args is ["--remove-installed-firewall-rules"])
+{
+    Environment.ExitCode = WindowsTun.RemoveInstalledFirewallRules();
+    return;
+}
+
 var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings
 {
     ContentRootPath = AppContext.BaseDirectory,

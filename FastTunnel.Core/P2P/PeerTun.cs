@@ -65,7 +65,7 @@ internal static class PeerTun
     /// <summary>实际生效的链路 MTU：未配置用默认值，配置值收敛到 576-1500。</summary>
     internal static int Mtu(PeerOptions options) => options.L3Mtu is > 0 ? Math.Clamp(options.L3Mtu, 576, 1500) : DefaultMtu;
 
-    private static bool IsInterfaceName(string name)
+    internal static bool IsInterfaceName(string name)
         => name is { Length: > 0 and <= 15 }
             && name.All(c => char.IsAsciiLetterOrDigit(c) || AllowedNameChars.Contains(c));
 }

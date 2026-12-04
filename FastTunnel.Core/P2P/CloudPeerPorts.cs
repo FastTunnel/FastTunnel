@@ -28,7 +28,7 @@ public sealed class CloudPeerPorts(SuiDaoServer server, string credential, X509C
         ServerCertificateCustomValidationCallback = (_, remote, _, errors) =>
             TunnelCertificate.Validate(remote, errors, server, logger),
     }) { Timeout = TimeSpan.FromSeconds(10) };
-    private readonly string[] stun = stunServers ?? ["stun:stun.cloudflare.com:3478"];
+    private readonly string[] stun = stunServers ?? [CloudMeshClient.DefaultStunServer];
 
     public async Task<CloudPeerPort[]> ListAsync(CancellationToken token)
     {

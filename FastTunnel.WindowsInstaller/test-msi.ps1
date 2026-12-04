@@ -3,6 +3,9 @@ param([Parameter(Mandatory)] [string] $Msi)
 $ErrorActionPreference = 'Stop'
 $serviceName = 'FastTunnelMesh'
 $registryPath = 'HKLM:\SOFTWARE\FastTunnel\MeshService'
+$automaticFirewallRules = 'FastTunnel-L3-FastTunnelMesh', 'FastTunnel-L3-FastTunnel'
+$manualFirewallRule = "FastTunnel-L3-Test-Manual-$([guid]::NewGuid().ToString('N'))"
+$testRulesCreated = $false
 if (Get-Service -Name $serviceName -ErrorAction SilentlyContinue) {
     throw 'Use a clean test VM for the install/uninstall smoke test.'
 }
@@ -77,9 +80,27 @@ try {
         }
     }
     finally { $identity.Dispose() }
+
+    # Simulate rules left in the persistent policy after an unexpected service exit.
+    foreach ($name in @($automaticFirewallRules) + $manualFirewallRule) {
+        New-NetFirewallRule -Name $name -DisplayName $name -Direction Inbound -Action Block `
+            -LocalAddress '198.18.0.1' -RemoteAddress '198.18.0.2' -Protocol ICMPv4 | Out-Null
+    }
+    $testRulesCreated = $true
 }
 finally {
-    if (Get-Service -Name $serviceName -ErrorAction SilentlyContinue) { Invoke-Msi x }
+    try {
+        if (Get-Service -Name $serviceName -ErrorAction SilentlyContinue) { Invoke-Msi x }
+        if ($testRulesCreated -and (Get-NetFirewallRule -Name $automaticFirewallRules -ErrorAction SilentlyContinue)) {
+            throw 'Uninstall left an automatically generated L3 firewall rule behind.'
+        }
+        if ($testRulesCreated -and !(Get-NetFirewallRule -Name $manualFirewallRule -ErrorAction SilentlyContinue)) {
+            throw 'Uninstall removed the unrelated firewall rule.'
+        }
+    }
+    finally {
+        Remove-NetFirewallRule -Name $manualFirewallRule -ErrorAction SilentlyContinue
+    }
 }
 if ((Get-Service -Name $serviceName -ErrorAction SilentlyContinue) -or (Test-Path -LiteralPath $registryPath)) {
     throw 'Uninstall left the service or its registry settings behind.'

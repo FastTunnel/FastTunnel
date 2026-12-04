@@ -9,6 +9,7 @@ namespace FastTunnel.Core.P2P;
 public static class CloudMeshClient
 {
     public const string InterfaceName = "FastTunnelMesh";
+    internal const string DefaultStunServer = "stun:stun.cloudflare.com:3478";
 
     public static async Task RunAsync(IOptionsMonitor<DefaultClientConfig> options, X509Certificate2 certificate,
         MeshStatusAction status, ILoggerFactory loggerFactory, CancellationToken token)

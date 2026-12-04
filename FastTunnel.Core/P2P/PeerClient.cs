@@ -66,16 +66,21 @@ internal sealed class PeerClient(IOptionsMonitor<DefaultClientConfig> options, I
     internal async Task RunCloudAsync(X509Certificate2 certificate, MeshStatusAction status, CancellationToken token)
     {
         var config = options.CurrentValue;
-        if (config.P2P is { EnableDirect: true, EnableUdpDirect: true })
+        var direct = config.P2P is { EnableDirect: true, EnableUdpDirect: true };
+        if (direct && config.P2P.DirectUdpPort != 0)
         {
             try { udp = new PeerUdpHub(config.P2P.DirectUdpPort); }
-            catch (SocketException ex) { logger.LogWarning("P2P UDP 端口无法绑定 Socket错误={SocketError}", ex.SocketErrorCode); }
+            catch (SocketException ex)
+            {
+                direct = false;
+                logger.LogWarning("P2P UDP 端口无法绑定 Socket错误={SocketError}", ex.SocketErrorCode);
+            }
         }
         await using var udpLifetime = udp;
         if (udp != null && config.P2P.AutoMapPort)
             gateway = new PeerGatewayMapper(udp.Port, logger, token);
         await using var gatewayLifetime = gateway;
-        await RunL3Async(config, [config.Server], udp != null, token, certificate, status);
+        await RunL3Async(config, [config.Server], direct, token, certificate, status);
     }
 
     internal Task RunManagedL3Async(DefaultClientConfig config, MeshStatusAction status, CancellationToken token) =>
@@ -526,7 +531,7 @@ internal sealed class PeerClient(IOptionsMonitor<DefaultClientConfig> options, I
             if (certificate is not null)
             {
                 var entry = Array.Find(roster.Peers, item => item.Id == peer)!;
-                links.Add(MaintainCloudLinkAsync(config, servers[0], entry, certificate, network, udp, lifetime.Token));
+                links.Add(MaintainCloudLinkAsync(config, servers[0], entry, certificate, network, direct, lifetime.Token));
                 continue;
             }
             if (IsDialer(roster.Self, peer))
@@ -605,11 +610,14 @@ internal sealed class PeerClient(IOptionsMonitor<DefaultClientConfig> options, I
             var roster = await directory.FetchAsync(token);
             if (cloud && roster is null)
             {
+                logger.LogInformation("个人私网取不到组网目录，停止当前通道并重新领取目录");
                 changed.TrySetResult(null);
                 return;
             }
             if (roster != null && !SameRoster(current, roster))
             {
+                if (cloud)
+                    logger.LogInformation("个人私网组网目录已变化，正在重建虚拟网卡和通道");
                 changed.TrySetResult(roster);
                 return;
             }
@@ -627,37 +635,45 @@ internal sealed class PeerClient(IOptionsMonitor<DefaultClientConfig> options, I
         carried >= DirectCarryingWindow ? 0 : directMisses + 1;
 
     internal async Task MaintainCloudLinkAsync(DefaultClientConfig config, SuiDaoServer server, PeerNetworkEntry peer,
-        X509Certificate2 certificate, PeerNetwork network, PeerUdpHub? hub, CancellationToken token)
+        X509Certificate2 certificate, PeerNetwork network, bool direct, CancellationToken token)
     {
         var dialer = IsDialer(network.SelfId, peer.Id);
+        var stunServers = config.P2P.StunServers;
+        if (stunServers.Length == 0)
+            stunServers = [CloudMeshClient.DefaultStunServer];
+
         var directMisses = 0;
         while (!token.IsCancellationRequested)
         {
-            var started = Stopwatch.GetTimestamp();
             try
             {
+                var requestDirect = direct && peer.CertificateFingerprint is not null
+                    && PreferDirect(dialer, directMisses);
                 using var socket = await ConnectAsync(server, config.Token, PeerProtocol.MeshService,
-                    dialer ? peer.Id : null, dialer ? null : [peer.Id],
-                    hub is not null && peer.CertificateFingerprint is not null && PreferDirect(dialer, directMisses), token);
+                    dialer ? peer.Id : null, dialer ? null : [peer.Id], requestDirect, token);
                 using var registration = CancellationTokenSource.CreateLinkedTokenSource(token);
                 if (dialer)
                     registration.CancelAfter(TimeSpan.FromSeconds(5));
                 var mode = await PeerProtocol.ReceiveTextAsync(socket, registration.Token);
-                if (mode == "direct" && hub is not null)
+                if (mode == "direct" && requestDirect)
                 {
+                    long? carriedSince = null;
                     try
                     {
-                        await RunCloudDirectLinkAsync(socket, dialer, peer, certificate, network, hub, server,
-                            config.P2P.StunServers, token);
+                        await RunCloudDirectLinkAsync(socket, dialer, peer, certificate, network, udp, server,
+                            stunServers, token, config.P2P.AutoMapPort, () => carriedSince = Stopwatch.GetTimestamp());
                     }
                     finally
                     {
                         // 打洞全败是从这里抛出来的，账必须记上，否则拨号方会一直要直连、永远退不回中继
-                        directMisses = DirectMissesAfter(directMisses, Stopwatch.GetElapsedTime(started));
+                        directMisses = DirectMissesAfter(directMisses, carriedSince is { } started
+                            ? Stopwatch.GetElapsedTime(started) : TimeSpan.Zero);
                     }
                 }
                 else if (mode == "relay")
                 {
+                    logger.LogInformation("个人私网到 {Peer} 协商为中继：本端请求直连={RequestDirect}，连续直连失败={DirectMisses}",
+                        peer.Id, requestDirect, directMisses);
                     directMisses = 0;
                     await RunCloudLinkAsync(socket, dialer, peer, certificate, network, token);
                 }
@@ -672,8 +688,8 @@ internal sealed class PeerClient(IOptionsMonitor<DefaultClientConfig> options, I
     }
 
     internal async Task RunCloudDirectLinkAsync(ClientWebSocket socket, bool dialer, PeerNetworkEntry peer,
-        X509Certificate2 certificate, PeerNetwork network, PeerUdpHub hub, SuiDaoServer server,
-        string[] stunServers, CancellationToken token)
+        X509Certificate2 certificate, PeerNetwork network, PeerUdpHub? hub, SuiDaoServer server,
+        string[] stunServers, CancellationToken token, bool autoMapPort = false, Action? onConnected = null)
     {
         if (peer.CertificateFingerprint is not { } fingerprint)
             throw new IOException("对端组网成员缺少设备证书指纹");
@@ -683,9 +699,12 @@ internal sealed class PeerClient(IOptionsMonitor<DefaultClientConfig> options, I
         var control = new PeerDirectControl(dialer);
         var signals = signalling.RunAsync(control.Receive, lifetime.Token);
         var directLink = EstablishAsync();
-        try { await await Task.WhenAny(signals, directLink); }
+        var finished = await Task.WhenAny(signals, directLink);
+        try { await finished; }
         finally
         {
+            if (finished == signals && !token.IsCancellationRequested)
+                LogCloudDirectEnd(peer.Id, "协调信令", signals);
             lifetime.Cancel();
             await Task.WhenAll(signals, directLink).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
         }
@@ -698,14 +717,17 @@ internal sealed class PeerClient(IOptionsMonitor<DefaultClientConfig> options, I
             {
                 var attempt = dialer ? control.Start() : await NextAttemptAsync(round);
                 var carried = false;
+                var diagnostic = new PeerAttemptLog(logger, "UDP", PeerProtocol.MeshService, dialer, round, attempt.Generation);
                 try
                 {
-                    await RunAttemptAsync(attempt, round, () => carried = true);
+                    await RunAttemptAsync(attempt, round, diagnostic, () => carried = true);
                     return;
                 }
-                catch (Exception error) when (round < DirectPunchRounds && !carried && !lifetime.IsCancellationRequested)
+                catch (Exception error) when (!carried && !lifetime.IsCancellationRequested)
                 {
-                    logger.LogDebug(error, "个人私网到 {Peer} 第 {Round} 轮 UDP 打洞没通，再试一轮", peer.Id, round);
+                    diagnostic.Failed(error);
+                    if (round >= DirectPunchRounds)
+                        throw;
                     await Task.Delay(DirectPunchDelay, lifetime.Token);
                 }
             }
@@ -721,26 +743,48 @@ internal sealed class PeerClient(IOptionsMonitor<DefaultClientConfig> options, I
             }
         }
 
-        async Task RunAttemptAsync(PeerDirectControl.Attempt attempt, int round, Action onCarried)
+        async Task RunAttemptAsync(PeerDirectControl.Attempt attempt, int round, PeerAttemptLog diagnostic, Action onCarried)
         {
-            var diagnostic = new PeerAttemptLog(logger, "UDP", PeerProtocol.MeshService, dialer, round, attempt.Generation);
+            // 固定端口要共用监听器。自动端口每轮重新绑定和探测，避免一直重试同一个不可达的 NAT 映射。
+            await using var attemptHub = hub is null ? new PeerUdpHub(0) : null;
+            var activeHub = hub ?? attemptHub!;
+            await using var attemptGateway = attemptHub is not null && autoMapPort
+                ? new PeerGatewayMapper(activeHub.Port, logger, lifetime.Token) : null;
             var authentication = new PeerUdpAuthentication(certificate, fingerprint, IPAddress.Parse(peer.Ip));
-            await PeerUdpConnection.RunAsync(hub, attempt, signalling, stunServers, [server], gateway, dialer,
+            await PeerUdpConnection.RunAsync(activeHub, attempt, signalling, stunServers, [server], attemptGateway ?? gateway, dialer,
                 diagnostic, async (pipe, wire) =>
                 {
                     onCarried();
                     using var link = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
                     var traffic = RunCloudMuxAsync(pipe, dialer, peer, network, MeshLinkMode.Direct, link.Token);
-                    try { await await Task.WhenAny(traffic, wire); }
+                    var completed = await Task.WhenAny(traffic, wire);
+                    try { await completed; }
                     finally
                     {
+                        if (!lifetime.IsCancellationRequested)
+                            LogCloudDirectEnd(peer.Id, completed == wire ? "UDP 传输" : "组网数据流", completed);
                         link.Cancel();
                         await traffic.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
                     }
                 }, lifetime.Token, lifetime.Token, authentication,
-                _ => logger.LogInformation("个人私网到 {Peer} 使用 UDP 直连", peer.Id),
+                _ =>
+                {
+                    onConnected?.Invoke();
+                    logger.LogInformation("个人私网到 {Peer} 使用 UDP 直连，本地 UDP 端口 {Port}", peer.Id, activeHub.Port);
+                },
                 round == 1 ? PeerUdpConnection.PunchWindow : DirectRetryPunchWindow);
         }
+    }
+
+    private void LogCloudDirectEnd(string peerId, string component, Task completed)
+    {
+        var result = completed.Exception?.GetBaseException() switch
+        {
+            PeerPathException error => error.Reason,
+            { } error => error.GetType().Name,
+            _ => completed.Status.ToString(),
+        };
+        logger.LogInformation("个人私网到 {Peer} 的 UDP 直连结束：{Component}先结束，结果={Result}", peerId, component, result);
     }
 
     internal async Task RunCloudLinkAsync(ClientWebSocket socket, bool dialer, PeerNetworkEntry peer,

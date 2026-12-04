@@ -44,14 +44,14 @@ public sealed partial class MainWindow
 
         current.Clear();
         foreach (var peer in rows)
-            current.Add(CreateMeshPeerRow(peer));
+            current.Add(CreateMeshPeerRow(peer, view.Peers == MeshPeerList));
     }
 
-    private Control CreateMeshPeerRow(MeshPeer peer)
+    private Control CreateMeshPeerRow(MeshPeer peer, bool canLabel)
     {
         var address = new SelectableTextBlock
         {
-            Text = $"{peer.Hostname}  {peer.Ip}",
+            Text = MeshPeerAddress(peer, canLabel),
             FontSize = 13,
             Foreground = new SolidColorBrush(Color.Parse("#5F6C83")),
             TextWrapping = TextWrapping.Wrap,
@@ -66,14 +66,66 @@ public sealed partial class MainWindow
         copy.Click += CopyMeshPeerAddress;
         AutomationProperties.SetName(copy, $"复制 {peer.Hostname} 的虚拟 IP");
 
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
+        if (canLabel)
+            actions.Children.Add(CreateMeshLabelButton(peer, address));
+        actions.Children.Add(copy);
         var row = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), ColumnSpacing = 8, Tag = peer };
         if (CreateMeshBadge(peer) is { } badge)
             row.Children.Add(badge);
         Grid.SetColumn(address, 1);
         row.Children.Add(address);
-        Grid.SetColumn(copy, 2);
-        row.Children.Add(copy);
+        Grid.SetColumn(actions, 2);
+        row.Children.Add(actions);
         return row;
+    }
+
+    private string MeshPeerAddress(MeshPeer peer, bool showLabel)
+    {
+        var address = $"{peer.Hostname}  {peer.Ip}";
+        if (!showLabel)
+            return address;
+
+        var label = preferences.MeshDeviceLabels?.GetValueOrDefault(peer.Id);
+        if (string.IsNullOrWhiteSpace(label) && peer.Local)
+            label = Environment.MachineName;
+        return string.IsNullOrWhiteSpace(label) ? address : $"{label}\n{address}";
+    }
+
+    private Button CreateMeshLabelButton(MeshPeer peer, SelectableTextBlock address)
+    {
+        var editor = new TextBox { PlaceholderText = "例如 公司电脑", MaxLength = 48, MinWidth = 180 };
+        var error = new TextBlock { Text = "无法保存设备备注。", IsVisible = false };
+        var save = new Button { Content = "保存" };
+        var flyout = new Flyout { Content = new StackPanel { Spacing = 8, Children = { editor, error, save } } };
+        flyout.Opened += (_, _) =>
+        {
+            editor.Text = preferences.MeshDeviceLabels?.GetValueOrDefault(peer.Id) ?? "";
+            error.IsVisible = false;
+        };
+        save.Click += (_, _) =>
+        {
+            var previous = preferences;
+            var labels = new Dictionary<string, string>(previous.MeshDeviceLabels ?? [], StringComparer.OrdinalIgnoreCase);
+            var label = editor.Text?.Trim();
+            if (string.IsNullOrEmpty(label))
+                labels.Remove(peer.Id);
+            else
+                labels[peer.Id] = label;
+            preferences = previous with { MeshDeviceLabels = labels };
+            if (!SavePreferences())
+            {
+                preferences = previous;
+                error.IsVisible = true;
+                return;
+            }
+            address.Text = MeshPeerAddress(peer, showLabel: true);
+            flyout.Hide();
+        };
+
+        var button = new Button { Classes = { "action", "compact" }, Content = "备注", Flyout = flyout };
+        AutomationProperties.SetName(button, $"编辑 {peer.Hostname} 的本机备注");
+        return button;
     }
 
     /// <summary>

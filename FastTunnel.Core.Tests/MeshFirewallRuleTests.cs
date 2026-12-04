@@ -4,33 +4,43 @@ using Xunit;
 namespace FastTunnel.Core.Tests;
 
 /// <summary>
-/// 虚拟网卡随建卡下发的 ICMPv4 放行规则。规则一旦写宽（<c>remoteip=any</c>）或撤销时认错名字，
-/// 要么把这台机器整个暴露给入站探测，要么每次重建网卡都留下一条没人认领的规则。
+/// 验证虚拟网卡的入站规则、成员范围和清理规则使用的名称。
 /// </summary>
 public class MeshFirewallRuleTests
 {
     [Fact]
     public void 规则只放行这块网卡来自组网网段的回显请求()
     {
-        var rule = WindowsTun.MeshFirewallRule("FastTunnelMesh", "100.64.0.0/10");
+        var rule = WindowsTun.MeshFirewallRule(Setup());
 
         Assert.NotNull(rule);
-        Assert.Contains("dir=in", rule.Add);
-        Assert.Contains("action=allow", rule.Add);
-        Assert.Contains("protocol=icmpv4:8,any", rule.Add);
-        Assert.Contains("remoteip=100.64.0.0/10", rule.Add);
-        Assert.Contains("interface=FastTunnelMesh", rule.Add);
-        Assert.DoesNotContain("remoteip=any", rule.Add);
-        Assert.DoesNotContain("dir=out", rule.Add);
+        Assert.Contains("-Direction Inbound -Action Allow", rule.Add);
+        Assert.Contains("-Protocol ICMPv4 -IcmpType 8 -RemoteAddress '100.64.0.0/10'", rule.Add);
+        Assert.Contains("-InterfaceAlias 'FastTunnelMesh' -LocalAddress '100.72.223.66'", rule.Add);
+    }
+
+    [Fact]
+    public void 同账号规则只放行已授权成员的所有协议()
+    {
+        var setup = Setup() with { MemberRoutes = ["100.93.132.230", "100.71.0.2", "100.93.132.230",
+            "100.72.223.66", "192.168.0.2", "Any"] };
+        var rule = WindowsTun.MeshFirewallRule(setup)!;
+
+        Assert.Contains("-InterfaceAlias 'FastTunnelMesh' -LocalAddress '100.72.223.66'", rule.Add);
+        Assert.EndsWith("-Protocol Any -RemoteAddress '100.93.132.230','100.71.0.2'", rule.Add);
+
+        var empty = WindowsTun.MeshFirewallRule(setup with { MemberRoutes = [] })!;
+        Assert.Null(empty.Add);
+        Assert.Equal(rule.Remove, empty.Remove);
     }
 
     [Fact]
     public void 撤销与下发指向同一条规则名()
     {
-        var rule = WindowsTun.MeshFirewallRule("FastTunnel", "100.64.0.0/16")!;
+        var rule = WindowsTun.MeshFirewallRule(Setup())!;
 
-        Assert.Equal(["advfirewall", "firewall", "delete", "rule", $"name={rule.Name}"], rule.Remove);
-        Assert.Contains($"name={rule.Name}", rule.Add);
+        Assert.Contains($"Get-NetFirewallRule -Name '{rule.Name}'", rule.Remove);
+        Assert.Contains($"New-NetFirewallRule -Name '{rule.Name}'", rule.Add);
     }
 
     [Theory]
@@ -39,7 +49,10 @@ public class MeshFirewallRuleTests
     [InlineData("100.64.0.0/33")]
     [InlineData("8.8.8.8/24")]
     [InlineData("not-a-cidr")]
-    public void 网段非法时不生成规则(string? cidr) => Assert.Null(WindowsTun.MeshFirewallRule("FastTunnelMesh", cidr));
+    public void 网段非法时不生成规则(string? cidr) => Assert.Null(WindowsTun.MeshFirewallRule(Setup() with { Cidr = cidr }));
+
+    private static TunSetup Setup() => new("FastTunnelMesh", "100.72.223.66", "255.255.255.255", 32, 1400, false,
+        Cidr: "100.64.0.0/10");
 
     [Fact]
     public void 组网网段写进网卡参数供防火墙限定范围()

@@ -15,7 +15,8 @@ internal sealed record DesktopPreferences(
     bool ConfigEnabled = false,
     int PeerListenPort = 0,
     bool UnattendedMesh = false,
-    bool SuspendAutomaticSignIn = false)
+    bool SuspendAutomaticSignIn = false,
+    Dictionary<string, string>? MeshDeviceLabels = null)
 {
     private static readonly string FilePath = Path.Combine(CredentialStore.DirectoryPath, "preferences.json");
 
