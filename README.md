@@ -33,6 +33,27 @@
 
 v2 docs (archived): [Getting started](https://github.com/SpringHgui/opentask-doc/blob/master/docs/fasttunel/getting-started.md)
 
+## Screenshots
+
+The desktop app puts public tunnels, P2P direct connections, port sharing and the L3 private network in one place — expose an intranet service with just a few clicks.
+
+<table>
+  <tr>
+    <td align="center" width="50%"><b>Public tunnel</b><br><img src="images/desktop-public-tunnel.png" width="420" alt="Public tunnel configuration"></td>
+    <td align="center" width="50%"><b>L3 private network</b><br><img src="images/desktop-l3-network.png" width="420" alt="L3 private network devices"></td>
+  </tr>
+  <tr>
+    <td align="center" width="50%"><b>Share a local port</b><br><img src="images/desktop-share-port.png" width="420" alt="Share a local port"></td>
+    <td align="center" width="50%"><b>Connect to a remote service</b><br><img src="images/desktop-connect-remote.png" width="420" alt="Connect to a remote service"></td>
+  </tr>
+</table>
+
+<div align="center">
+
+### [Download & try it now](https://github.com/FastTunnel/FastTunnel/releases/latest)
+
+</div>
+
 ## Release downloads
 
 `FastTunnel-Desktop-v<version>-Setup-windows-x64-unsigned.msi` installs the Windows desktop app and L3 service.

@@ -36,6 +36,27 @@
 
 v2 旧版文档（存档）：[快速开始](https://github.com/SpringHgui/opentask-doc/blob/master/docs/fasttunel/getting-started.md)
 
+## 界面预览
+
+桌面客户端把公网隧道、P2P 直连、端口共享和 L3 私网放在同一个界面里，点几下就能把内网服务暴露出去。
+
+<table>
+  <tr>
+    <td align="center" width="50%"><b>公网隧道</b><br><img src="images/desktop-public-tunnel.png" width="420" alt="公网隧道配置界面"></td>
+    <td align="center" width="50%"><b>L3 私网</b><br><img src="images/desktop-l3-network.png" width="420" alt="L3 私网设备列表"></td>
+  </tr>
+  <tr>
+    <td align="center" width="50%"><b>共享本机端口</b><br><img src="images/desktop-share-port.png" width="420" alt="共享本机端口界面"></td>
+    <td align="center" width="50%"><b>连接远端服务</b><br><img src="images/desktop-connect-remote.png" width="420" alt="连接远端服务界面"></td>
+  </tr>
+</table>
+
+<div align="center">
+
+### [下载立即体验](https://github.com/FastTunnel/FastTunnel/releases/latest)
+
+</div>
+
 ## Windows 桌面客户端
 
 Windows 安装版 `FastTunnel-Desktop-v<version>-Setup-windows-x64-unsigned.msi` 是离线 MSI，安装时注册 L3 服务。日常以普通权限启动 FastTunnel；打开「无人登录时保持 L3 在线」后，服务会在系统启动时恢复 L3。签名、安装验收和微软商店送审见 [Windows 安装版说明](FastTunnel.WindowsInstaller/README.md)。
