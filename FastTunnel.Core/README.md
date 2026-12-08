@@ -26,11 +26,6 @@
 
 ***
 
-Official website : https://suidao.io  
-
-The penetration platform developed based on this framework, if you need intranet penetration, you can register and use it directly, eliminating the cost of building and maintaining yourself.
-But do not use this service for important items.
-
 OpenSource：
 
 GitHub : [FastTunnel](https://github.com/FastTunnel/FastTunnel)  
@@ -168,7 +163,7 @@ http {
 }
 ```
 
-- If the domain name configured on the server is `ft.suidao.io`, then access the local site through the subdomain name `test.ft.suidao.io:1270`, the IIS configuration is as follows:
+- If the domain name configured on the server is `ft.example.com`, then access the local site through the subdomain name `test.ft.example.com:1270`, the IIS configuration is as follows:
 ![img1](images/iis-web.png)
 
 ### 2. Client configuration (v3)

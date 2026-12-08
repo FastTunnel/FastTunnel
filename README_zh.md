@@ -32,8 +32,6 @@
 - 你可以通过引用`FastTunnel.Core`的nuget包构建出自己的穿透应用，并针自己所需的业务扩展功能。
 
 ## 文档
-[https://docs.suidao.io](https://docs.suidao.io)  
-
 v2 旧版文档（存档）：[快速开始](https://github.com/SpringHgui/opentask-doc/blob/master/docs/fasttunel/getting-started.md)
 
 ## 界面预览
@@ -135,8 +133,7 @@ P2P 相关命令：`p2p-enroll` 粘贴入网码注册设备（码自带节点地
 `--domain` 只能指定当前工作空间已注册并完成验证的域名（或子域标签）。用了不属于本工作空间的域名时，
 CLI 会像 ngrok 一样立刻失败退出，并打印错误码 `ERR_FASTTUNNEL_3101`、出错域名和修复步骤；
 公网访客遇到隧道未运行时会看到带 `ERR_FASTTUNNEL_3200` 的离线页；客户端在线但本机映射端口没有服务监听时，
-访客会看到带 `ERR_FASTTUNNEL_3201` 的 502 页面，客户端日志也会打印同一错误码与目标地址。错误码文档见
-[errors](https://docs.suidao.io/errors/err_fasttunnel_3101)。
+访客会看到带 `ERR_FASTTUNNEL_3201` 的 502 页面，客户端日志也会打印同一错误码与目标地址。
 
 与 ngrok 的差异：当前固定 TCP/UDP 端口需要在工作空间预留后再映射到本机端口，
 命令里写的是 `公网端口:本机端口`，暂不支持只给本机端口由服务端随机分配。

@@ -29,8 +29,6 @@
 - You can build your own penetration application by referencing the nuget package of `FastTunnel.Core`, and target the business extension functions you need.
 
 ## Docs
-[https://docs.suidao.io](https://docs.suidao.io)  
-
 v2 docs (archived): [Getting started](https://github.com/SpringHgui/opentask-doc/blob/master/docs/fasttunel/getting-started.md)
 
 ## Screenshots

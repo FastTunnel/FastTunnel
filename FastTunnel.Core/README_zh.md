@@ -91,11 +91,6 @@ Gitee: [FastTunnel](https://gitee.com/Hgui/FastTunnel)
 > 复杂结构建议留在 JSON、INI 只做少量覆盖。示例见
 > `FastTunnel.Server/config/appsettings.sample.ini` 与 `FastTunnel.Client/ftc.ini`。
 
-## 立即体验内网穿透
-官网：https://suidao.io  
-
-此网站基于本框架开发的穿透平台，用于分享测试使用，如果你需要低频使用内网穿透可以直接注册使用，免去自己搭建和维护的成本；但生产项目请勿使用此服务。
-
 ## 快速搭建服务
 1. 在 [releases](https://github.com/FastTunnel/FastTunnel/releases) 页面下载对应的程序
 2. 根据需要修改客户端的 `ftc.ini` 和服务端配置文件。
@@ -158,7 +153,7 @@ http {
 }
 ```
 
-- 如果服务端配置的域名为`ft.suidao.io`, 则通过子域名`test.ft.suidao.io:1270`访问在本地的站点，IIS配置如下：
+- 如果服务端配置的域名为`ft.example.com`, 则通过子域名`test.ft.example.com:1270`访问在本地的站点，IIS配置如下：
 ![img1](images/iis-web.png)
 
 ### 2. 客户端配置（v3）
