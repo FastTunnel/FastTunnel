@@ -191,7 +191,7 @@ spec:
         - name: server
           # 镜像由 .github/workflows/dotnetcore.yml 在 push 到 v3 时推送：
           # 日期 tag（同一天多次构建）+ 短 sha tag（钉住某次构建）+ latest。
-          image: crpi-gr7j2r1czfy1t1uu.cn-hangzhou.personal.cr.aliyuncs.com/springhgui/fasttunnel:20261130-2233-ce4a734
+          image: crpi-gr7j2r1czfy1t1uu.cn-hangzhou.personal.cr.aliyuncs.com/springhgui/fasttunnel:5af4cb4
           # 跟住可变 tag：升级 = 推新镜像后 kubectl -n fasttunnel rollout restart deploy/fasttunnel-server
           # 要钉住某次构建就把 tag 换成日期或短 sha，此时可改回 IfNotPresent
           imagePullPolicy: Always
