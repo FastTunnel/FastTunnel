@@ -290,9 +290,9 @@ export default function Gateway({ kind }: { kind: GatewayKind }) {
   const groups = domains ? Object.entries(kindLabels) : regions.map((region) => [region.region, `${region.region}（剩余 ${region.portsFree} 个端口）`] as [string, string])
 
   return <section className="flex min-w-0 flex-col gap-4">
-    <div className="mb-3 min-w-0 space-y-3 border-b pb-5 sm:pb-6">
-      <h1 className="break-anywhere text-2xl font-semibold tracking-tight md:text-3xl">{selected?.address ?? title}</h1>
-      <p className="max-w-2xl text-sm leading-relaxed text-muted-foreground">{domains ? '为本地 Web 服务分配可长期使用的公网域名，并管理 DNS 和 HTTPS。' : '预留固定的公网主机名和端口，供 TCP 隧道重复使用。'}</p>
+    <div className="min-w-0 space-y-3">
+      <h1 className="text-[30px] font-semibold leading-[1.2] tracking-[-0.02em] md:text-[38px]">{selected?.address ?? title}</h1>
+      <p className="max-w-2xl text-[15px] leading-6 text-muted-foreground">{domains ? '为本地 Web 服务分配可长期使用的公网域名，并管理 DNS 和 HTTPS。' : '预留固定的公网主机名和端口，供 TCP 隧道重复使用。'}</p>
       {!id && quota && <p className="text-sm text-muted-foreground">配额 {quota.used}/{quota.limit}，还可新增 {quota.remaining} 个{quota.remaining === 0 ? '。释放不用的地址或联系运营提高配额。' : '。'}</p>}
       {selected && <div className="flex flex-wrap items-center gap-2 pt-1"><StateBadge state={selected.state} /><UsageBadge state={selected.usage} />{selected.needsAction && <span className="text-sm text-destructive">{selected.needsAction}</span>}</div>}
     </div>
@@ -331,16 +331,16 @@ export default function Gateway({ kind }: { kind: GatewayKind }) {
           <SelectTrigger aria-label="筛选状态"><SelectValue /></SelectTrigger>
           <SelectContent><SelectItem value="all">所有状态</SelectItem>{states.map((value) => <SelectItem key={value} value={value}>{stateLabels[value]}</SelectItem>)}</SelectContent>
         </Select>
-        <Button className="ml-auto bg-indigo-600 text-white hover:bg-indigo-700 dark:bg-indigo-400 dark:text-indigo-950 dark:hover:bg-indigo-300" disabled={!canManage} title={canManage ? undefined : '仅工作空间所有者与管理员可创建'} onClick={() => setAction('create')}><Plus />{domains ? '新建域名' : '预留 TCP 地址'}</Button>
+        <Button className="ml-auto" disabled={!canManage} title={canManage ? undefined : '仅工作空间所有者与管理员可创建'} onClick={() => setAction('create')}><Plus />{domains ? '新建域名' : '预留 TCP 地址'}</Button>
       </div>
       {!domains && !regions.some((region) => region.available) && items.length === 0 && <Alert><Info /><AlertDescription>{regions.length === 0
         ? '当前没有可承接固定地址的节点。单节点部署请在控制面启用 SingleNode 并配置端口池；多节点部署请先注册节点。'
         : '端口池已用尽。可释放不再使用的地址，或联系运营扩容。'}</AlertDescription></Alert>}
-      <div className="min-w-0 overflow-hidden rounded-xl border"><Table className="[&_td]:px-4 [&_th]:px-4">
+      <div className="min-w-0 overflow-hidden rounded-2xl border"><Table className="[&_td]:px-4 [&_th]:px-4">
         <TableHeader className="bg-muted/60 [&_th]:h-11 [&_th]:text-muted-foreground"><TableRow><TableHead>{title}</TableHead><TableHead>{groupLabel}</TableHead><TableHead>说明</TableHead><TableHead>资源状态</TableHead><TableHead>使用状态</TableHead><TableHead>创建日期</TableHead><TableHead className="w-px"><span className="sr-only">操作</span></TableHead></TableRow></TableHeader>
         <TableBody>
           {filtered.slice((page - 1) * pageSize, page * pageSize).map((item) => <TableRow key={item.id}>
-            <TableCell><div className="flex items-center gap-2"><Link className="inline-flex items-center gap-1 font-mono text-xs text-indigo-700 hover:underline dark:text-indigo-300" to={`${root}/${item.id}`}>{item.address}</Link>{domains && item.groupKey === 'development' && <Badge variant="secondary">默认</Badge>}</div></TableCell>
+            <TableCell><div className="flex items-center gap-2"><Link className="inline-flex items-center gap-1 font-mono text-xs text-primary-soft-foreground hover:underline" to={`${root}/${item.id}`}>{item.address}</Link>{domains && item.groupKey === 'development' && <Badge variant="secondary">默认</Badge>}</div></TableCell>
             <TableCell className="text-muted-foreground">{item.group}</TableCell>
             <TableCell className="text-muted-foreground">{item.description || '—'}</TableCell>
             <TableCell><div className="flex items-center gap-2"><StateBadge state={item.state} />{item.needsAction && <span className="text-xs text-destructive">{item.needsAction}</span>}</div></TableCell>

@@ -3,6 +3,7 @@ import type { ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { Info } from 'lucide-react'
 import { toast as notify } from 'sonner'
+import { useTheme } from 'next-themes'
 import { ApiError } from '../api/client'
 import { cn } from '@/lib/utils'
 import { Alert, AlertDescription } from './ui/alert'
@@ -45,7 +46,8 @@ export function describeError(error: unknown): string {
 }
 
 export function Toaster() {
-  return <SonnerToaster theme="dark" position="bottom-right" />
+  const { resolvedTheme } = useTheme()
+  return <SonnerToaster theme={resolvedTheme === 'dark' ? 'dark' : 'light'} position="bottom-right" />
 }
 
 /* --------------------------------- 状态条 --------------------------------- */
@@ -140,11 +142,11 @@ export function Stats({ items }: { items: StatItem[] }) {
     <div className="grid min-w-0 grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
       {items.map((item) => {
         const card = (
-          <Card className="min-w-0 gap-2 py-4 transition-colors hover:border-primary/40">
-            <CardContent className="grid gap-1 px-4">
-              <span className="text-xs text-muted-foreground">{item.label}</span>
-              <strong className="text-2xl font-semibold tabular-nums">{item.value}</strong>
-              {item.hint && <em className="text-xs text-muted-foreground not-italic">{item.hint}</em>}
+          <Card className="min-w-0 gap-0 py-0 transition-colors hover:border-foreground/20">
+            <CardContent className="grid gap-1.5 px-5 py-5">
+              <span className="text-[13px] text-muted-foreground">{item.label}</span>
+              <strong className="text-[28px] font-semibold leading-none tracking-tight tabular-nums">{item.value}</strong>
+              {item.hint && <em className="text-xs text-subtle not-italic">{item.hint}</em>}
             </CardContent>
           </Card>
         )
@@ -175,7 +177,7 @@ export interface Column<T> {
 
 export function Table<T>({ rows, columns, rowKey }: { rows: T[]; columns: Column<T>[]; rowKey: (row: T) => string }) {
   return (
-    <div className="min-w-0 overflow-x-auto rounded-md border">
+    <div className="min-w-0 overflow-x-auto rounded-2xl border border-border">
       <TableRoot>
         <TableHeader>
           <TableRow>

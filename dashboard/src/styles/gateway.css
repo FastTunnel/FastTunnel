@@ -2,9 +2,11 @@
 @import 'tailwindcss';
 @import 'tw-animate-css';
 
+/* 只保留 light 一套配色；dark: 仍走 class 变体，页面上遗留的 dark: 工具类永远不会命中。 */
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {
+  --font-sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans SC', sans-serif;
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
@@ -17,6 +19,8 @@
   --color-popover-foreground: var(--popover-foreground);
   --color-primary: var(--primary);
   --color-primary-foreground: var(--primary-foreground);
+  --color-primary-soft: var(--primary-soft);
+  --color-primary-soft-foreground: var(--primary-soft-foreground);
   --color-secondary: var(--secondary);
   --color-secondary-foreground: var(--secondary-foreground);
   --color-muted: var(--muted);
@@ -35,69 +39,105 @@
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-ring: var(--sidebar-ring);
+  --color-brand: var(--brand);
+  --color-subtle: var(--subtle);
+  --color-warn: var(--warn);
+  --color-warn-soft: var(--warn-soft);
+  --color-table-head: var(--table-head);
 }
 
+/*
+ * 视觉基准来自参考站点（千问办公学院）：纯白底、近黑字、浅灰面、绿色强调。
+ * 面（muted）比参考的 #EAEAEA 再浅一档，留给表格/卡片的 hover 面；
+ * 侧栏选中态用 --sidebar-accent 精确对齐参考的 #EAEAEA。
+ * 暗色是同一套结构的反相：品牌绿保留，面改成近黑绿灰，描边用低对比白。
+ */
 :root {
-  --radius: 0.625rem;
-  --background: oklch(1 0 0);
-  --foreground: oklch(0.145 0 0);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.145 0 0);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.145 0 0);
-  --primary: oklch(0.205 0 0);
-  --primary-foreground: oklch(0.985 0 0);
-  --secondary: oklch(0.97 0 0);
-  --secondary-foreground: oklch(0.205 0 0);
-  --muted: oklch(0.97 0 0);
-  --muted-foreground: oklch(0.556 0 0);
-  --accent: oklch(0.97 0 0);
-  --accent-foreground: oklch(0.205 0 0);
-  --destructive: oklch(0.577 0.245 27.325);
-  --border: oklch(0.922 0 0);
-  --input: oklch(0.922 0 0);
-  --ring: oklch(0.708 0 0);
-  --sidebar: oklch(0.985 0 0);
-  --sidebar-foreground: oklch(0.145 0 0);
-  --sidebar-primary: oklch(0.205 0 0);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.97 0 0);
-  --sidebar-accent-foreground: oklch(0.205 0 0);
-  --sidebar-border: oklch(0.922 0 0);
-  --sidebar-ring: oklch(0.708 0 0);
+  --radius: 0.75rem;
+  --background: #ffffff;
+  --foreground: #161616;
+  --card: #ffffff;
+  --card-foreground: #161616;
+  --popover: #ffffff;
+  --popover-foreground: #161616;
+  --primary: #3ed87d;
+  --primary-foreground: #06210f;
+  --primary-soft: #eafaf0;
+  --primary-soft-foreground: #137a44;
+  --secondary: #f3f4f3;
+  --secondary-foreground: #161616;
+  --muted: #f5f6f5;
+  --muted-foreground: #7a807c;
+  --accent: #f3f4f3;
+  --accent-foreground: #161616;
+  --destructive: #dc2626;
+  --border: #ececec;
+  --input: #e6e7e6;
+  --ring: #3ed87d;
+  --sidebar: #ffffff;
+  --sidebar-foreground: #161616;
+  --sidebar-primary: #3ed87d;
+  --sidebar-primary-foreground: #06210f;
+  --sidebar-accent: #eaeaea;
+  --sidebar-accent-foreground: #161616;
+  --sidebar-border: #ececec;
+  --sidebar-ring: #3ed87d;
+  --brand: #12b76a;
+  --subtle: #9aa09c;
+  --warn: #a35f00;
+  --warn-soft: #fdf4e3;
+  --table-head: #fafbfa;
+  --scrollbar-thumb: #dcdedd;
+  --scrollbar-thumb-hover: #c9ccca;
+  color-scheme: light;
 }
 
 .dark {
+  --background: #0d100f;
+  --foreground: #f1f4f2;
+  --card: #141917;
+  --card-foreground: #f1f4f2;
+  --popover: #141917;
+  --popover-foreground: #f1f4f2;
+  --primary: #3ed87d;
+  --primary-foreground: #06210f;
+  --primary-soft: #13301f;
+  --primary-soft-foreground: #7fe3a9;
+  --secondary: #1b211e;
+  --secondary-foreground: #eef1ef;
+  --muted: #171d1a;
+  --muted-foreground: #adb7b1;
+  --accent: #1e2522;
+  --accent-foreground: #f1f4f2;
+  --destructive: #f87171;
+  --border: rgb(255 255 255 / 9%);
+  --input: rgb(255 255 255 / 18%);
+  --ring: #3ed87d;
+  --sidebar: #0d100f;
+  --sidebar-foreground: #f1f4f2;
+  --sidebar-primary: #3ed87d;
+  --sidebar-primary-foreground: #06210f;
+  --sidebar-accent: #242c28;
+  --sidebar-accent-foreground: #f1f4f2;
+  --sidebar-border: rgb(255 255 255 / 9%);
+  --sidebar-ring: #3ed87d;
+  --brand: #3ed87d;
+  --subtle: #8b968f;
+  --warn: #f0b35e;
+  --warn-soft: rgb(240 179 94 / 14%);
+  --table-head: #212927;
+  --scrollbar-thumb: #2c3731;
+  --scrollbar-thumb-hover: #3a463f;
   color-scheme: dark;
-  --background: oklch(0.145 0 0);
-  --foreground: oklch(0.985 0 0);
-  --card: oklch(0.205 0 0);
-  --card-foreground: oklch(0.985 0 0);
-  --popover: oklch(0.205 0 0);
-  --popover-foreground: oklch(0.985 0 0);
-  --primary: oklch(0.922 0 0);
-  --primary-foreground: oklch(0.205 0 0);
-  --secondary: oklch(0.269 0 0);
-  --secondary-foreground: oklch(0.985 0 0);
-  --muted: oklch(0.269 0 0);
-  --muted-foreground: oklch(0.708 0 0);
-  --accent: oklch(0.269 0 0);
-  --accent-foreground: oklch(0.985 0 0);
-  --destructive: oklch(0.704 0.191 22.216);
-  --border: oklch(1 0 0 / 10%);
-  --input: oklch(1 0 0 / 15%);
-  --ring: oklch(0.556 0 0);
-  --sidebar: oklch(0.205 0 0);
-  --sidebar-foreground: oklch(0.985 0 0);
-  --sidebar-primary: oklch(0.488 0.243 264.376);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.269 0 0);
-  --sidebar-accent-foreground: oklch(0.985 0 0);
-  --sidebar-border: oklch(1 0 0 / 10%);
-  --sidebar-ring: oklch(0.556 0 0);
 }
 
 @layer base {
   * { @apply border-border outline-ring/50; }
-  body { @apply bg-background text-foreground; }
+  body { @apply bg-background text-foreground antialiased; }
+  ::selection { background: #c9f5d9; color: #0b2a18; }
+  /* 参考站点的滚动条是一条细灰条，不占满右侧留白。 */
+  ::-webkit-scrollbar { width: 10px; height: 10px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: var(--scrollbar-thumb); border-radius: 999px; border: 3px solid var(--background); }
+  ::-webkit-scrollbar-thumb:hover { background: var(--scrollbar-thumb-hover); }
 }

@@ -5,6 +5,7 @@ import { ArrowDownToLine, ArrowRight, ArrowUpRight, Check, Globe, Monitor, Netwo
 import { gatewayApi, gatewayPreview, tunnelAccess } from '../api/gateway'
 import type { DomainRow } from '../api/gateway'
 import { useAccount } from '../components/ControlAccount'
+import { PageTitle } from '../components/AppShell'
 import { CopyValue } from '../components/CopyValue'
 import { useBrowserTitle } from '../components/ui'
 import { Alert, AlertDescription } from '../components/ui/alert'
@@ -109,14 +110,11 @@ export function ClientCenter() {
     setParams(next, { replace: true })
   }
 
-  return <main className="mx-auto grid w-full max-w-5xl gap-5">
-    <header className="grid gap-2">
-      <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">快速上手</h1>
-      <p className="text-sm text-muted-foreground">下载 Windows 或 macOS 桌面版，或选择场景查看命令行操作步骤。</p>
-    </header>
-    <section aria-labelledby="desktop-download-title" className="flex flex-wrap items-center justify-between gap-4 rounded-xl border bg-card p-4 sm:p-6">
+  return <main className="grid w-full gap-6">
+    <PageTitle title="快速上手" desc="下载 Windows 或 macOS 桌面版，或选择场景查看命令行操作步骤。" />
+    <section aria-labelledby="desktop-download-title" className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-border bg-card p-4 sm:p-6">
       <div className="flex min-w-0 items-start gap-3">
-        <span className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+        <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-primary-soft text-primary-soft-foreground">
           <Monitor aria-hidden className="size-5" />
         </span>
         <div className="grid gap-1">
@@ -133,9 +131,9 @@ export function ClientCenter() {
         </Button>
       </div>
     </section>
-    <section aria-labelledby="mac-desktop-download-title" className="flex flex-wrap items-center justify-between gap-4 rounded-xl border bg-card p-4 sm:p-6">
+    <section aria-labelledby="mac-desktop-download-title" className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-border bg-card p-4 sm:p-6">
       <div className="flex min-w-0 items-start gap-3">
-        <span className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+        <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-primary-soft text-primary-soft-foreground">
           <Monitor aria-hidden className="size-5" />
         </span>
         <div className="grid gap-1">
@@ -152,18 +150,18 @@ export function ClientCenter() {
         </Button>
       </div>
     </section>
-    <div className="min-w-0 rounded-xl border bg-card">
+    <div className="min-w-0 rounded-2xl border border-border bg-card">
       <Step number={1} title="你想做什么？">
         <div className="grid gap-3 sm:grid-cols-2" role="group" aria-label="使用场景">
           {scenarios.map(item => <button key={item.id} type="button" aria-pressed={scene?.id === item.id}
             onClick={() => selectScenario(item.id)}
             className={`flex min-w-0 items-start gap-3 rounded-lg border p-3.5 text-left transition-colors focus-visible:outline-2 focus-visible:outline-ring ${scene?.id === item.id ? 'border-primary bg-primary/5' : 'hover:bg-muted/50'}`}>
-            <item.icon aria-hidden className={`mt-0.5 size-5 shrink-0 ${scene?.id === item.id ? 'text-primary' : 'text-muted-foreground'}`} />
+            <item.icon aria-hidden className={`mt-0.5 size-5 shrink-0 ${scene?.id === item.id ? 'text-primary-soft-foreground' : 'text-muted-foreground'}`} />
             <span className="grid min-w-0 gap-1">
               <span className="text-sm font-semibold">{item.title}</span>
               <span className="text-xs leading-relaxed text-muted-foreground">{item.description}</span>
             </span>
-            {scene?.id === item.id && <Check aria-hidden className="ml-auto size-4 shrink-0 text-primary" />}
+            {scene?.id === item.id && <Check aria-hidden className="ml-auto size-4 shrink-0 text-primary-soft-foreground" />}
           </button>)}
         </div>
       </Step>
@@ -390,7 +388,7 @@ function AccessSettings({ tenantId, command }: { tenantId: string; command: stri
   }
 
   if (gatewayPreview) return null
-  return <details className="rounded-xl border bg-card p-4" onToggle={event => setOpen(event.currentTarget.open)}>
+  return <details className="rounded-2xl border border-border bg-card p-4" onToggle={event => setOpen(event.currentTarget.open)}>
     <summary className="w-fit cursor-pointer text-sm font-medium">节点令牌管理</summary>
     {open && <div className="mt-3 grid gap-2">
       <Hint>供使用节点令牌的公网转发脚本管理接入配置。</Hint>

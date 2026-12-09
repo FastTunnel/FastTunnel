@@ -37,7 +37,7 @@ export function Login() {
 
   return (
     <main className="flex min-h-svh items-center justify-center p-4">
-      <Card className="w-full max-w-sm">
+      <Card className="w-full max-w-sm shadow-[0_24px_70px_-40px_rgba(16,24,20,0.45)]">
         <CardHeader>
           <CardTitle className="flex items-center gap-2">
             <BrandMark />

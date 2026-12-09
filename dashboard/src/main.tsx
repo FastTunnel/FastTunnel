@@ -7,7 +7,7 @@ import './styles/gateway.css'
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <ThemeProvider attribute="class">
+    <ThemeProvider attribute="class" defaultTheme="light" enableSystem={false} disableTransitionOnChange>
       <BrowserRouter>
         <App />
       </BrowserRouter>

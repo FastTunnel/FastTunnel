@@ -5,6 +5,7 @@ import { ControlError, controlAuth } from '@/api/gateway'
 import type { Profile, SessionRow } from '@/api/gateway'
 import { Badge, Empty, Hint, Panel, describeError, prompt, toast, useAction, useBrowserTitle } from '@/components/ui'
 import { Pager } from '@/components/Pager'
+import { PageTitle } from '@/components/AppShell'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -118,10 +119,7 @@ export default function AccountSecurity() {
 
   return (
     <div className="grid gap-6">
-      <div className="grid gap-1">
-        <h2 className="text-lg font-semibold tracking-tight">账号与安全</h2>
-        <Hint>管理登录凭据与已登录的设备。这里操作的是你的云账号，与节点管理台的管理员账号不是同一套。</Hint>
-      </div>
+      <PageTitle title="账号与安全" desc="管理登录凭据与已登录的设备。这里操作的是你的云账号，与节点管理台的管理员账号不是同一套。" />
 
       {fatal && (
         <Alert variant="destructive">

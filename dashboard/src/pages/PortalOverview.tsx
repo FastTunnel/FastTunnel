@@ -3,7 +3,8 @@ import { Link } from 'react-router-dom'
 import { AlertTriangle, ArrowRight, Gauge, Globe2, Network, Router } from 'lucide-react'
 import { ControlError, gatewayApi, gatewayPreview, listOperations } from '@/api/gateway'
 import type { AddressRow, DomainRow, OperationRow, Quota, RegionInfo } from '@/api/gateway'
-import { AccountBar, useAccount } from '@/components/ControlAccount'
+import { PageTitle } from '@/components/AppShell'
+import { useAccount } from '@/components/ControlAccount'
 import { previewApi } from './GatewayPreview'
 import { Badge, Empty, Hint, Panel, Stats, describeError, useBrowserTitle } from '@/components/ui'
 import type { StatItem } from '@/components/ui'
@@ -117,16 +118,11 @@ export default function PortalOverview() {
 
   return (
     <div className="grid gap-6">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="grid gap-1">
-          <h2 className="text-lg font-semibold tracking-tight">概览</h2>
-          <Hint>{account.tenant ? `${account.tenant.name} · 你在这里的公网入口、地址与作业的整体状态。` : '你在这里的公网入口、地址与作业的整体状态。'}</Hint>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <Button asChild><Link to="/client">快速上手</Link></Button>
-          <AccountBar account={account} showSignOut={false} />
-        </div>
-      </div>
+      <PageTitle
+        title="概览"
+        desc={account.tenant ? `${account.tenant.name} · 你在这里的公网入口、地址与作业的整体状态。` : '你在这里的公网入口、地址与作业的整体状态。'}
+        action={<Button asChild><Link to="/client">快速上手</Link></Button>}
+      />
 
       {error && (
         <Alert variant="destructive">
@@ -150,7 +146,7 @@ export default function PortalOverview() {
         <Hint><Network className="mr-1 inline-block size-3.5 align-text-bottom" />在两台设备上用 CLI 登录同一账号。可以共享指定的 TCP 端口，也可以加入个人私网后按虚拟 IP 访问。</Hint>
       </Panel>
 
-      <div className="grid gap-6 lg:grid-cols-2">
+      <div className="grid items-start gap-6 lg:grid-cols-2">
         <Panel title="配额用量" action={<Gauge className="size-4 text-muted-foreground" />}>
           <div className="grid gap-4">
             <div className="grid gap-1.5">
