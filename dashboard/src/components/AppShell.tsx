@@ -10,7 +10,7 @@ import { Dialog, DialogContent, DialogTitle } from './ui/dialog'
 import { Sheet, SheetContent, SheetTitle } from './ui/sheet'
 
 /**
- * 门户与节点台共用的外壳：顶栏（品牌 / 居中搜索 / 右侧动作）+ 左侧一级导航 + 内容容器。
+ * C 端与节点台共用的外壳：顶栏（品牌 / 居中搜索 / 右侧动作）+ 左侧一级导航 + 内容容器。
  * 视觉参照千问办公学院：纯白底、无分割线、选中项用 #EAEAEA 圆角块，内容区最大 1400px 居中。
  * 两个身份平面只提供各自的导航项和右侧动作，不再各自拼一套顶栏与侧栏。
  */

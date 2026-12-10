@@ -10,7 +10,7 @@ import type { ShellNavItem } from './AppShell'
 import { PromptHost, Toaster, toast, useBrowserTitle } from './ui'
 import { Button } from './ui/button'
 
-// 节点管理台专用外壳；C 端云门户的外壳同源（components/AppShell.tsx），只是导航项与右侧动作不同。
+// 节点管理台专用外壳；C 端首页的外壳同源（components/AppShell.tsx），只是导航项与右侧动作不同。
 const items: ShellNavItem[] = [
   { to: '/admin', label: '概览', icon: LayoutDashboard, hint: '服务运行状态', end: true },
   { to: '/admin/peers', label: '设备台账', icon: Server, hint: '已入网设备与吊销' },

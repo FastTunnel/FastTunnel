@@ -13,7 +13,7 @@ import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 
 /**
- * C 端门户首屏：把当前工作空间的域名、TCP 地址、配额与近期后台操作汇总成一眼能看懂的状态。
+ * C 端首页：把当前工作空间的域名、TCP 地址、配额与近期后台操作汇总成一眼能看懂的状态。
  *
  * 它不引入新接口，全部复用「公网接入」两页已有的读端点，所以显示的数字和点进详情页看到的完全一致——
  * 概览只是把分散在两个列表页的关键信号（在线数、待处理数、配额余量）提到首屏，而不是另算一套口径。
@@ -65,7 +65,7 @@ export default function PortalOverview() {
     let alive = true
     setLoading(true)
     setError('')
-    // 域名页是门户的基本能力，始终取；TCP 只有开通的工作空间才查，避免对未授权接口打空请求。
+    // 域名页是首页的基本能力，始终取；TCP 只有开通的工作空间才查，避免对未授权接口打空请求。
     const showTcp = gatewayPreview || (account.tenant?.tcpEnabled ?? false)
     void (async () => {
       try {

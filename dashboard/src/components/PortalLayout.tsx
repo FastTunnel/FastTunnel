@@ -9,15 +9,15 @@ import { Badge } from './ui/badge'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from './ui/dropdown-menu'
 
 /**
- * C 端云门户外壳（根 path）：「概览」「快速上手」在前，公网接入的「域名」「TCP 地址」在后；
+ * C 端首页外壳（根 path）：「概览」「快速上手」在前，公网接入的「域名」「TCP 地址」在后；
  * 账号与安全不单列在导航里，走右上角账号头像的弹层入口。
  *
  * 与节点管理台（components/Layout.tsx，/admin 前缀）共用 components/AppShell.tsx 的顶栏与侧栏，
- * 这里只负责门户自己的导航项、右上角账号菜单，以及控制面会话之外不做节点探活这件事。
+ * 这里只负责首页自己的导航项、右上角账号菜单，以及控制面会话之外不做节点探活这件事。
  */
 
 const items: ShellNavItem[] = [
-  { to: '/', label: '概览', icon: LayoutDashboard, hint: '门户总览', end: true },
+  { to: '/', label: '概览', icon: LayoutDashboard, hint: '首页总览', end: true },
   { to: '/client', label: '快速上手', icon: Rocket, hint: '客户端接入指引' },
   { to: '/domains', label: '域名', icon: Globe2, hint: '公网域名接入' },
   { to: '/tcp-addresses', label: 'TCP 地址', icon: Router, hint: '公网端口映射' },
@@ -34,7 +34,7 @@ function AccountMenu() {
   function logout() {
     toast('已退出登录')
     // signOut 会把会话层置为未登录，SessionGate 随之换成登录卡；先用 toast 留一句反馈，
-    // 因为门户外壳（含 Toaster）会因为退出而卸载。
+    // 因为首页外壳（含 Toaster）会因为退出而卸载。
     void signOut()
   }
 
@@ -77,12 +77,12 @@ function AccountMenu() {
 }
 
 export function Portal({ children }: { children: React.ReactNode }) {
-  useBrowserTitle('FastTunnel 云门户')
+  useBrowserTitle('FastTunnel')
 
   return (
     <>
       <AppShell
-        brand={{ name: 'FastTunnel', suffix: '云门户', home: '/' }}
+        brand={{ name: 'FastTunnel', home: '/' }}
         items={items}
         actions={
           <>

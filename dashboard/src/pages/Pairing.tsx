@@ -11,7 +11,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../co
 /**
  * 客户端登录确认的独立落点页：CLI / 桌面端取得的 verifyUrl 直接指向这里。
  * 只做一件事——让工作空间所有者批准一次配对，确认后终端轮询兑换令牌；
- * 下载、教程与其它门户功能仍在 /client，不与确认流程混在一页。
+ * 下载、教程与其它功能仍在 /client，不与确认流程混在一页。
  */
 export default function PairingConfirm() {
   useBrowserTitle('确认客户端登录 · FastTunnel')
@@ -60,7 +60,7 @@ function PairingCard({ pairing, tenantId, tenantName, owner }: { pairing: string
       {!pairing ? <Alert variant="destructive"><AlertDescription>链接缺少配对令牌或已失效。请从 FastTunnel 客户端重新发起登录。</AlertDescription></Alert>
         : state === 'done' ? <>
           <p role="status" className="flex items-center gap-2 text-sm"><Check className="size-4 text-emerald-600" />已确认，请回到 FastTunnel 客户端继续。</p>
-          <Button asChild variant="outline" className="w-fit"><Link to="/">前往门户 <ArrowRight /></Link></Button>
+          <Button asChild variant="outline" className="w-fit"><Link to="/">前往首页 <ArrowRight /></Link></Button>
         </>
         : owner && tenantId
           ? <Button className="w-fit" disabled={state === 'busy'} onClick={() => void approve()}>{state === 'busy' ? '正在确认…' : '确认登录'}</Button>

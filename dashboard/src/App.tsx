@@ -53,8 +53,8 @@ function Cloud({ kind }: { kind: 'domains' | 'tcp-addresses' }) {
 export default function App() {
   return (
     <Routes>
-      {/* C 端云门户：根 path。/verify-email 的路径名与验证邮件里的链接一致，改这里要同步 AccountService.ConsoleLink。 */}
-      {/* 概览作为门户首屏；域名页收归 /domains，深链与旧书签由下方 LegacyGateway 兜住。 */}
+      {/* C 端首页：根 path。/verify-email 的路径名与验证邮件里的链接一致，改这里要同步 AccountService.ConsoleLink。 */}
+      {/* 概览作为首页；域名页收归 /domains，深链与旧书签由下方 LegacyGateway 兜住。 */}
       <Route element={<SessionGate><Portal><Outlet /></Portal></SessionGate>}>
         <Route index element={<PortalOverview />} />
         <Route path="/domains/:id?" element={<Cloud kind="domains" />} />
@@ -62,13 +62,13 @@ export default function App() {
         <Route path="/client" element={<ClientCenter />} />
         <Route path="/account" element={<AccountSecurity />} />
       </Route>
-      {/* 客户端登录确认：CLI 打印的 verifyUrl 直接落这里；独立于门户外壳，未登录时 SessionGate 画裸登录卡，登录后原页继续确认。 */}
+      {/* 客户端登录确认：CLI 打印的 verifyUrl 直接落这里；独立于首页外壳，未登录时 SessionGate 画裸登录卡，登录后原页继续确认。 */}
       <Route path="/client/pair" element={<SessionGate><PairingConfirm /></SessionGate>} />
       <Route path="/p2p" element={<Navigate replace to="/client?scenario=p2p" />} />
       <Route path="/p2p/l3" element={<Navigate replace to="/client?scenario=l3" />} />
-      {/* 登录入口与云页面共用 SessionGate：未登录时它画裸登录卡，已登录时直接放行到门户首屏。 */}
+      {/* 登录入口与云页面共用 SessionGate：未登录时它画裸登录卡，已登录时直接放行到首页。 */}
       <Route path="/login" element={<SessionGate><Navigate to="/" replace /></SessionGate>} />
-      {/* 注册/激活在控制面会话建立之前访问，必须独立于门户外壳。 */}
+      {/* 注册/激活在控制面会话建立之前访问，必须独立于首页外壳。 */}
       <Route path="/register" element={<Register />} />
       <Route path="/verify-email" element={<VerifyEmail />} />
 
@@ -95,7 +95,7 @@ export default function App() {
       <Route path="/traffic" element={<Navigate to="/admin/traffic" replace />} />
       <Route path="/audit" element={<Navigate to="/admin/audit" replace />} />
 
-      {/* /admin 下打错的路径留在节点台内，不能被兜底甩进云门户；其余未知路径回云门户入口。 */}
+      {/* /admin 下打错的路径留在节点台内，不能被兜底甩进首页；其余未知路径回首页入口。 */}
       <Route path="/admin/*" element={<Navigate to="/admin" replace />} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>

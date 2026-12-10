@@ -203,7 +203,7 @@ export function useAccount(): GatewayAccount {
 }
 
 /**
- * 云门户的入场门：会话没建立（未登录／离线／确认中）时只有一张裸登录卡，
+ * 首页的入场门：会话没建立（未登录／离线／确认中）时只有一张裸登录卡，
  * 不画侧栏与顶栏——登录页不该出现只有登录后才有意义的外壳。
  */
 export function SessionGate({ children }: { children: ReactNode }) {
@@ -214,7 +214,7 @@ export function SessionGate({ children }: { children: ReactNode }) {
     return <AccountContext.Provider value={account}>{children}</AccountContext.Provider>
   }
 
-  // login-03 模板：muted 背景、居中一列（品牌行 + 登录卡），不带门户外壳。
+  // login-03 模板：muted 背景、居中一列（品牌行 + 登录卡），不带首页外壳。
   return <main className="flex min-h-svh flex-col items-center justify-center gap-6 bg-muted p-6 md:p-10">
     <div className="flex w-full max-w-sm flex-col gap-6">
       <NavLink to="/" className="flex items-center justify-center gap-2 self-center font-medium">

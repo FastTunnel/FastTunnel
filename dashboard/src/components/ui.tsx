@@ -25,7 +25,7 @@ import { Toaster as SonnerToaster } from './ui/sonner'
 /* ---------------------------------- 提示 ---------------------------------- */
 
 /**
- * 浏览器标签标题。同一份产物既服务 C 端门户也服务节点管理台，
+ * 浏览器标签标题。同一份产物既服务 C 端首页也服务节点管理台，
  * index.html 里只能写一个默认值，进入哪一侧就由哪一侧的外壳改写。
  */
 export function useBrowserTitle(title: string) {

@@ -45,7 +45,7 @@ export function Login() {
           </CardTitle>
           <CardDescription>
             这里是节点自托管管理台，请使用服务端 <code className="rounded bg-muted px-1 py-0.5 font-mono text-xs">FastTunnel:Api:Accounts</code> 里配置的管理员账号登录；
-            云控制面用的是注册邮箱，入口在门户首页（去掉地址栏里的 /admin），两套账号不通用。
+            云控制面用的是注册邮箱，入口在首页（去掉地址栏里的 /admin），两套账号不通用。
           </CardDescription>
         </CardHeader>
         <CardContent>

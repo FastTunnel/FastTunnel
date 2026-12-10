@@ -337,7 +337,7 @@ export const tunnelAccess = {
   /** 服务端记住客户端要转发的本机端口：桌面客户端打开就按它自动发布，不再要人在电脑上填。 */
   savePort: (tenantId: string, port: number) =>
     send<{ port: number }>(`tenants/${encodeURIComponent(tenantId)}/tunnel-access/config`, { method: 'PUT', body: { port } }),
-  /** 桌面客户端登录：门户里确认一次性配对码，令牌由客户端自己兑换，网页不接触令牌。 */
+  /** 桌面客户端登录：页面里确认一次性配对码，令牌由客户端自己兑换，网页不接触令牌。 */
   approvePairing: (tenantId: string, pairing: string) =>
     send<{ approved: boolean }>(`tenants/${encodeURIComponent(tenantId)}/pairing/approve`, { method: 'POST', body: { pairing } }),
 }
