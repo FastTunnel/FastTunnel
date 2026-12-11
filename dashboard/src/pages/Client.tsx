@@ -96,7 +96,7 @@ export function ClientCenter() {
   const scene = scenarios.find(item => item.id === params.get('scenario'))
   const download = platform ? platforms[platform] : null
   const isPrivate = scene?.id === 'p2p' || scene?.id === 'l3'
-  const login = window.location.protocol === 'https:' && window.location.origin !== 'https://ft.datawalk.cn'
+  const login = window.location.protocol === 'https:' && window.location.origin !== 'https://fasttunnel.cn'
     ? `login --portal ${window.location.origin}`
     : 'login'
 

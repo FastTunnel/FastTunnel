@@ -91,7 +91,7 @@ internal static class CloudPeerCommand
     }
 
     internal static Task<int> RunLoginAsync(string? portal) => RunCommandAsync("登录", token =>
-        LoginAsync(RequireOrigin(portal ?? Environment.GetEnvironmentVariable("FT_CONTROL_ORIGIN") ?? "https://ft.datawalk.cn"), token));
+        LoginAsync(RequireOrigin(portal ?? Environment.GetEnvironmentVariable("FT_CONTROL_ORIGIN") ?? "https://fasttunnel.cn"), token));
 
     internal static Task<int> RunLogoutAsync() => RunCommandAsync("退出登录", async token =>
     {

@@ -30,12 +30,12 @@ public sealed partial class MainWindow : Window
     // 门户地址默认是官方 SaaS，自托管与本机验证用 FT_CONTROL_ORIGIN 指到别的门户。
     private static readonly string ApiOrigin = Environment.GetEnvironmentVariable("FT_CONTROL_ORIGIN") is { Length: > 0 } origin
         ? origin.TrimEnd('/')
-        : "https://ft.datawalk.cn";
+        : "https://fasttunnel.cn";
     private static readonly HttpClient Api = new(new HttpClientHandler { AllowAutoRedirect = false })
     {
         Timeout = TimeSpan.FromSeconds(10),
     };
-    private readonly SuiDaoServer agent = new() { ServerAddr = "agent.ft.datawalk.cn", ServerPort = 443 };
+    private readonly SuiDaoServer agent = new() { ServerAddr = "agent.fasttunnel.cn", ServerPort = 443 };
     private readonly List<TunnelRow> rows = [];
     private readonly Dictionary<(string Protocol, string Address), string> published = [];
     private string? savedToken;
@@ -214,7 +214,7 @@ public sealed partial class MainWindow : Window
     /// <summary>配对兑换与打开时的配置读取共用这一条：身份与可选域名都写进界面。</summary>
     private void ApplyProfile(TunnelProfile profile)
     {
-        agent.ServerAddr = "agent.ft.datawalk.cn";
+        agent.ServerAddr = "agent.fasttunnel.cn";
         agent.ServerPort = 443;
         if (Uri.TryCreate(profile.AgentUrl, UriKind.Absolute, out var address) && address.Scheme == Uri.UriSchemeHttps
             && address.UserInfo.Length == 0 && address.PathAndQuery == "/" && address.Fragment.Length == 0)

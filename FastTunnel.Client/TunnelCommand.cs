@@ -379,7 +379,7 @@ internal static class TunnelCommand
             || uri.Host.Length == 0 || uri.UserInfo.Length != 0
             || uri.AbsolutePath is not ("/" or "") || uri.Query.Length != 0 || uri.Fragment.Length != 0)
         {
-            error = "节点地址须是 wss:// 或 https:// 开头的完整地址，例如 https://ft.datawalk.cn:1270。";
+            error = "节点地址须是 wss:// 或 https:// 开头的完整地址，例如 https://fasttunnel.cn:1270。";
             return false;
         }
 
