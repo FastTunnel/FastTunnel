@@ -70,7 +70,7 @@ internal sealed class PeerClient(IOptionsMonitor<DefaultClientConfig> options, I
     {
         var config = options.CurrentValue;
         var direct = config.P2P is { EnableDirect: true, EnableUdpDirect: true };
-        if (direct && config.P2P.DirectUdpPort != 0)
+        if (direct)
         {
             try { udp = new PeerUdpHub(config.P2P.DirectUdpPort); }
             catch (SocketException ex)
