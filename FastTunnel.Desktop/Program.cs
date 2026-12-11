@@ -56,11 +56,11 @@ internal sealed class DesktopApplication : Application
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
             var window = new MainWindow();
+            // 开机自启（--startup）：不弹主窗口，只留托盘，通道恢复逻辑照常执行。
+            if (MainWindow.LaunchedHidden)
+                window.PrepareHiddenLaunch();
             desktop.MainWindow = window;
             DesktopTray.Attach(this, window);
-            // 开机自启（--startup）：不弹主窗口，只留托盘，启动逻辑照常执行。
-            if (MainWindow.LaunchedHidden)
-                _ = window.RunLaunchHiddenAsync();
         }
 
         base.OnFrameworkInitializationCompleted();

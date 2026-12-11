@@ -103,29 +103,34 @@ public sealed partial class MainWindow : Window
         UpdateControls();
     }
 
-    /// <summary>开机自启（--startup）时后台启动：不弹窗口，通道恢复逻辑照常执行。</summary>
+    /// <summary>开机自启（--startup）时静默启动：不在桌面弹出主窗口，只在托盘待命。</summary>
     internal static bool LaunchedHidden =>
         Environment.GetCommandLineArgs().Contains("--startup", StringComparer.Ordinal);
 
-    private bool launchRan;
+    /// <summary>
+    /// 生命周期会在框架初始化结束后无条件 Show 主窗口，所以静默启动只能把这次显示做成
+    /// 看不见的一帧：不抢焦点、不进任务栏、整窗透明，等显示完成后收进托盘。
+    /// </summary>
+    internal void PrepareHiddenLaunch()
+    {
+        ShowActivated = false;
+        ShowInTaskbar = false;
+        Opacity = 0;
+    }
 
     /// <summary>窗口一出来就问门户要这个工作空间预留的域名，把可选落点填进下拉框。</summary>
     private async void OnWindowOpened(object? sender, EventArgs e)
     {
         Opened -= OnWindowOpened;
         MatchNativeTitleBarColors();
-        if (launchRan)
-            return;
-        launchRan = true;
-        await RunLaunchLogicAsync();
-    }
-
-    /// <summary>自启隐藏启动时代替 Opened 触发同一套启动逻辑；之后用户点托盘再真正显示窗口。</summary>
-    internal async Task RunLaunchHiddenAsync()
-    {
-        if (launchRan)
-            return;
-        launchRan = true;
+        if (LaunchedHidden)
+            // ShowCore 先触发 Opened 再置 _shown，此刻调 Hide() 是空操作，得等本轮显示结束。
+            Dispatcher.UIThread.Post(() =>
+            {
+                Opacity = 1;
+                ShowInTaskbar = true;
+                Hide();
+            }, DispatcherPriority.Loaded);
         await RunLaunchLogicAsync();
     }
 
