@@ -43,3 +43,6 @@ dashboard/dist/
 /FastTunnel.Server/config/audit.jsonl
 /opt.json
 /runtime/
+
+# 运营日报取数产物：生产库导出、peers 台账、日报 HTML，含真实邮箱与设备名，绝不入库
+/ops/metrics/out/
