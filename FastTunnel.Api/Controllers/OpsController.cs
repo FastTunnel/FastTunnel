@@ -131,17 +131,22 @@ namespace FastTunnel.Api.Controllers
             => options.CurrentValue.Ops.PublicEndpoints
             || (accessor.HttpContext?.User?.Identity?.IsAuthenticated ?? false);
 
-        private ServerStats BuildStats() => new()
+        private ServerStats BuildStats()
         {
-            ClientsOnline = server.ConnectedClientCount,
-            UsersOnline = server.CountOnlineUsers(),
-            WebMappings = server.WebList.Count,
-            ForwardMappings = server.ForwardList.Count,
-            PendingSwaps = server.ResponseTasks.Count,
-            Version = typeof(FastTunnelServer).Assembly.GetName().Version?.ToString() ?? "unknown",
-            ConfiguredCredentials = directory.Credentials.Count,
-            LegacyCredentials = directory.LegacyTokens.Count,
-            Warnings = directory.Diagnostics,
-        };
+            // 在线数走合并了云 mesh 心跳设备的两层聚合，而不是只数隧道控制会话的裸计数。
+            var summary = server.BuildOnlineSummary();
+            return new ServerStats
+            {
+                ClientsOnline = summary.ClientsOnline,
+                UsersOnline = summary.UsersOnline,
+                WebMappings = server.WebList.Count,
+                ForwardMappings = server.ForwardList.Count,
+                PendingSwaps = server.ResponseTasks.Count,
+                Version = typeof(FastTunnelServer).Assembly.GetName().Version?.ToString() ?? "unknown",
+                ConfiguredCredentials = directory.Credentials.Count,
+                LegacyCredentials = directory.LegacyTokens.Count,
+                Warnings = directory.Diagnostics,
+            };
+        }
     }
 }

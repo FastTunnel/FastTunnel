@@ -38,6 +38,13 @@ public class SubjectBindingTests
             MeshAccountId: "acct-" + tenantId,
             MeshDeviceId: deviceId));
 
+    /// <summary>可直接喂给 <c>CloudMeshDirectory.Refresh</c> 的 mesh 授权：设备号须是 mesh-xxxxxx、指纹 64 位十六进制。</summary>
+    private static CloudTunnelGrant MeshGrant(string tenantId, string deviceId) => new(
+        tenantId, Array.Empty<string>(), Array.Empty<int>(), 16, null, null,
+        MeshAccountId: "acct-" + tenantId,
+        MeshDeviceId: deviceId,
+        MeshFingerprint: new string('a', 64));
+
     private static FastTunnelServer Server()
         => new(NullLogger<FastTunnelServer>.Instance,
             new TestOptionsMonitor<DefaultServerConfig>(new DefaultServerConfig { WebDomain = "test.cc" }));
@@ -140,7 +147,8 @@ public class SubjectBindingTests
         Assert.Equal(1, summary.UsersOnline);
         Assert.Equal(2, summary.ClientsOnline);
         var user = Assert.Single(summary.Users);
-        Assert.Equal("ten_alice", user.Subject);
+        // 云凭据按登录账号（MeshAccountId）归组，不再是租户 Id
+        Assert.Equal("acct-ten_alice", user.Subject);
         Assert.Equal(2, user.Clients);
     }
 
@@ -173,6 +181,37 @@ public class SubjectBindingTests
         var summary = server.BuildOnlineSummary();
         Assert.Equal(1, summary.UsersOnline);
         Assert.Equal(2, summary.ClientsOnline);
+    }
+
+    [Fact]
+    public void 仅登录心跳无隧道的云设备也计入在线客户端()
+    {
+        var server = Server();
+        // 没有任何隧道控制会话，只有登录后周期心跳进云 mesh 名册的两台设备
+        Assert.NotNull(server.CloudMesh.Refresh(MeshGrant("ten_carol", "mesh-000001")));
+        Assert.NotNull(server.CloudMesh.Refresh(MeshGrant("ten_carol", "mesh-000002")));
+        Assert.Equal(0, server.ConnectedClientCount);
+
+        var summary = server.BuildOnlineSummary();
+        Assert.Equal(1, summary.UsersOnline);
+        Assert.Equal(2, summary.ClientsOnline);
+        var user = Assert.Single(summary.Users);
+        Assert.Equal("acct-ten_carol", user.Subject);
+        Assert.Equal(2, user.Clients);
+    }
+
+    [Fact]
+    public void 同设备既有隧道会话又有mesh心跳只计一次()
+    {
+        var server = Server();
+        var client = Client(server);
+        client.Credential = Cloud("ten_dave", "mesh-000003");
+        server.OnClientLogin(client, enforceSingleSession: true);
+        server.CloudMesh.Refresh(MeshGrant("ten_dave", "mesh-000003"));
+
+        var summary = server.BuildOnlineSummary();
+        Assert.Equal(1, summary.ClientsOnline);
+        Assert.Equal(1, summary.UsersOnline);
     }
 
     [Fact]

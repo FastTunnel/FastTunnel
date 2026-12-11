@@ -105,13 +105,13 @@ namespace FastTunnel.Api.Controllers
         }
 
         /// <summary>
-        /// 获取当前客户端在线数量
+        /// 获取当前在线客户端数量（并入云 mesh 心跳设备，与概览一致）。
         /// </summary>
         /// <returns></returns>
         [HttpGet]
         public ApiResponse GetOnlineClientCount()
         {
-            ApiResponse.data = fastTunnelServer.ConnectedClientCount;
+            ApiResponse.data = fastTunnelServer.BuildOnlineSummary().ClientsOnline;
             return ApiResponse;
         }
 

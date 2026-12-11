@@ -39,7 +39,8 @@ public class FastTunnelClientHandler
     private readonly ClientTokenDirectory? directory;
     private readonly PeerRegistry? registry;
     private readonly PeerBroker peers = new();
-    private readonly CloudMeshDirectory cloudMesh = new();
+    // 云 mesh 在线名册由 FastTunnelServer 统一持有，供在线聚合读取；这里只是转发引用。
+    private CloudMeshDirectory cloudMesh => fastTunnelServer.CloudMesh;
 
     public FastTunnelClientHandler(
         ILogger<FastTunnelClientHandler> logger, FastTunnelServer fastTunnelServer,

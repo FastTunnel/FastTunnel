@@ -14,6 +14,7 @@ using System.Threading.Tasks;
 using FastTunnel.Core.Config;
 using FastTunnel.Core.Metrics;
 using FastTunnel.Core.Models;
+using FastTunnel.Core.P2P;
 using FastTunnel.Core.Security;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -56,6 +57,13 @@ public class FastTunnelServer
     /// 服务端靠这张表把匿名 TCP 连接绑定到已认证的登录会话上。
     /// </summary>
     public ConcurrentDictionary<Guid, TunnelClient> MuxClients { get; } = new();
+
+    /// <summary>
+    /// 云 mesh 在线名册：登录并持续心跳（周期性刷新 <c>/p2p/v1/network</c>）的设备在此登记，
+    /// 与是否建立隧道控制会话无关。由 <c>FastTunnelClientHandler</c> 在解析云凭据时刷新，
+    /// 在线聚合据此把「只登录、没跑隧道」的客户端也计入在线数。
+    /// </summary>
+    internal CloudMeshDirectory CloudMesh { get; } = new();
 
     /// <summary>客户端上下线可能来自不同连接的任务，列表读写需要串行化。</summary>
     private readonly object clientsLock = new();
@@ -228,14 +236,17 @@ public class FastTunnelServer
     }
 
     /// <summary>
-    /// 两层在线聚合：一个在线「用户」（按 <see cref="TunnelClient.Subject"/> 去重）名下可有多个
-    /// 在线「客户端」会话。全部以当前 <see cref="SnapshotClients"/> 快照、且过滤已离线会话为准，
+    /// 两层在线聚合：一个在线「用户」（云凭据按登录账号 <c>MeshAccountId</c> 归组，其余按
+    /// <see cref="TunnelClient.Subject"/>）名下可有多个在线「客户端」会话。既统计已建立隧道控制会话的
+    /// 客户端，也并入只在云 mesh 名册里心跳、没跑隧道的登录设备（按设备号去重，不重复计）。
+    /// 全部以当前 <see cref="SnapshotClients"/> 快照与 <see cref="CloudMesh"/> 在线成员为准，
     /// 不依赖可能漂移的 <see cref="ConnectedClientCount"/>。
     /// </summary>
     public OnlineSummaryView BuildOnlineSummary()
     {
-        var bySubject = new Dictionary<string, List<ClientSessionView>>(StringComparer.OrdinalIgnoreCase);
+        var byUser = new Dictionary<string, List<ClientSessionView>>(StringComparer.OrdinalIgnoreCase);
         var clientsOnline = 0;
+        var countedDevices = new HashSet<string>(StringComparer.Ordinal);
 
         foreach (var client in SnapshotClients())
         {
@@ -245,9 +256,15 @@ public class FastTunnelServer
             }
 
             clientsOnline++;
-            if (!bySubject.TryGetValue(client.Subject, out var sessions))
+            if (client.DeviceId is { Length: > 0 } device)
             {
-                bySubject[client.Subject] = sessions = new List<ClientSessionView>();
+                countedDevices.Add(device);
+            }
+
+            var user = UserKey(client);
+            if (!byUser.TryGetValue(user, out var sessions))
+            {
+                byUser[user] = sessions = new List<ClientSessionView>();
             }
 
             sessions.Add(new ClientSessionView(
@@ -256,15 +273,37 @@ public class FastTunnelServer
                 client.ProtocolVersion));
         }
 
-        var users = new OnlineUserView[bySubject.Count];
-        var i = 0;
-        foreach (var (subject, sessions) in bySubject)
+        // 并入云 mesh 在线存在：已登录并持续心跳、但没有隧道会话的设备。按设备号去重，
+        // 已在隧道会话里数过的设备不再重复计入。
+        foreach (var (deviceId, accountId) in CloudMesh.OnlineMembers())
         {
-            users[i++] = new OnlineUserView(subject, sessions.Count, sessions.ToArray());
+            if (!countedDevices.Add(deviceId))
+            {
+                continue;
+            }
+
+            clientsOnline++;
+            if (!byUser.TryGetValue(accountId, out var sessions))
+            {
+                byUser[accountId] = sessions = new List<ClientSessionView>();
+            }
+
+            sessions.Add(new ClientSessionView(deviceId, string.Empty, 0));
         }
 
-        return new OnlineSummaryView(bySubject.Count, clientsOnline, users);
+        var users = new OnlineUserView[byUser.Count];
+        var i = 0;
+        foreach (var (user, sessions) in byUser)
+        {
+            users[i++] = new OnlineUserView(user, sessions.Count, sessions.ToArray());
+        }
+
+        return new OnlineSummaryView(byUser.Count, clientsOnline, users);
     }
+
+    /// <summary>在线「用户」归组键：云凭据按登录账号（MeshAccountId），其余按主体 Id。</summary>
+    private static string UserKey(TunnelClient client) =>
+        client.Credential?.CloudGrant?.MeshAccountId is { Length: > 0 } account ? account : client.Subject;
 
     /// <summary>当前在线「用户」数（不同主体的在线会话数），供 /healthz 与 /metrics 聚合上报。</summary>
     public int CountOnlineUsers() => BuildOnlineSummary().UsersOnline;

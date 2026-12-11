@@ -53,5 +53,17 @@ internal sealed class CloudMeshDirectory
         identity.MeshAccountId != null && members.TryGetValue(identity.Id, out var member)
         && member.Expires > Environment.TickCount64 && member.AccountId == identity.MeshAccountId;
 
+    /// <summary>
+    /// 当前在线的云 mesh 设备（登录并持续心跳、租约未过期者）。以设备号 + 归属账号返回，
+    /// 供在线聚合把「只登录、没跑隧道」的客户端也计入在线数。过期项在下次 <see cref="Refresh"/> 时回收。
+    /// </summary>
+    internal IEnumerable<(string DeviceId, string AccountId)> OnlineMembers()
+    {
+        var now = Environment.TickCount64;
+        foreach (var item in members)
+            if (item.Value.Expires > now)
+                yield return (item.Key, item.Value.AccountId);
+    }
+
     private sealed record Member(string AccountId, PeerNetworkEntry Entry, long Expires);
 }

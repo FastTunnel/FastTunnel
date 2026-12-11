@@ -26,7 +26,7 @@ export function Overview() {
 
       <Stats
         items={[
-          { label: '在线客户端', value: data ? String(data.clientsOnline) : '—', hint: '已连接隧道控制端口' },
+          { label: '在线客户端', value: data ? String(data.clientsOnline) : '—', hint: '已登录并保持心跳' },
           { label: '已入网设备', value: String(enrolled), hint: `启用 ${online} · 吊销 ${enrolled - online}`, to: '/admin/peers' },
           { label: 'P2P 授权', value: String(totalGrants), hint: `${openGrants} 台设备对外提供服务`, to: '/admin/grants' },
           { label: '活动连接', value: data ? String(data.activeConnections) : '—', hint: `累计请求 ${data?.requestsTotal ?? 0}` },
