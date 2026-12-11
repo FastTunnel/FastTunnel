@@ -7,6 +7,7 @@ import type {
   EnrollTicket,
   ForwardMapping,
   IssuedTicket,
+  OnlineSummary,
   PagedRows,
   Peer,
   PeerAccess,
@@ -48,6 +49,7 @@ export const api = {
     web: () => call<PagedRows<WebMapping>>('System/GetAllWebList'),
     forward: () => call<PagedRows<ForwardMapping>>('System/GetAllForwardList'),
     online: () => call<number>('System/GetOnlineClientCount'),
+    summary: () => call<OnlineSummary>('System/GetOnlineSummary'),
   },
 
   access: {

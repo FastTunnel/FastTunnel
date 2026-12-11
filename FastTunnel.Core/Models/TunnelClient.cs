@@ -7,6 +7,7 @@
 using System;
 using System.Buffers;
 using System.Collections.Generic;
+using System.Linq;
 using System.Net;
 using System.Net.WebSockets;
 using System.Text;
@@ -154,6 +155,23 @@ public class TunnelClient
             lock (mappingsLock)
                 return webInfos.Count + forwardInfos.Count;
         }
+    }
+
+    /// <summary>本会话登记的 Web 站点（host + 后端），供在线视图展示「这台客户端开了哪些站点」。</summary>
+    internal (string Host, string LocalIp, int LocalPort)[] SnapshotWebs()
+    {
+        lock (mappingsLock)
+            return [.. webInfos.Select(w => (
+                w.Host ?? string.Empty, w.WebConfig?.LocalIp ?? string.Empty, w.WebConfig?.LocalPort ?? 0))];
+    }
+
+    /// <summary>本会话登记的端口转发，供在线视图展示「这台客户端开了哪些转发」。</summary>
+    internal (int RemotePort, string Protocol, string LocalIp, int LocalPort)[] SnapshotForwards()
+    {
+        lock (mappingsLock)
+            return [.. forwardInfos.Select(f => (
+                f.SSHConfig?.RemotePort ?? 0, f.SSHConfig?.Protocol.ToString() ?? string.Empty,
+                f.SSHConfig?.LocalIp ?? string.Empty, f.SSHConfig?.LocalPort ?? 0))];
     }
 
     /// <summary>

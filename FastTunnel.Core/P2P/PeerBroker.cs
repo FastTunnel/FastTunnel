@@ -23,6 +23,15 @@ internal sealed class PeerBroker
         }
     }
 
+    /// <summary>当前所有正在对外共享的 P2P 端口（归属账号、设备号、端口），供节点管理台在线视图按设备展示。</summary>
+    internal (string Account, string DeviceId, int Port)[] SharedPorts()
+    {
+        lock (gate)
+            return [.. cloudPorts
+                .Select(item => (item.Key.Credential.MeshAccountId ?? string.Empty, item.Key.Credential.Id, item.Value))
+                .Distinct()];
+    }
+
     /// <summary>
     /// 一条 P2P 通道的服务端中继。
     /// <paramref name="authorized"/> 判定单个主体是否仍可入网（凭据有效、未被吊销），

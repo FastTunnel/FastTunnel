@@ -17,6 +17,7 @@ import { Peers } from './pages/Peers'
 import { Grants } from './pages/Grants'
 import { Tickets } from './pages/Tickets'
 import { Tunnels } from './pages/Tunnels'
+import { OnlineClients } from './pages/OnlineClients'
 import { Access } from './pages/Access'
 import { Traffic } from './pages/Traffic'
 import { Audit } from './pages/Audit'
@@ -81,6 +82,7 @@ export default function App() {
       <Route path="/admin/grants" element={<Guard><Grants /></Guard>} />
       <Route path="/admin/tickets" element={<Guard><Tickets /></Guard>} />
       <Route path="/admin/tunnels" element={<Guard><Tunnels /></Guard>} />
+      <Route path="/admin/online" element={<Guard><OnlineClients /></Guard>} />
       <Route path="/admin/access" element={<Guard><Access /></Guard>} />
       <Route path="/admin/traffic" element={<Guard><Traffic /></Guard>} />
       <Route path="/admin/audit" element={<Guard><Audit /></Guard>} />

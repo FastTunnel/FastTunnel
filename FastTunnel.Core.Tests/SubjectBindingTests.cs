@@ -215,6 +215,35 @@ public class SubjectBindingTests
     }
 
     [Fact]
+    public void 在线视图带出每台客户端打开的服务()
+    {
+        var server = Server();
+        var client = Client(server);
+        client.Credential = Cloud("ten_eve", "mesh-00000a");
+        client.AddWeb(new WebInfo
+        {
+            Host = "shop.test.cc",
+            WebConfig = new WebConfig { LocalIp = "127.0.0.1", LocalPort = 3000 },
+        });
+        client.AddForward(new ForwardInfo<ForwardHandlerArg>
+        {
+            SSHConfig = new ForwardConfig { RemotePort = 2222, Protocol = ProtocolEnum.TCP, LocalIp = "127.0.0.1", LocalPort = 22 },
+        });
+        server.OnClientLogin(client, enforceSingleSession: true);
+        // 同设备也在 mesh 名册里 → 应带出 L3 虚拟 IP
+        server.CloudMesh.Refresh(MeshGrant("ten_eve", "mesh-00000a"));
+
+        var summary = server.BuildOnlineSummary();
+        Assert.Equal(1, summary.ClientsOnline);
+        var session = Assert.Single(summary.Users[0].Sessions);
+        Assert.Contains("shop.test.cc", session.Services.Webs);
+        var forward = Assert.Single(session.Services.Forwards);
+        Assert.Equal(2222, forward.RemotePort);
+        Assert.Equal("TCP", forward.Protocol);
+        Assert.NotNull(session.Services.L3Address);
+    }
+
+    [Fact]
     public void 强制断开对在线计数幂等只回收一次()
     {
         var server = Server();

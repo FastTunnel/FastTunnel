@@ -67,6 +67,42 @@ export interface ForwardMapping {
   remotePort: number
 }
 
+/** 在线客户端打开的一条端口转发。 */
+export interface ForwardService {
+  remotePort: number
+  protocol: string
+  localIp: string
+  localPort: number
+}
+
+/** 一台在线客户端当前打开的服务清单。 */
+export interface ClientServices {
+  webs: string[]
+  forwards: ForwardService[]
+  p2pPorts: number[]
+  l3Address: string | null
+}
+
+export interface ClientSession {
+  deviceId: string | null
+  remoteIp: string
+  protocolVersion: number
+  services: ClientServices
+}
+
+export interface OnlineUser {
+  subject: string
+  clients: number
+  sessions: ClientSession[]
+}
+
+/** System/GetOnlineSummary：在线用户 + 在线客户端 + 每客户端服务明细。 */
+export interface OnlineSummary {
+  usersOnline: number
+  clientsOnline: number
+  users: OnlineUser[]
+}
+
 /** 与 FastTunnel.Core/Configuration/AccessGatePatch 对应；null = 这一项不改。 */
 export interface AccessGate {
   enableForward: boolean | null

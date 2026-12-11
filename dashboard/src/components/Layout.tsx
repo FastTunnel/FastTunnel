@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Activity, LayoutDashboard, ScrollText, Server, ShieldCheck, SlidersHorizontal, Ticket, Waypoints } from 'lucide-react'
+import { Activity, LayoutDashboard, ScrollText, Server, ShieldCheck, SlidersHorizontal, Ticket, Users, Waypoints } from 'lucide-react'
 import type { ReactNode } from 'react'
 import type { Health } from '../api/types'
 import { healthz } from '../api/client'
@@ -13,6 +13,7 @@ import { Button } from './ui/button'
 // 节点管理台专用外壳；C 端首页的外壳同源（components/AppShell.tsx），只是导航项与右侧动作不同。
 const items: ShellNavItem[] = [
   { to: '/admin', label: '概览', icon: LayoutDashboard, hint: '服务运行状态', end: true },
+  { to: '/admin/online', label: '在线客户端', icon: Users, hint: '登录在线的设备与其服务' },
   { to: '/admin/peers', label: '设备台账', icon: Server, hint: '已入网设备与吊销' },
   { to: '/admin/grants', label: 'P2P 授权', icon: ShieldCheck, hint: '设备之间的访问授权' },
   { to: '/admin/tickets', label: '入网码', icon: Ticket, hint: '签发与作废' },

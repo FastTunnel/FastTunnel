@@ -65,6 +65,12 @@ public class FastTunnelServer
     /// </summary>
     internal CloudMeshDirectory CloudMesh { get; } = new();
 
+    /// <summary>
+    /// P2P 中继与共享端口台账。由 <c>FastTunnelClientHandler</c> 在配对/发布时读写，
+    /// 在线聚合据此展示每台客户端正在共享的 P2P 端口。
+    /// </summary>
+    internal PeerBroker Peers { get; } = new();
+
     /// <summary>客户端上下线可能来自不同连接的任务，列表读写需要串行化。</summary>
     private readonly object clientsLock = new();
 
@@ -248,6 +254,33 @@ public class FastTunnelServer
         var clientsOnline = 0;
         var countedDevices = new HashSet<string>(StringComparer.Ordinal);
 
+        // P2P 共享端口：按设备号聚合，供在线视图展示每台客户端正在共享的端口。
+        var p2pByDevice = new Dictionary<string, List<int>>(StringComparer.Ordinal);
+        foreach (var (_, deviceId, port) in Peers.SharedPorts())
+        {
+            if (deviceId.Length == 0)
+            {
+                continue;
+            }
+
+            if (!p2pByDevice.TryGetValue(deviceId, out var ports))
+            {
+                p2pByDevice[deviceId] = ports = new List<int>();
+            }
+
+            if (!ports.Contains(port))
+            {
+                ports.Add(port);
+            }
+        }
+
+        // L3 在线成员：设备号 → 虚拟 IP（只有登录并心跳、在 mesh 名册里的设备才算已入网）。
+        var meshByDevice = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var (deviceId, _, ip) in CloudMesh.OnlineMembers())
+        {
+            meshByDevice[deviceId] = ip;
+        }
+
         foreach (var client in SnapshotClients())
         {
             if (client.IsOffline)
@@ -256,7 +289,8 @@ public class FastTunnelServer
             }
 
             clientsOnline++;
-            if (client.DeviceId is { Length: > 0 } device)
+            var device = client.DeviceId;
+            if (device is { Length: > 0 })
             {
                 countedDevices.Add(device);
             }
@@ -268,14 +302,15 @@ public class FastTunnelServer
             }
 
             sessions.Add(new ClientSessionView(
-                client.DeviceId,
+                device,
                 client.RemoteIpAddress?.ToString() ?? string.Empty,
-                client.ProtocolVersion));
+                client.ProtocolVersion,
+                BuildServices(device, client, p2pByDevice, meshByDevice)));
         }
 
         // 并入云 mesh 在线存在：已登录并持续心跳、但没有隧道会话的设备。按设备号去重，
         // 已在隧道会话里数过的设备不再重复计入。
-        foreach (var (deviceId, accountId) in CloudMesh.OnlineMembers())
+        foreach (var (deviceId, accountId, ip) in CloudMesh.OnlineMembers())
         {
             if (!countedDevices.Add(deviceId))
             {
@@ -288,7 +323,8 @@ public class FastTunnelServer
                 byUser[accountId] = sessions = new List<ClientSessionView>();
             }
 
-            sessions.Add(new ClientSessionView(deviceId, string.Empty, 0));
+            sessions.Add(new ClientSessionView(deviceId, string.Empty, 0,
+                new ClientServiceView([], [], P2pPortsOf(deviceId, p2pByDevice), ip)));
         }
 
         var users = new OnlineUserView[byUser.Count];
@@ -300,6 +336,25 @@ public class FastTunnelServer
 
         return new OnlineSummaryView(byUser.Count, clientsOnline, users);
     }
+
+    /// <summary>汇总一台在线客户端会话当前打开的服务：Web 站点、端口转发、P2P 共享端口、L3 虚拟 IP。</summary>
+    private static ClientServiceView BuildServices(string? device, TunnelClient client,
+        Dictionary<string, List<int>> p2pByDevice, Dictionary<string, string> meshByDevice)
+    {
+        var webs = client.SnapshotWebs();
+        var forwards = client.SnapshotForwards();
+        var hasDevice = device is { Length: > 0 };
+        return new ClientServiceView(
+            [.. webs.Select(w => w.Host)],
+            [.. forwards.Select(f => new ForwardServiceView(f.RemotePort, f.Protocol, f.LocalIp, f.LocalPort))],
+            hasDevice ? P2pPortsOf(device!, p2pByDevice) : [],
+            hasDevice && meshByDevice.TryGetValue(device!, out var ip) ? ip : null);
+    }
+
+    private static IReadOnlyList<int> P2pPortsOf(string device, Dictionary<string, List<int>> p2pByDevice) =>
+        p2pByDevice.TryGetValue(device, out var ports)
+            ? [.. ports.Order()]
+            : [];
 
     /// <summary>在线「用户」归组键：云凭据按登录账号（MeshAccountId），其余按主体 Id。</summary>
     private static string UserKey(TunnelClient client) =>
@@ -422,8 +477,18 @@ public class FastTunnelServer
     }
 }
 
-/// <summary>单个在线客户端会话的视图（不含 token 明文，只给归属主体/设备/来源，供运营查看）。</summary>
-public sealed record ClientSessionView(string? DeviceId, string RemoteIp, int ProtocolVersion);
+/// <summary>一条端口转发服务：公网端口/协议 → 本机地址端口。</summary>
+public sealed record ForwardServiceView(int RemotePort, string Protocol, string LocalIp, int LocalPort);
+
+/// <summary>一台在线客户端当前打开的服务清单。</summary>
+public sealed record ClientServiceView(
+    IReadOnlyList<string> Webs,
+    IReadOnlyList<ForwardServiceView> Forwards,
+    IReadOnlyList<int> P2pPorts,
+    string? L3Address);
+
+/// <summary>单个在线客户端会话的视图（不含 token 明文，只给归属主体/设备/来源与其打开的服务，供运营查看）。</summary>
+public sealed record ClientSessionView(string? DeviceId, string RemoteIp, int ProtocolVersion, ClientServiceView Services);
 
 /// <summary>一个在线「用户」（按主体聚合）及其名下在线客户端会话。</summary>
 public sealed record OnlineUserView(

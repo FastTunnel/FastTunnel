@@ -72,8 +72,11 @@ namespace FastTunnel.Api.Models;
 [JsonSerializable(typeof(OnlineSummaryView))]
 [JsonSerializable(typeof(OnlineUserView))]
 [JsonSerializable(typeof(OnlineUserView[]))]
-[JsonSerializable(typeof(ClientSessionView))]
-[JsonSerializable(typeof(ClientSessionView[]))]
+    [JsonSerializable(typeof(ClientSessionView))]
+    [JsonSerializable(typeof(ClientSessionView[]))]
+    [JsonSerializable(typeof(ClientServiceView))]
+    [JsonSerializable(typeof(ForwardServiceView))]
+    [JsonSerializable(typeof(ForwardServiceView[]))]
 public partial class ApiJsonContext : JsonSerializerContext
 {
 }
