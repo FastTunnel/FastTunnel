@@ -28,6 +28,7 @@ public static class PrometheusText
         Info(sb, "fasttunnel_build_info", "构建信息", $"version=\"{Label(server.Version)}\"", 1, n);
 
         Gauge(sb, "fasttunnel_clients_online", "在线隧道客户端数", server.ClientsOnline, n);
+        Gauge(sb, "fasttunnel_users_online", "在线用户数（一个用户可有多个在线客户端）", server.UsersOnline, n);
         Gauge(sb, "fasttunnel_web_mappings", "已登记的 HTTP 域名映射数", server.WebMappings, n);
         Gauge(sb, "fasttunnel_forward_mappings", "已登记的端口转发映射数", server.ForwardMappings, n);
         Gauge(sb, "fasttunnel_pending_swaps", "等待客户端回连的请求数", server.PendingSwaps, n);

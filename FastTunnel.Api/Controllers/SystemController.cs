@@ -114,5 +114,17 @@ namespace FastTunnel.Api.Controllers
             ApiResponse.data = fastTunnelServer.ConnectedClientCount;
             return ApiResponse;
         }
+
+        /// <summary>
+        /// 两层在线聚合：在线用户数、在线客户端会话总数，以及每个用户名下的在线客户端明细
+        /// （设备号 / 来源 IP / 协议版本）。一个账号多设备时，这里能看到「1 用户 / N 客户端」。
+        /// </summary>
+        /// <returns></returns>
+        [HttpGet]
+        public ApiResponse GetOnlineSummary()
+        {
+            ApiResponse.data = fastTunnelServer.BuildOnlineSummary();
+            return ApiResponse;
+        }
     }
 }

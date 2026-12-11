@@ -10,6 +10,7 @@ using System.Text.Json.Serialization;
 using FastTunnel.Core.Config;
 using FastTunnel.Core.Configuration;
 using FastTunnel.Core.Security;
+using FastTunnel.Core.Server;
 using Microsoft.AspNetCore.Http.Json;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -68,6 +69,11 @@ namespace FastTunnel.Api.Models;
 [JsonSerializable(typeof(WebMappingListView))]
 [JsonSerializable(typeof(ForwardMappingListView))]
 [JsonSerializable(typeof(DefaultServerConfig))]
+[JsonSerializable(typeof(OnlineSummaryView))]
+[JsonSerializable(typeof(OnlineUserView))]
+[JsonSerializable(typeof(OnlineUserView[]))]
+[JsonSerializable(typeof(ClientSessionView))]
+[JsonSerializable(typeof(ClientSessionView[]))]
 public partial class ApiJsonContext : JsonSerializerContext
 {
 }

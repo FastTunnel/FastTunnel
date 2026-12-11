@@ -228,6 +228,48 @@ public class FastTunnelServer
     }
 
     /// <summary>
+    /// 两层在线聚合：一个在线「用户」（按 <see cref="TunnelClient.Subject"/> 去重）名下可有多个
+    /// 在线「客户端」会话。全部以当前 <see cref="SnapshotClients"/> 快照、且过滤已离线会话为准，
+    /// 不依赖可能漂移的 <see cref="ConnectedClientCount"/>。
+    /// </summary>
+    public OnlineSummaryView BuildOnlineSummary()
+    {
+        var bySubject = new Dictionary<string, List<ClientSessionView>>(StringComparer.OrdinalIgnoreCase);
+        var clientsOnline = 0;
+
+        foreach (var client in SnapshotClients())
+        {
+            if (client.IsOffline)
+            {
+                continue;
+            }
+
+            clientsOnline++;
+            if (!bySubject.TryGetValue(client.Subject, out var sessions))
+            {
+                bySubject[client.Subject] = sessions = new List<ClientSessionView>();
+            }
+
+            sessions.Add(new ClientSessionView(
+                client.DeviceId,
+                client.RemoteIpAddress?.ToString() ?? string.Empty,
+                client.ProtocolVersion));
+        }
+
+        var users = new OnlineUserView[bySubject.Count];
+        var i = 0;
+        foreach (var (subject, sessions) in bySubject)
+        {
+            users[i++] = new OnlineUserView(subject, sessions.Count, sessions.ToArray());
+        }
+
+        return new OnlineSummaryView(bySubject.Count, clientsOnline, users);
+    }
+
+    /// <summary>当前在线「用户」数（不同主体的在线会话数），供 /healthz 与 /metrics 聚合上报。</summary>
+    public int CountOnlineUsers() => BuildOnlineSummary().UsersOnline;
+
+    /// <summary>
     /// MUX 连接可能与 LogIn 消息并发到达（客户端拿到登录成功就建连，
     /// 服务端还在处理登录），这里给一个短暂的等待窗口，避免无谓的建连失败。
     /// </summary>
@@ -340,3 +382,18 @@ public class FastTunnelServer
         ForwardList.TryRemove(new KeyValuePair<int, ForwardInfo<ForwardHandlerArg>>(port, info));
     }
 }
+
+/// <summary>单个在线客户端会话的视图（不含 token 明文，只给归属主体/设备/来源，供运营查看）。</summary>
+public sealed record ClientSessionView(string? DeviceId, string RemoteIp, int ProtocolVersion);
+
+/// <summary>一个在线「用户」（按主体聚合）及其名下在线客户端会话。</summary>
+public sealed record OnlineUserView(
+    string Subject,
+    int Clients,
+    IReadOnlyList<ClientSessionView> Sessions);
+
+/// <summary>两层在线聚合结果：在线用户数 + 在线客户端会话总数 + 每个用户的客户端明细。</summary>
+public sealed record OnlineSummaryView(
+    int UsersOnline,
+    int ClientsOnline,
+    IReadOnlyList<OnlineUserView> Users);

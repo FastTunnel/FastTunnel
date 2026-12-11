@@ -66,6 +66,7 @@ namespace FastTunnel.Api.Controllers
                 Math.Round(traffic.UptimeSeconds, 3),
                 stats.Version,
                 stats.ClientsOnline,
+                stats.UsersOnline,
                 stats.WebMappings,
                 stats.ForwardMappings,
                 traffic.ActiveConnections,
@@ -133,6 +134,7 @@ namespace FastTunnel.Api.Controllers
         private ServerStats BuildStats() => new()
         {
             ClientsOnline = server.ConnectedClientCount,
+            UsersOnline = server.CountOnlineUsers(),
             WebMappings = server.WebList.Count,
             ForwardMappings = server.ForwardList.Count,
             PendingSwaps = server.ResponseTasks.Count,

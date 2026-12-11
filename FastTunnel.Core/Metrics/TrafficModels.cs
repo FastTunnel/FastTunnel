@@ -98,6 +98,9 @@ public sealed class ServerStats
 {
     public int ClientsOnline { get; set; }
 
+    /// <summary>在线用户数（不同主体的在线会话数）；一个用户可有多个在线客户端。</summary>
+    public int UsersOnline { get; set; }
+
     public int WebMappings { get; set; }
 
     public int ForwardMappings { get; set; }

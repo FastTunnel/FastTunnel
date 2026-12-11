@@ -135,7 +135,13 @@ public class SubjectBindingTests
         Assert.Null(server.OnClientLogin(devB, enforceSingleSession: true));
 
         Assert.Equal(2, server.ConnectedClientCount);
-        Assert.Equal(2, server.SnapshotClients().Count);
+
+        var summary = server.BuildOnlineSummary();
+        Assert.Equal(1, summary.UsersOnline);
+        Assert.Equal(2, summary.ClientsOnline);
+        var user = Assert.Single(summary.Users);
+        Assert.Equal("ten_alice", user.Subject);
+        Assert.Equal(2, user.Clients);
     }
 
     [Fact]
@@ -164,7 +170,9 @@ public class SubjectBindingTests
         Assert.Null(server.OnClientLogin(one, enforceSingleSession: true));
         Assert.Null(server.OnClientLogin(two, enforceSingleSession: true));
         Assert.Equal(2, server.ConnectedClientCount);
-        Assert.Equal(2, server.SnapshotClients().Count);
+        var summary = server.BuildOnlineSummary();
+        Assert.Equal(1, summary.UsersOnline);
+        Assert.Equal(2, summary.ClientsOnline);
     }
 
     [Fact]

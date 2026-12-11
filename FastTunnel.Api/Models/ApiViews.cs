@@ -58,6 +58,7 @@ namespace FastTunnel.Api.Models
         double UptimeSeconds,
         string Version,
         int ClientsOnline,
+        int UsersOnline,
         int WebMappings,
         int ForwardMappings,
         long ActiveConnections,
