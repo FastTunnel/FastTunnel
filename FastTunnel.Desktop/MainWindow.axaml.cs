@@ -55,6 +55,7 @@ public sealed partial class MainWindow : Window
     private string? pairingMessage;
     private CancellationTokenSource? pairingLoop;
     private CancellationTokenSource? meshLifetime;
+    private CancellationTokenSource? heartbeatLoop;
     private Task meshTask = Task.CompletedTask;
     private HostOption[] hosts = [];
     private string? rootDomain;
@@ -142,6 +143,7 @@ public sealed partial class MainWindow : Window
             return;
         }
 
+        StartHeartbeat();
         while (!closing && savedToken == token)
         {
             var (profile, unauthorized) = await ReadProfileAsync(token);
@@ -227,6 +229,60 @@ public sealed partial class MainWindow : Window
         catch (Exception error) when (error is HttpRequestException or JsonException or NotSupportedException or OperationCanceledException)
         {
             return (null, false);
+        }
+    }
+
+    /// <summary>
+    /// 登录期间定期向门户回报在线心跳（只带接入令牌，门户按令牌→入网凭据→设备定位）。
+    /// 已登录即开始，退出登录或关窗停止；单次失败静默重试，不打断界面。
+    /// </summary>
+    private void StartHeartbeat()
+    {
+        if (closing || heartbeatLoop is not null)
+            return;
+        var loop = new CancellationTokenSource();
+        heartbeatLoop = loop;
+        _ = HeartbeatLoopAsync(loop.Token);
+    }
+
+    private void StopHeartbeat()
+    {
+        heartbeatLoop?.Cancel();
+        heartbeatLoop?.Dispose();
+        heartbeatLoop = null;
+    }
+
+    private async Task HeartbeatLoopAsync(CancellationToken cancellation)
+    {
+        try
+        {
+            // 心跳周期与控制面 Devices:HeartbeatSeconds 对齐（在线阈值 = 3 倍周期）。
+            using var timer = new PeriodicTimer(TimeSpan.FromSeconds(20));
+            do
+            {
+                var token = savedToken;
+                if (string.IsNullOrEmpty(token))
+                    return;
+                try
+                {
+                    using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                    using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellation, timeout.Token);
+                    await Api.PostAsJsonAsync($"{ApiOrigin}/v1/devices/heartbeat", new HeartbeatRequest(token),
+                        DesktopWebJsonContext.Default.HeartbeatRequest, linked.Token);
+                }
+                catch (Exception error) when (error is HttpRequestException or JsonException
+                    or NotSupportedException or TaskCanceledException or OperationCanceledException)
+                {
+                    // 门户瞬时不可达：下个周期再打，不退出循环也不打扰用户。
+                    if (cancellation.IsCancellationRequested)
+                        return;
+                }
+            }
+            while (await timer.WaitForNextTickAsync(cancellation));
+        }
+        catch (OperationCanceledException)
+        {
+            // 退出登录或关窗，正常停止。
         }
     }
 
@@ -629,7 +685,8 @@ public sealed partial class MainWindow : Window
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
         deadline.CancelAfter(lifetime);
         var token = deadline.Token;
-        var request = new PairingPollRequest(pairing, Convert.ToBase64String(certificate), proof);
+        var request = new PairingPollRequest(pairing, Convert.ToBase64String(certificate), proof,
+            DesktopDeviceFacts.Hostname(), DesktopDeviceFacts.Os(), DesktopDeviceFacts.Arch(), DesktopDeviceFacts.ClientVersion());
 
         try
         {
@@ -693,6 +750,7 @@ public sealed partial class MainWindow : Window
         UpdateControls();
         ApplyProfile(profile);
         ApplyPrivateOptions(restart: true);
+        StartHeartbeat();
         if (!SelfHosted && session is null)
             ReconcileSession();
         if (previous is not null && previous != token)
@@ -833,6 +891,7 @@ public sealed partial class MainWindow : Window
         signingOut = true;
         savedToken = null;
         pairingLoop?.Cancel();
+        StopHeartbeat();
         signInUrl = null;
         var disableConfig = preferences.ConfigEnabled && (sessionUsesAccount || configMeshToken == token || unixConfigMesh?.Token == token);
         if (disableConfig)
@@ -1227,6 +1286,7 @@ public sealed partial class MainWindow : Window
 
         closing = true;
         updateWork?.Cancel();
+        StopHeartbeat();
         pairingLoop?.Cancel();
         meshLifetime?.Cancel();
         installedMeshLifetime?.Cancel();
