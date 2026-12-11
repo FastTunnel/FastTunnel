@@ -5,10 +5,11 @@ import type { DeviceRow } from '@/api/gateway'
 import { previewDeviceApi } from './GatewayPreview'
 import { useAccount } from '@/components/ControlAccount'
 import { PageTitle } from '@/components/AppShell'
-import { Badge, Empty, Hint, Mono, Table, describeError, prompt, useAction, useBrowserTitle } from '@/components/ui'
+import { Badge, Hint, Mono, Table, describeError, prompt, useAction, useBrowserTitle } from '@/components/ui'
 import type { Column } from '@/components/ui'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
+import { Alert, AlertDescription } from '@/components/ui/alert'
 
 /**
  * C 端「客户端管理」：列出用本账号登录过的 FastTunnel 客户端（桌面 / CLI），含历史与在线状态。
@@ -153,10 +154,14 @@ export default function Devices() {
           </Button>
         }
       />
-      {fatal && (
-        <Empty>{fatal}</Empty>
-      )}
-      {loading && !rows.length ? (
+      {fatal ? (
+        <Alert variant="destructive">
+          <AlertDescription>
+            <p>{fatal}</p>
+            <Button variant="outline" size="sm" onClick={reload}>重试</Button>
+          </AlertDescription>
+        </Alert>
+      ) : loading && !rows.length ? (
         <div className="grid gap-3">{Array.from({ length: 3 }).map((_, index) => <Skeleton key={index} className="h-16 w-full" />)}</div>
       ) : (
         <Table rows={rows} columns={columns} rowKey={(row) => row.id} />
