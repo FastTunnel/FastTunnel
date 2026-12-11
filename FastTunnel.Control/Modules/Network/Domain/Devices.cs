@@ -101,6 +101,25 @@ public class Device
         }
     }
 
+    /// <summary>
+    /// 客户端心跳：只推进最近在线时间，不改挂接节点（心跳通道拿不到节点归属，也不该臆造）。
+    /// 撤销或过期的设备不再计时，在线判定统一交给 <see cref="IsOnline"/>。
+    /// </summary>
+    public void MarkHeartbeat(DateTime now)
+    {
+        if (State == DeviceState.Active)
+        {
+            LastSeenAt = now;
+        }
+    }
+
+    /// <summary>
+    /// 在线判定口径：<c>now - LastSeenAt &lt; onlineWindow</c>。窗口由控制面按「3 × 心跳周期」算好传入，
+    /// 给一次丢包 + 一次重连的容错。已撤销/过期设备恒为离线。
+    /// </summary>
+    public bool IsOnline(DateTime now, TimeSpan onlineWindow) =>
+        State == DeviceState.Active && LastSeenAt is { } seen && now - seen < onlineWindow;
+
     /// <summary>过期回收：临时设备或带有效期凭据到期后进入 Expired。</summary>
     public void Expire(DateTime now)
     {

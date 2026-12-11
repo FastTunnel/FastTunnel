@@ -12,6 +12,7 @@ using FastTunnel.Control.Modules.Gateway.Application;
 using FastTunnel.Control.Modules.Gateway.Domain;
 using FastTunnel.Control.Modules.Identity.Domain;
 using FastTunnel.Control.Modules.Identity.Infrastructure;
+using FastTunnel.Control.Modules.Network.Application;
 using FastTunnel.Control.Modules.Network.Domain;
 using FastTunnel.Control.Shared;
 using FastTunnel.Control.Shared.Application;
@@ -28,7 +29,7 @@ namespace FastTunnel.Control.Modules.Identity.Api;
 public sealed class TunnelAccessController(
     ControlDbContext db, TenantAccess access, IConfiguration configuration,
     ControlOptions options, PlatformFlags flags, AuditWriter audit, IClock clock,
-    DomainService domains) : ControllerBase
+    DomainService domains, DeviceService devices) : ControllerBase
 {
     internal const string Scope = "tunnel:connect";
     private const string MeshScope = "mesh:connect";
@@ -281,21 +282,27 @@ public sealed class TunnelAccessController(
             return Unauthorized();
 
         string secret;
+        string enrollKeyId;
         if (mesh)
         {
             var credential = await RedeemMeshAsync(challenge, tenant, token);
             if (credential is null)
                 return StatusCode(StatusCodes.Status410Gone, Expired);
-            secret = credential;
+            (secret, enrollKeyId) = credential.Value;
         }
         else
         {
             secret = await MintAsync(tenant, token);
+            enrollKeyId = KeyId(tenant.Id);
             challenge.State = ChallengeState.Consumed;
             challenge.ConsumedAt = clock.UtcNow;
             audit.Record("tunnel_access.pairing_redeem", tenant.Id, "device_challenge", challenge.Id, null);
             await db.SaveChangesAsync(token);
         }
+
+        // 落/刷新设备台账行（C 端「客户端管理」的数据源）：有设备指纹才登记，按指纹确定性派生设备号，
+        // 同一台机器重复登录更新同一行。兑换已提交，这里独立一次写入，属于旁路观测数据，不参与令牌成败。
+        var deviceId = await EnrollDeviceAsync(tenant.Id, challenge.SessionPublicKey, enrollKeyId, request, token);
         // workspace 与令牌一起回：门户右上角显示的就是工作空间名，客户端不报身份的话，
         // 用户拿 A 账号的令牌配 B 账号的门户页面，只会把「离线」当成故障。
         // 域名列表一起回：不写 --domain 的发布落在开发域名上，客户端开多路隧道时也从这里挑标签。
@@ -304,6 +311,7 @@ public sealed class TunnelAccessController(
         {
             token = secret, agentUrl, workspace = profile.Workspace, mesh,
             root = profile.Root, hosts = profile.Hosts, reserved = profile.Reserved,
+            deviceId,
         });
     }
 
@@ -311,9 +319,31 @@ public sealed class TunnelAccessController(
 
     public sealed record PairingStart(string? Fingerprint);
 
-    public sealed record PairingRequest(string? Pairing, string? Certificate = null, string? Proof = null);
+    /// <summary>
+    /// 配对兑换请求。<c>Hostname/Os/Arch/ClientVersion</c> 是客户端自报的台账信息，
+    /// 仅用于「客户端管理」页展示；旧客户端不发送时留空，不影响登录。
+    /// </summary>
+    public sealed record PairingRequest(string? Pairing, string? Certificate = null, string? Proof = null,
+        string? Hostname = null, string? Os = null, string? Arch = null, string? ClientVersion = null);
 
-    private async Task<string?> RedeemMeshAsync(DeviceChallenge challenge, Tenant tenant, CancellationToken token)
+    /// <summary>
+    /// 有设备指纹才登记台账。指纹即挑战绑定的设备证书 SHA-256（StartPairing 已校验格式）；
+    /// 无指纹的历史/异常配对不伪造设备行。返回登记出的设备号（供客户端心跳），未登记时为 null。
+    /// </summary>
+    private async Task<string?> EnrollDeviceAsync(string tenantId, string? fingerprint, string enrollKeyId,
+        PairingRequest request, CancellationToken token)
+    {
+        if (fingerprint is not { Length: 64 } || !fingerprint.All(Uri.IsHexDigit))
+        {
+            return null;
+        }
+        var metadata = new DeviceService.DeviceMetadata(request.Hostname, request.Os, request.Arch, request.ClientVersion);
+        var device = await devices.RecordLoginAsync(tenantId, fingerprint.ToLowerInvariant(), enrollKeyId, metadata, clock.UtcNow, token);
+        await db.SaveChangesAsync(token);
+        return device.Id;
+    }
+
+    private async Task<(string Secret, string KeyId)?> RedeemMeshAsync(DeviceChallenge challenge, Tenant tenant, CancellationToken token)
     {
         await domains.EnsureDevelopmentAsync(tenant, token);
         var now = clock.UtcNow;
@@ -349,7 +379,7 @@ public sealed class TunnelAccessController(
         {
             throw ControlException.Conflict("tunnel_access_changed", "接入令牌已被其他操作修改，请重试");
         }
-        return secret;
+        return (secret, id);
     }
 
     private static bool VerifyDevice(string fingerprint, PairingRequest request)

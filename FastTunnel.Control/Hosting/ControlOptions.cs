@@ -28,6 +28,9 @@ public sealed class ControlOptions
     public QuotaOptions Quotas { get; set; } = new();
     public OpsOptions Ops { get; set; } = new();
 
+    /// <summary>入网客户端台账与在线判定。</summary>
+    public DevicesOptions Devices { get; set; } = new();
+
     /// <summary>
     /// 单节点部署：启动时按配置落一个 Active 节点，跳过尚未交付的节点注册流程。
     /// 多节点部署保持关闭，节点仍由运营签发的引导凭据注册。
@@ -150,6 +153,11 @@ public sealed class ControlOptions
         if (Quotas.MaxDevices < 1 || Quotas.MaxEdges < 1)
         {
             problems.Add("Quotas:MaxDevices 与 Quotas:MaxEdges 至少为 1");
+        }
+
+        if (Devices.HeartbeatSeconds is < 5 or > 600)
+        {
+            problems.Add("Devices:HeartbeatSeconds 需在 5-600 之间，客户端按此周期回报在线，门户按 3 倍判离线");
         }
 
         return problems;
@@ -357,6 +365,19 @@ public sealed class NodeOptions
 }
 
 /// <summary>
+/// 入网客户端台账（C 端「客户端管理」）。控制面在配对登录兑换时按「租户 + 设备证书指纹」落一行 <c>device</c>，
+/// 客户端运行期定期打心跳；门户据此显示在线/离线与历史。
+/// </summary>
+public sealed class DevicesOptions
+{
+    /// <summary>
+    /// 客户端心跳周期（秒）。在线判定为「最近一次心跳距今 &lt; 3 × 本值」，给一次丢包 + 一次重连的容错窗口。
+    /// 与数据面节点 <see cref="NodeOptions.HeartbeatSeconds"/> 同默认值，便于运维一个口径。
+    /// </summary>
+    public int HeartbeatSeconds { get; set; } = 20;
+}
+
+/// <summary>
 /// 单节点端口池。配置项直接描述数据面节点，不依赖引导凭据注册；
 /// 控制面用它给固定 TCP/UDP 地址预留与端点租约提供唯一承载节点。
 /// </summary>
@@ -403,8 +424,7 @@ public sealed class FeatureOptions
 }
 
 public sealed class QuotaOptions
-{
-    /// <summary>公测初始建议：每租户 2 个在线 HTTPS 入口、5 台设备。</summary>
+{    /// <summary>公测初始建议：每租户 2 个在线 HTTPS 入口、5 台设备。</summary>
     public int MaxDevices { get; set; } = 5;
     public int MaxEdges { get; set; } = 2;
     public int MaxTcpUdpPorts { get; set; }
