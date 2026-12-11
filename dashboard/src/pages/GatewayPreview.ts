@@ -1,4 +1,4 @@
-import type { AddressDetail, AddressRow, DomainDetail, DomainRow, EdgeRef, GatewayBackend, Quota, RegionInfo, UsageState } from '@/api/gateway'
+import type { AddressDetail, AddressRow, DeviceRow, DomainDetail, DomainRow, EdgeRef, GatewayBackend, Quota, RegionInfo, UsageState } from '@/api/gateway'
 
 /**
  * 预览后端：没有控制面时只在浏览器里演一遍两页的状态流转，供设计评审。
@@ -233,4 +233,42 @@ function saveEdge(edge: PreviewEdge): void {
     const rows = read<AddressRow>('tcp-addresses', addressSeed)
     write('tcp-addresses', rows.map((row) => (row.id === edge.resourceId ? { ...row, usageState: usage, version: row.version + 1 } : row)))
   }
+}
+
+/**
+ * 客户端台账预览：没有控制面时在浏览器里演一遍「在线 / 离线 / 已撤销」三态，供设计评审。
+ * 形状与真实 /v1/devices 逐字一致；撤销在本地即时生效，刷新后回到种子。
+ */
+const deviceSeed: DeviceRow[] = [
+  {
+    id: 'dev_mac', name: 'dev-a1b2c3d4e5f6', hostname: 'Studio-Mac', os: 'macOS', arch: 'arm64', clientVersion: '3.10.20',
+    virtualIp: '100.64.0.2', state: 'active', online: true, ephemeral: false,
+    createdAt: '2026-11-18T02:10:00Z', lastSeenAt: new Date().toISOString(), revokedAt: null, revokedReason: null, expiresAt: null, version: 4,
+  },
+  {
+    id: 'dev_win', name: 'dev-0f1e2d3c4b5a', hostname: 'OFFICE-PC', os: 'Windows', arch: 'x64', clientVersion: '3.10.20',
+    virtualIp: '100.64.0.3', state: 'active', online: false, ephemeral: false,
+    createdAt: '2026-11-20T06:30:00Z', lastSeenAt: new Date(Date.now() - 30 * 60_000).toISOString(), revokedAt: null, revokedReason: null, expiresAt: null, version: 2,
+  },
+  {
+    id: 'dev_nas', name: 'dev-9a8b7c6d5e4f', hostname: 'nas-box', os: 'Linux', arch: 'x64', clientVersion: '3.9.4',
+    virtualIp: null, state: 'revoked', online: false, ephemeral: false,
+    createdAt: '2026-11-10T11:00:00Z', lastSeenAt: '2026-11-25T18:00:00Z', revokedAt: '2026-11-26T01:00:00Z',
+    revokedReason: '设备丢失，用户在门户撤销', expiresAt: null, version: 6,
+  },
+]
+
+export const previewDeviceApi = {
+  async list(): Promise<{ items: DeviceRow[] }> {
+    return { items: read<DeviceRow>('devices', deviceSeed) }
+  },
+  async revoke(_tenant: string, id: string, reason?: string): Promise<DeviceRow> {
+    const rows = read<DeviceRow>('devices', deviceSeed)
+    const target = rows.find((row) => row.id === id)
+    if (!target) throw new Error('设备不存在。')
+    const at = new Date().toISOString()
+    const row: DeviceRow = { ...target, state: 'revoked', online: false, revokedAt: at, revokedReason: (reason ?? '').trim() || '用户在门户撤销该客户端', version: target.version + 1 }
+    write('devices', rows.map((item) => (item.id === id ? row : item)))
+    return row
+  },
 }

@@ -12,6 +12,7 @@ import { ClientCenter } from './pages/Client'
 import PairingConfirm from './pages/Pairing'
 import PortalOverview from './pages/PortalOverview'
 import AccountSecurity from './pages/Account'
+import Devices from './pages/Devices'
 import { Peers } from './pages/Peers'
 import { Grants } from './pages/Grants'
 import { Tickets } from './pages/Tickets'
@@ -60,6 +61,7 @@ export default function App() {
         <Route path="/domains/:id?" element={<Cloud kind="domains" />} />
         <Route path="/tcp-addresses/:id?" element={<Cloud kind="tcp-addresses" />} />
         <Route path="/client" element={<ClientCenter />} />
+        <Route path="/devices" element={<Devices />} />
         <Route path="/account" element={<AccountSecurity />} />
       </Route>
       {/* 客户端登录确认：CLI 打印的 verifyUrl 直接落这里；独立于首页外壳，未登录时 SessionGate 画裸登录卡，登录后原页继续确认。 */}

@@ -1,5 +1,5 @@
 import { useNavigate } from 'react-router-dom'
-import { ChevronDown, CircleUserRound, Cloud, Globe2, LayoutDashboard, LogOut, Rocket, Router } from 'lucide-react'
+import { ChevronDown, CircleUserRound, Cloud, Globe2, LayoutDashboard, LogOut, MonitorSmartphone, Rocket, Router } from 'lucide-react'
 import { AppShell, PageTitle } from './AppShell'
 import type { ShellNavItem } from './AppShell'
 import { useAccount } from './ControlAccount'
@@ -19,6 +19,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel,
 const items: ShellNavItem[] = [
   { to: '/', label: '概览', icon: LayoutDashboard, hint: '首页总览', end: true },
   { to: '/client', label: '快速上手', icon: Rocket, hint: '客户端接入指引' },
+  { to: '/devices', label: '客户端管理', icon: MonitorSmartphone, hint: '已登录的客户端设备' },
   { to: '/domains', label: '域名', icon: Globe2, hint: '公网域名接入' },
   { to: '/tcp-addresses', label: 'TCP 地址', icon: Router, hint: '公网端口映射' },
 ]

@@ -89,6 +89,26 @@ export interface Quota {
   remaining: number
 }
 
+/** 一台入网客户端设备。控制面 /v1/devices 的返回，台账只展示自报信息与在线，不含任何凭据。 */
+export interface DeviceRow {
+  id: string
+  name: string
+  hostname: string | null
+  os: string | null
+  arch: string | null
+  clientVersion: string | null
+  virtualIp: string | null
+  state: 'active' | 'ephemeral' | 'revoked' | 'expired'
+  online: boolean
+  ephemeral: boolean
+  createdAt: string
+  lastSeenAt: string | null
+  revokedAt: string | null
+  revokedReason: string | null
+  expiresAt: string | null
+  version: number
+}
+
 export interface RegionInfo {
   region: string
   nodes: number
@@ -342,10 +362,15 @@ export const tunnelAccess = {
     send<{ approved: boolean }>(`tenants/${encodeURIComponent(tenantId)}/pairing/approve`, { method: 'POST', body: { pairing } }),
 }
 
+export const deviceApi = {
+  list: (tenantId: string, signal?: AbortSignal) => send<{ items: DeviceRow[] }>('devices', { query: { tenantId }, signal }),
+  revoke: (tenantId: string, id: string, reason?: string) =>
+    send<DeviceRow>(`devices/${encodeURIComponent(id)}/revoke`, { method: 'POST', query: { tenantId }, body: { reason } }),
+}
+
 export function webTunnelCommand(localPort: string, hostname: string, custom = false): string {
   return `${clientExecutable()} http ${localPort} --domain ${custom ? hostname : hostname.split('.')[0]}`
 }
-
 export function clientExecutable(): string {
   return /Windows/i.test(navigator.userAgent) ? './FastTunnel.Client.exe' : './FastTunnel.Client'
 }
