@@ -91,8 +91,8 @@ public class Startup
     private static readonly string[] PortalPaths =
     [
         "login", "register", "verify-email", "reset-password", "delete-account",
-        "domains", "tcp-addresses", "gateway", "client", "account",
-        "peers", "grants", "tickets", "tunnels", "access", "traffic", "audit", "overview",
+        "domains", "tcp-addresses", "gateway", "client", "devices", "account",
+        "p2p", "peers", "grants", "tickets", "tunnels", "access", "traffic", "audit", "overview",
     ];
 
     /// <summary>旧 <c>/ui</c> 书签里由云控制面承接的页面名，决定它们是落根路径还是落 <c>/admin</c>。</summary>
