@@ -211,6 +211,14 @@ spec:
             # 全部走 BinPort 的首字节分流。另开端口需要改代码，不是配置项。
             - name: DOTNET_EnableDiagnostics
               value: "0"
+            # 节点校验云接入令牌（ftk_tunnel_ 前缀）时，要回调控制面的
+            # /internal/tunnel-access/resolve 换取 grant，否则一律回 401，
+            # 客户端表现为「节点未接受当前登录，请重新登录」。
+            # 公网 fasttunnel.cn 的 ingress 只把 /v1 转给控制面，/internal 会被 `/` 兜底转回节点自己，
+            # 因此这里让节点走集群内 Service 直连控制面（hostNetwork + ClusterFirstWithHostNet 能解析 svc）。
+            # 显式 env 覆盖 envFrom 里 fasttunnel-tunnel-access 的 TunnelAccess__ControlUrl。
+            - name: TunnelAccess__ControlUrl
+              value: "http://fasttunnel-control:1394"
           ports:
             # 客户端控制面 + 运维端点：同一端口按首字节分流 TLS / 明文 / WebSocket / MUX
             # 只声明 TCP：同号码再写一条 UDP，apply 的合并补丁会因为合并键（containerPort /
