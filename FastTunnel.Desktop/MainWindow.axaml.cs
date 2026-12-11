@@ -102,15 +102,34 @@ public sealed partial class MainWindow : Window
         UpdateControls();
     }
 
-    /// <summary>
-    /// 窗口一出来就问门户要这个工作空间预留的域名，把可选落点填进下拉框。
-    /// 域名归服务端管，本机端口归这台电脑定（等同于命令行的 <c>http &lt;本地端口&gt;</c>），
-    /// 所以这里只报落点，不替用户决定要转发哪个端口。
-    /// </summary>
+    /// <summary>开机自启（--startup）时后台启动：不弹窗口，通道恢复逻辑照常执行。</summary>
+    internal static bool LaunchedHidden =>
+        Environment.GetCommandLineArgs().Contains("--startup", StringComparer.Ordinal);
+
+    private bool launchRan;
+
+    /// <summary>窗口一出来就问门户要这个工作空间预留的域名，把可选落点填进下拉框。</summary>
     private async void OnWindowOpened(object? sender, EventArgs e)
     {
         Opened -= OnWindowOpened;
         MatchNativeTitleBarColors();
+        if (launchRan)
+            return;
+        launchRan = true;
+        await RunLaunchLogicAsync();
+    }
+
+    /// <summary>自启隐藏启动时代替 Opened 触发同一套启动逻辑；之后用户点托盘再真正显示窗口。</summary>
+    internal async Task RunLaunchHiddenAsync()
+    {
+        if (launchRan)
+            return;
+        launchRan = true;
+        await RunLaunchLogicAsync();
+    }
+
+    private async Task RunLaunchLogicAsync()
+    {
         if (TryRestoreL3WithElevation())
             return;
         _ = CheckForUpdatesAsync(quiet: true);

@@ -58,6 +58,9 @@ internal sealed class DesktopApplication : Application
             var window = new MainWindow();
             desktop.MainWindow = window;
             DesktopTray.Attach(this, window);
+            // 开机自启（--startup）：不弹主窗口，只留托盘，启动逻辑照常执行。
+            if (MainWindow.LaunchedHidden)
+                _ = window.RunLaunchHiddenAsync();
         }
 
         base.OnFrameworkInitializationCompleted();
