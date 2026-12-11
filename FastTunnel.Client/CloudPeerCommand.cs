@@ -157,6 +157,8 @@ internal static class CloudPeerCommand
         };
         Console.WriteLine("正在加入个人私网，按 Ctrl+C 退出。");
         string? last = null;
+        using var beatCts = CancellationTokenSource.CreateLinkedTokenSource(token);
+        var beatTask = BeatLoopAsync(saved.Portal, saved.Secret, saved.DeviceId, beatCts.Token);
         // 组网内核的具体失败原因走 Warning 日志（缺 Wintun、netsh 失败等），必须打到终端而不是空日志。
         await CloudMeshClient.RunAsync(new MeshOptions(config), certificate, (roster, error, links) =>
         {
@@ -165,7 +167,26 @@ internal static class CloudPeerCommand
                 Console.WriteLine(status);
             last = status;
         }, new ConsoleWarningLoggerFactory(), token);
+        beatCts.Cancel();
+        await beatTask.ConfigureAwait(false);
     });
+
+    /// <summary>组网等长时间前台运行期间的在线心跳循环，随前台命令结束一并停止。</summary>
+    private static async Task BeatLoopAsync(Uri portal, string access, string? deviceId, CancellationToken cancellation)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(20));
+        try
+        {
+            // 先立刻打一次，再按周期续，避免进页面时刚好卡在两个周期的空档显示离线。
+            await BeatAsync(portal, access, deviceId, cancellation);
+            while (await timer.WaitForNextTickAsync(cancellation))
+                await BeatAsync(portal, access, deviceId, cancellation);
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+        {
+            // 前台命令结束，正常退出。
+        }
+    }
 
     private static bool IsElevated()
     {
@@ -299,6 +320,10 @@ internal static class CloudPeerCommand
             ["pairing"] = pairing,
             ["certificate"] = Convert.ToBase64String(certificate.RawData),
             ["proof"] = Convert.ToBase64String(key.SignData(Encoding.UTF8.GetBytes(pairing), HashAlgorithmName.SHA256)),
+            ["hostname"] = DeviceFacts.Hostname(),
+            ["os"] = DeviceFacts.Os(),
+            ["arch"] = DeviceFacts.Arch(),
+            ["clientVersion"] = DeviceFacts.ClientVersion(),
         };
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
         var seconds = challenge.RootElement.TryGetProperty("expiresIn", out var expiry) && expiry.TryGetInt32(out var value)
@@ -319,11 +344,15 @@ internal static class CloudPeerCommand
                 || Field(root, "token") is not { Length: > 0 } secret)
                 throw new IOException("当前门户未签发 P2P 设备凭据。");
             var agent = RequireOrigin(Field(root, "agentUrl"));
+            var deviceId = Field(root, "deviceId");
             Credential? previous;
             try { previous = ReadCredential(); }
             catch (Exception error) when (error is IOException or JsonException) { previous = null; }
-            var stored = new JsonObject { ["portal"] = portal.AbsoluteUri, ["agent"] = agent.AbsoluteUri, ["token"] = secret };
+            var stored = new JsonObject { ["portal"] = portal.AbsoluteUri, ["agent"] = agent.AbsoluteUri, ["token"] = secret, ["deviceId"] = deviceId };
             CloudDeviceFiles.WritePrivate(CredentialPath, Encoding.UTF8.GetBytes(stored.ToJsonString()));
+            // 登录即回报一次在线，让门户的「客户端管理」页立刻显示这台设备上线，不等下一个心跳周期。
+            try { await BeatAsync(portal, secret, deviceId, CancellationToken.None); }
+            catch (Exception error) when (error is HttpRequestException or OperationCanceledException) { /* 心跳失败不影响登录成功 */ }
             Console.WriteLine("已登录。这台电脑现在可以使用以下能力：");
             Console.WriteLine("  隧道（把本机服务开到公网）");
             Console.WriteLine("    ftc http 8080        发布本机 8080 的网站");
@@ -394,12 +423,18 @@ internal static class CloudPeerCommand
 
         async Task RefreshAsync()
         {
+            var cred = ReadCredential();
             using var timer = new PeriodicTimer(TimeSpan.FromSeconds(8));
             while (await timer.WaitForNextTickAsync(lifetime.Token))
             {
                 try { await ListAsync(client, lifetime.Token); }
                 catch (HttpRequestException) { }
                 catch (OperationCanceledException) when (!lifetime.IsCancellationRequested) { }
+                if (cred is not null)
+                {
+                    try { await BeatAsync(cred.Portal, cred.Secret, cred.DeviceId, lifetime.Token); }
+                    catch (Exception error) when (error is HttpRequestException or OperationCanceledException) { }
+                }
             }
         }
     }
@@ -426,7 +461,21 @@ internal static class CloudPeerCommand
         using var json = JsonDocument.Parse(File.ReadAllBytes(CredentialPath));
         var entry = json.RootElement;
         return new Credential(RequireOrigin(Field(entry, "portal")), RequireOrigin(Field(entry, "agent")),
-            Field(entry, "token") ?? throw new IOException("本机 P2P 登录凭据无效，请重新登录。"));
+            Field(entry, "token") ?? throw new IOException("本机 P2P 登录凭据无效，请重新登录。"), Field(entry, "deviceId"));
+    }
+
+    /// <summary>
+    /// 向门户回报一次在线心跳。只带接入令牌即可（门户按令牌→入网凭据→设备定位），
+    /// 门户不可达或令牌失效时静默吞掉，不打断正在跑的隧道/组网。
+    /// </summary>
+    private static async Task BeatAsync(Uri portal, string access, string? deviceId, CancellationToken cancellation)
+    {
+        using var http = NewHttp(5);
+        using var response = await PostAsync(http, portal, "/v1/devices/heartbeat",
+            new JsonObject { ["token"] = access, ["deviceId"] = deviceId }, cancellation);
+        // 404 = 设备/令牌已失效：下个周期再试即可，门户据此判离线，这里不抛异常打断前台。
+        if (response.IsSuccessStatusCode)
+            return;
     }
 
     private static Task<HttpResponseMessage> PostAsync(HttpClient http, Uri origin, string path, JsonObject body, CancellationToken token) =>
@@ -466,5 +515,5 @@ internal static class CloudPeerCommand
         return 2;
     }
 
-    private sealed record Credential(Uri Portal, Uri Agent, string Secret);
+    private sealed record Credential(Uri Portal, Uri Agent, string Secret, string? DeviceId = null);
 }
