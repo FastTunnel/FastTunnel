@@ -46,6 +46,9 @@ internal sealed class PeerClient(IOptionsMonitor<DefaultClientConfig> options, I
     private const double MaxRetrySeconds = 300;
     private static readonly TimeSpan DeviceRetry = TimeSpan.FromMinutes(5);
     private static readonly TimeSpan BlockedRetry = TimeSpan.FromMinutes(15);
+    /// <summary>个人私网连续取不到组网目录多久才拆通道重建：覆盖服务端重启/网络瞬断，避免控制面抖动打断在用直连。
+    /// 成员被增删时目录仍能取到，走「已变化」即时重建，不受此宽限影响。</summary>
+    private static readonly TimeSpan DirectoryGrace = TimeSpan.FromSeconds(60);
 
     /// <summary>单个台账服务一次放行的访客数上限，与 <see cref="Validate"/> 里的名单上限一致。</summary>
     private const int MaxLedgerVisitors = 60;
@@ -604,17 +607,36 @@ internal sealed class PeerClient(IOptionsMonitor<DefaultClientConfig> options, I
     private async Task WatchDirectoryAsync(PeerNetworkDirectory directory, PeerNetworkRoster current,
         TaskCompletionSource<PeerNetworkRoster?> changed, CancellationToken token, bool cloud)
     {
+        DateTimeOffset? missingSince = null;
         while (!token.IsCancellationRequested)
         {
             await Task.Delay(directory.RefreshAfter, token);
             var roster = await directory.FetchAsync(token);
-            if (cloud && roster is null)
+            if (roster is null)
             {
-                logger.LogInformation("个人私网取不到组网目录，停止当前通道并重新领取目录");
+                if (!cloud)
+                    continue;
+                // 服务端明确拒绝组网（未开启、没走 TLS、凭据不在台账）：保留没有意义，立即停通道回去重领
+                if (directory.Blocked)
+                {
+                    logger.LogInformation("个人私网被服务端拒绝组网，停止当前通道并重新领取目录");
+                    changed.TrySetResult(null);
+                    return;
+                }
+                // 服务端重启或网络瞬断只是暂时取不到目录：宽限期内保留已建好的通道，下个周期再试，
+                // 避免一次控制面抖动就把在用直连拆掉重建。持续取不到超过宽限期才整套重建。
+                missingSince ??= DateTimeOffset.UtcNow;
+                if (DateTimeOffset.UtcNow - missingSince < DirectoryGrace)
+                {
+                    logger.LogInformation("个人私网暂时取不到组网目录，保留现有通道并在下个周期重试");
+                    continue;
+                }
+                logger.LogInformation("个人私网持续取不到组网目录，停止当前通道并重新领取目录");
                 changed.TrySetResult(null);
                 return;
             }
-            if (roster != null && !SameRoster(current, roster))
+            missingSince = null;
+            if (!SameRoster(current, roster))
             {
                 if (cloud)
                     logger.LogInformation("个人私网组网目录已变化，正在重建虚拟网卡和通道");
@@ -697,13 +719,14 @@ internal sealed class PeerClient(IOptionsMonitor<DefaultClientConfig> options, I
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(token);
         using var signalling = new PeerWebSocket(socket);
         var control = new PeerDirectControl(dialer);
+        // 信令只服务于打洞阶段的候选地址交换。一旦 UDP 直连建好，信令 WS 断开不再拆这条通道——
+        // 服务端重启或网络瞬断因此不影响已在用的直连；通道判死交给 UDP 传输与组网流自身。
         var signals = signalling.RunAsync(control.Receive, lifetime.Token);
         var directLink = EstablishAsync();
-        var finished = await Task.WhenAny(signals, directLink);
-        try { await finished; }
+        try { await directLink; }
         finally
         {
-            if (finished == signals && !token.IsCancellationRequested)
+            if (signals.IsCompleted && !token.IsCancellationRequested)
                 LogCloudDirectEnd(peer.Id, "协调信令", signals);
             lifetime.Cancel();
             await Task.WhenAll(signals, directLink).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
