@@ -92,6 +92,24 @@ public class TunnelClient
     /// <summary>是否为可强制单会话的具名主体（旧版共享凭据不算）。</summary>
     public bool HasNamedCredential => Credential is { IsLegacy: false };
 
+    /// <summary>是否为云控制面下发的凭据（携带租户授权）。</summary>
+    internal bool IsCloudCredential => Credential?.CloudGrant is not null;
+
+    /// <summary>
+    /// 设备级标识：仅云 mesh 客户端在授权里带 <c>MeshDeviceId</c>；普通云 token / 旧版凭据为 null。
+    /// 单会话强制据此区分「同一台设备重连」（顶号）与「同账号多设备」（共存）。
+    /// </summary>
+    public string? DeviceId => Credential?.CloudGrant?.MeshDeviceId;
+
+    /// <summary>
+    /// 下线幂等守卫：一条登录会话的在线计数与列表登记只允许回收一次。
+    /// 强制断开（<c>TerminateClient</c>）与会话自身收尾的 <c>finally</c> 可能都触发登出，
+    /// 靠这个标志保证第二次是空操作，既不重复减计数造成漂到 0，也不残留半开会话。
+    /// </summary>
+    private int loggedOutOnce;
+
+    internal bool ClaimLogoutOnce() => Interlocked.Exchange(ref loggedOutOnce, 1) == 0;
+
     /// <summary>控制面已登出。域名重连时据此判断旧映射是否可被接管。</summary>
     private volatile bool isOffline;
 

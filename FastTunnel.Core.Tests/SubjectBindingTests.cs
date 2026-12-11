@@ -30,6 +30,14 @@ public class SubjectBindingTests
     private static ClientCredential Named(string id) => ClientCredential.FromOptions(
         new ClientCredentialOptions { Id = id, Token = "tok-" + id })!;
 
+    /// <summary>云控制面下发的租户授权；deviceId 为空表示普通云 token（无设备身份）。</summary>
+    private static ClientCredential Cloud(string tenantId, string? deviceId) => ClientCredential.FromCloud(
+        "tok-" + tenantId,
+        new CloudTunnelGrant(
+            tenantId, Array.Empty<string>(), Array.Empty<int>(), 16, null, null,
+            MeshAccountId: "acct-" + tenantId,
+            MeshDeviceId: deviceId));
+
     private static FastTunnelServer Server()
         => new(NullLogger<FastTunnelServer>.Instance,
             new TestOptionsMonitor<DefaultServerConfig>(new DefaultServerConfig { WebDomain = "test.cc" }));
@@ -111,6 +119,72 @@ public class SubjectBindingTests
         Assert.Null(server.OnClientLogin(first, enforceSingleSession: true));
         Assert.Same(first, server.OnClientLogin(second, enforceSingleSession: true));
         Assert.Equal(2, server.SnapshotClients().Count);
+    }
+
+    [Fact]
+    public void 同租户不同设备云客户端各自在线不互踢()
+    {
+        var server = Server();
+        var devA = Client(server);
+        devA.Credential = Cloud("ten_alice", "dev-A");
+        var devB = Client(server);
+        devB.Credential = Cloud("ten_alice", "dev-B");
+
+        // 即便 enforce 配置为 true，云凭据也只在同设备时顶号；不同设备必须共存
+        Assert.Null(server.OnClientLogin(devA, enforceSingleSession: true));
+        Assert.Null(server.OnClientLogin(devB, enforceSingleSession: true));
+
+        Assert.Equal(2, server.ConnectedClientCount);
+        Assert.Equal(2, server.SnapshotClients().Count);
+    }
+
+    [Fact]
+    public void 同租户同设备云客户端重连顶掉旧会话()
+    {
+        var server = Server();
+        var first = Client(server);
+        first.Credential = Cloud("ten_alice", "dev-A");
+        var again = Client(server);
+        again.Credential = Cloud("ten_alice", "dev-A");
+
+        Assert.Null(server.OnClientLogin(first, enforceSingleSession: true));
+        var displaced = server.OnClientLogin(again, enforceSingleSession: true);
+        Assert.Same(first, displaced);
+    }
+
+    [Fact]
+    public void 普通云token无设备号时多实例共存不顶号()
+    {
+        var server = Server();
+        var one = Client(server);
+        one.Credential = Cloud("ten_bob", deviceId: null);
+        var two = Client(server);
+        two.Credential = Cloud("ten_bob", deviceId: null);
+
+        Assert.Null(server.OnClientLogin(one, enforceSingleSession: true));
+        Assert.Null(server.OnClientLogin(two, enforceSingleSession: true));
+        Assert.Equal(2, server.ConnectedClientCount);
+        Assert.Equal(2, server.SnapshotClients().Count);
+    }
+
+    [Fact]
+    public void 强制断开对在线计数幂等只回收一次()
+    {
+        var server = Server();
+        var client = Client(server);
+        client.Credential = Named("alice");
+
+        server.OnClientLogin(client, enforceSingleSession: false);
+        Assert.Equal(1, server.ConnectedClientCount);
+
+        // 第一次断开：减计数 + 摘表
+        server.TerminateClient(client, "访问阻断");
+        Assert.Equal(0, server.ConnectedClientCount);
+        Assert.Empty(server.SnapshotClients());
+
+        // 第二次断开（模拟被踢会话自身收尾再触发）：不得把计数压到 0 以下
+        server.TerminateClient(client, "访问阻断");
+        Assert.Equal(0, server.ConnectedClientCount);
     }
 
     [Fact]

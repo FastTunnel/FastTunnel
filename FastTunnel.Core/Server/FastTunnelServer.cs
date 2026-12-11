@@ -86,26 +86,21 @@ public class FastTunnelServer
     }
 
     /// <summary>
-    /// 强制断开一个客户端：摘掉 MuxClients 绑定，Logout 清理 WebList / ForwardList /
-    /// 监听与 mux 会话，最后 Abort 控制面。活动转发连接会随 CTS 一并取消。
+    /// 强制断开一个客户端：在线计数、<c>Clients</c> 列表、<c>MuxClients</c> 绑定与映射清理
+    /// 统一走幂等的 <see cref="OnClientLogout"/>，随后 Abort 控制面。
+    /// <para>
+    /// 之所以在此主动回收而不是只 Abort：经反向代理（ingress TLS 终结）接入的会话，
+    /// 其 <c>Abort()</c> 触发的收尾回调可能丢失或延迟，旧实现把减计数完全交给被踢会话自己的
+    /// <c>finally</c>，一旦回调没跑就会残留 <c>Clients</c> 条目、在线数虚高。幂等守卫保证
+    /// 即便被踢会话稍后又跑到自己的 <c>OnClientLogout</c>，也不会二次递减。
+    /// </para>
     /// </summary>
     /// <param name="client">要断开的会话。</param>
-    /// <param name="reason">写进日志的断链原因（访问阻断 / 同主体重复登录）。</param>
+    /// <param name="reason">写进日志的断链原因（访问阻断 / 同设备重复登录）。</param>
     public void TerminateClient(TunnelClient client, string reason = "访问阻断")
     {
-        if (client.MuxId != Guid.Empty)
-        {
-            MuxClients.TryRemove(new KeyValuePair<Guid, TunnelClient>(client.MuxId, client));
-        }
-
-        try
-        {
-            client.Logout();
-        }
-        catch (Exception ex)
-        {
-            logger.LogWarning(ex, "熔断清理客户端会话时异常 {RemoteIp}", client.RemoteIpAddress);
-        }
+        // 幂等下线：减计数、摘 Clients / MuxClients、清映射只发生一次
+        OnClientLogout(client);
 
         try
         {
@@ -122,10 +117,18 @@ public class FastTunnelServer
     /// <summary>
     /// 登记一条在线会话。
     /// <para>
-    /// 一户一 token 下发 <paramref name="enforceSingleSession"/> 时，在 clientsLock 内原子地
-    /// 找出同主体的旧会话并返回给调用方去断开——两个并发登录不可能同时都认为自己是唯一会话。
-    /// 断链放在锁外执行，避免 Abort 触发的回调重入这把锁。
+    /// 顶号键值随凭据类型而变：
+    /// <list type="bullet">
+    /// <item><b>云凭据且带设备号（mesh）</b>：只在「同租户 + 同 <c>MeshDeviceId</c>」时顶掉旧会话，
+    /// 让一台设备重连收敛为单条；<b>不同设备并存</b>——一个账号两个客户端应各自在线。</item>
+    /// <item><b>云凭据但无设备号（普通隧道 token）</b>：一律共存，不再按主体互踢。多实例 / 多机器
+    /// 用同一 token 曾会被彼此顶下线、在线数在 0/1 抖动，这里是根因所在。</item>
+    /// <item><b>非云具名凭据</b>：维持原语义，按 <see cref="TunnelClient.Subject"/> 去重，
+    /// 且仅当 <paramref name="enforceSingleSession"/>（来自 <c>EnforceSingleSession</c> 配置）为真时生效。</item>
+    /// </list>
     /// </para>
+    /// <paramref name="enforceSingleSession"/> 在 clientsLock 内原子地找出应被顶掉的旧会话并返回给调用方去断开——
+    /// 两个并发登录不可能同时都认为自己是唯一会话。断链放在锁外执行，避免 Abort 触发的回调重入这把锁。
     /// </summary>
     /// <returns>被顶掉的旧会话；没有则为 null。</returns>
     internal TunnelClient? OnClientLogin(TunnelClient client, bool enforceSingleSession = false)
@@ -133,21 +136,53 @@ public class FastTunnelServer
         TunnelClient? displaced = null;
         lock (clientsLock)
         {
-            if (enforceSingleSession && client.HasNamedCredential)
-            {
-                displaced = Clients.FirstOrDefault(x =>
-                    !x.IsOffline
-                    && !ReferenceEquals(x, client)
-                    && string.Equals(x.Subject, client.Subject, StringComparison.OrdinalIgnoreCase));
-            }
-
+            displaced = FindDisplaceable(client, enforceSingleSession);
             Clients.Add(client);
         }
 
         Interlocked.Increment(ref ConnectedClientCount);
-        logger.LogInformation("客户端连接 {RemoteIp}（主体 {Subject}）当前在线数：{Count}",
-            client.RemoteIpAddress, client.Subject, ConnectedClientCount);
+        logger.LogInformation("客户端连接 {RemoteIp}（主体 {Subject}／设备 {Device}）当前在线数：{Count}",
+            client.RemoteIpAddress, client.Subject, client.DeviceId ?? "-", ConnectedClientCount);
         return displaced;
+    }
+
+    /// <summary>
+    /// 判定新登录应顶掉哪条既有在线会话。见 <see cref="OnClientLogin"/> 的键值规则。
+    /// 调用方须持有 <c>clientsLock</c>。
+    /// </summary>
+    private TunnelClient? FindDisplaceable(TunnelClient client, bool enforceSingleSession)
+    {
+        if (!client.HasNamedCredential)
+        {
+            // 旧版共享凭据 / 未认证：无可信主体身份，绝不参与顶号（与历史一致）。
+            return null;
+        }
+
+        if (client.IsCloudCredential)
+        {
+            var device = client.DeviceId;
+            if (string.IsNullOrEmpty(device))
+            {
+                // 普通云 token 多设备/多实例：允许共存，不按主体互踢。
+                return null;
+            }
+
+            return Clients.FirstOrDefault(x =>
+                !x.IsOffline
+                && !ReferenceEquals(x, client)
+                && string.Equals(x.Subject, client.Subject, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(x.DeviceId, device, StringComparison.Ordinal));
+        }
+
+        if (!enforceSingleSession)
+        {
+            return null;
+        }
+
+        return Clients.FirstOrDefault(x =>
+            !x.IsOffline
+            && !ReferenceEquals(x, client)
+            && string.Equals(x.Subject, client.Subject, StringComparison.OrdinalIgnoreCase));
     }
 
     /// <summary>
@@ -164,12 +199,19 @@ public class FastTunnelServer
     }
 
     /// <summary>
-    /// 客户端退出
+    /// 客户端退出：回收在线计数与所有登记。以 <see cref="TunnelClient.ClaimLogoutOnce"/> 保证幂等——
+    /// 强制断开与会话自身收尾的 <c>finally</c> 都会调用它，只有第一次真正减计数与摘表，
+    /// 避免重复递减把在线数压到实际的 0 以下 / 误显示为 0。
     /// </summary>
     /// <param name="client"></param>
     /// <exception cref="NotImplementedException"></exception>
     internal void OnClientLogout(TunnelClient client)
     {
+        if (!client.ClaimLogoutOnce())
+        {
+            return;
+        }
+
         Interlocked.Decrement(ref ConnectedClientCount);
         logger.LogInformation($"客户端关闭  {client.RemoteIpAddress} 当前在线数：{ConnectedClientCount}");
         lock (clientsLock)
