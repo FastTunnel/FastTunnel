@@ -53,7 +53,7 @@ public static class MeshLinkModes
 /// <param name="PeerId">成员编号。</param>
 /// <param name="Ip">成员在组网里的虚拟地址。</param>
 /// <param name="Ready">本端是否已有可用通道。</param>
-/// <param name="Dropped">自上次通道就绪以来因没有通道而丢弃的包数。</param>
+/// <param name="Dropped">已连通时为本次连接的本地队列溢出包数，未连通时为因没有通道而丢弃的包数。</param>
 /// <param name="Mode">通道实际走的链路；没有通道时为 null。</param>
 public sealed record MeshLink(string PeerId, string Ip, bool Ready, long Dropped, MeshLinkMode? Mode = null);
 
@@ -90,6 +90,9 @@ internal sealed class PeerNetwork(PeerNetworkRoster roster, ITunDevice device, I
     /// <summary>该成员是否已有可用通道。上层据此决定是补连还是复用。</summary>
     internal bool HasChannel(string peerId) => channels.ContainsKey(peerId);
 
+    internal bool HasDatagrams(string peerId) =>
+        channels.TryGetValue(peerId, out var channel) && channel.Datagrams is { Ready: true };
+
     /// <summary>网段里除自己之外的成员编号，上层按它为每个人维护一条通道。</summary>
     internal string[] Peers => [.. roster.Peers
         .Select(x => x.Id)
@@ -99,7 +102,7 @@ internal sealed class PeerNetwork(PeerNetworkRoster roster, ITunDevice device, I
     internal MeshLink[] Links() => [.. roster.Peers
         .Where(peer => !string.Equals(peer.Id, roster.Self, StringComparison.OrdinalIgnoreCase))
         .Select(peer => channels.TryGetValue(peer.Id, out var channel)
-            ? new MeshLink(peer.Id, peer.Ip, true, dropped.GetValueOrDefault(peer.Id), channel.Mode)
+            ? new MeshLink(peer.Id, peer.Ip, true, channel.Datagrams?.Dropped ?? 0, channel.Mode)
             : new MeshLink(peer.Id, peer.Ip, false, dropped.GetValueOrDefault(peer.Id)))];
 
     /// <summary>为某个成员开 MUX 流时要写的目标：把本端地址写在 Host 里，对端据此认领通道。</summary>
@@ -174,7 +177,9 @@ internal sealed class PeerNetwork(PeerNetworkRoster roster, ITunDevice device, I
             try
             {
                 // 整包发送，但只搬运首部声明的长度：以太网填充的尾部字节属于链路层
-                await channel.Stream.WriteDatagramAsync(buffer.AsMemory(0, packet.TotalLength), token);
+                var payload = buffer.AsMemory(0, packet.TotalLength);
+                if (channel.Datagrams?.TrySend(payload) != true)
+                    await channel.Stream.WriteDatagramAsync(payload, token);
             }
             catch (Exception ex) when (ex is IOException or InvalidOperationException && !token.IsCancellationRequested)
             {
@@ -184,8 +189,13 @@ internal sealed class PeerNetwork(PeerNetworkRoster roster, ITunDevice device, I
     }
 
     /// <summary>承载一个成员的双向通道：对端送来的包写回网卡，本端发出的包由 <see cref="RunAsync"/> 投递。</summary>
+    /// <param name="peerId">已通过身份校验的成员编号。</param>
+    /// <param name="stream">已准入的组网流，协商完成前也用它转发数据。</param>
     /// <param name="mode">这条流是从直连还是会话中继上开出来的，界面据此说明流量有没有绕服务器。</param>
-    internal async Task ServeAsync(string peerId, MuxStream stream, MeshLinkMode mode, CancellationToken token)
+    /// <param name="token">通道生命周期。</param>
+    /// <param name="datagrams">同一条云端 UDP 直连上的可选数据报通道。</param>
+    internal async Task ServeAsync(string peerId, MuxStream stream, MeshLinkMode mode, CancellationToken token,
+        PeerMeshDatagrams? datagrams = null)
     {
         var ip = IpOf(peerId);
         if (ip.Length == 0)
@@ -210,7 +220,22 @@ internal sealed class PeerNetwork(PeerNetworkRoster roster, ITunDevice device, I
         Exception? failure = null;
         try
         {
-            await ReceiveAsync(peerId, channel, token);
+            if (mode != MeshLinkMode.Direct || datagrams == null || !datagrams.Attach())
+            {
+                await ReceiveAsync(peerId, channel, token);
+                return;
+            }
+            channel.Datagrams = datagrams;
+            using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(token);
+            var reliable = ReceiveAsync(peerId, channel, lifetime.Token);
+            var packets = ReceivePacketsAsync(datagrams, ip, lifetime.Token);
+            try { await await Task.WhenAny(reliable, packets); }
+            finally
+            {
+                datagrams.Detach();
+                lifetime.Cancel();
+                await Task.WhenAll(reliable, packets).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            }
         }
         catch (Exception ex) when (ex is IOException or InvalidOperationException or InvalidDataException
             && !token.IsCancellationRequested)
@@ -221,6 +246,16 @@ internal sealed class PeerNetwork(PeerNetworkRoster roster, ITunDevice device, I
         {
             Close(peerId, channel, failure);
             await stream.DisposeAsync();
+        }
+    }
+
+    private async Task ReceivePacketsAsync(PeerMeshDatagrams datagrams, string ip, CancellationToken token)
+    {
+        await foreach (var packet in datagrams.Incoming.ReadAllAsync(token))
+        {
+            token.ThrowIfCancellationRequested();
+            if (BelongsTo(ip, packet))
+                await device.WriteAsync(packet, token);
         }
     }
 
@@ -275,15 +310,16 @@ internal sealed class PeerNetwork(PeerNetworkRoster roster, ITunDevice device, I
 
     private void Close(string peerId, Channel channel, Exception? error)
     {
-        if (!channels.TryRemove(peerId, out var current) || !ReferenceEquals(current, channel))
+        if (!channels.TryRemove(new KeyValuePair<string, Channel>(peerId, channel)))
         {
             return;
         }
 
         warned.TryRemove(peerId, out _);
-        logger.LogInformation(error is null
-            ? "P2P 组网通道 {Peer} 已关闭"
-            : "P2P 组网通道 {Peer} 已关闭：{Message}", peerId, error.Message);
+        if (error is null)
+            logger.LogInformation("P2P 组网通道 {Peer} 已关闭", peerId);
+        else
+            logger.LogInformation("P2P 组网通道 {Peer} 已关闭：{Message}", peerId, error.Message);
     }
 
     public async ValueTask DisposeAsync()
@@ -318,6 +354,7 @@ internal sealed class PeerNetwork(PeerNetworkRoster roster, ITunDevice device, I
         internal string Ip { get; } = ip;
 
         internal MuxStream Stream { get; } = stream;
+        internal volatile PeerMeshDatagrams? Datagrams;
 
         /// <summary>这条通道建立时用的链路，之后不换：流量实际就从它上面走。</summary>
         internal MeshLinkMode Mode { get; } = mode;

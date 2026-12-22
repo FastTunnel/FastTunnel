@@ -209,7 +209,11 @@ public class PeerNetworkPumpTests
                 Assert.True(link.Ready);
                 Assert.Equal(expected, link.Mode);
             });
-            var outbound = TestPackets.Ipv4(PeerIpPacket.ProtocolUdp, a.VirtualIp, b.VirtualIp, [0x04, 0xb0, 0x00, 0x35]);
+            if (expected == MeshLinkMode.Direct)
+                Assert.True(await PumpFixture.WaitUntilAsync(() => a.HasDatagrams(second) && b.HasDatagrams(first), Timeout));
+            else
+                Assert.False(a.HasDatagrams(second) || b.HasDatagrams(first));
+            var outbound = TestPackets.Ipv4(PeerIpPacket.ProtocolUdp, a.VirtualIp, b.VirtualIp, new byte[1380]);
             var inbound = TestPackets.Ipv4(PeerIpPacket.ProtocolTcp, b.VirtualIp, a.VirtualIp, [0x00, 0x35, 0x04, 0xb0]);
             await left.SendFromKernelAsync(outbound);
             await right.SendFromKernelAsync(inbound);

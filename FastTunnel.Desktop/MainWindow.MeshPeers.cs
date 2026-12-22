@@ -151,7 +151,7 @@ public sealed partial class MainWindow
 
         var mode = MeshLinkModes.Parse(peer.Mode);
         var text = ready
-            ? mode.Text()
+            ? peer.Dropped is > 0 ? $"{mode.Text()} · 队列丢包 {peer.Dropped}" : mode.Text()
             : peer.Dropped is > 0 ? $"未连通 · 已丢弃 {peer.Dropped}" : "未连通";
         var style = ready ? mode switch
         {
@@ -167,7 +167,7 @@ public sealed partial class MainWindow
         };
         AutomationProperties.SetName(link, !ready
             ? $"到 {peer.Hostname} 的通道未就绪，已丢弃 {peer.Dropped ?? 0} 个包"
-            : mode is null ? $"到 {peer.Hostname} 的通道已就绪" : $"到 {peer.Hostname} 的通道已就绪，{mode.Text()}");
+            : $"到 {peer.Hostname} 的通道已就绪，{text}");
         return link;
     }
 

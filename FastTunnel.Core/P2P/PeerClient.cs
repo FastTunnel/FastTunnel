@@ -774,12 +774,13 @@ internal sealed class PeerClient(IOptionsMonitor<DefaultClientConfig> options, I
             await using var attemptGateway = attemptHub is not null && autoMapPort
                 ? new PeerGatewayMapper(activeHub.Port, logger, lifetime.Token) : null;
             var authentication = new PeerUdpAuthentication(certificate, fingerprint, IPAddress.Parse(peer.Ip));
+            var datagrams = new PeerMeshDatagrams();
             await PeerUdpConnection.RunAsync(activeHub, attempt, signalling, stunServers, [server], attemptGateway ?? gateway, dialer,
                 diagnostic, async (pipe, wire) =>
                 {
                     onCarried();
                     using var link = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
-                    var traffic = RunCloudMuxAsync(pipe, dialer, peer, network, MeshLinkMode.Direct, link.Token);
+                    var traffic = RunCloudMuxAsync(pipe, dialer, peer, network, MeshLinkMode.Direct, link.Token, datagrams);
                     var completed = await Task.WhenAny(traffic, wire);
                     try { await completed; }
                     finally
@@ -795,7 +796,7 @@ internal sealed class PeerClient(IOptionsMonitor<DefaultClientConfig> options, I
                     onConnected?.Invoke();
                     logger.LogInformation("个人私网到 {Peer} 使用 UDP 直连，本地 UDP 端口 {Port}", peer.Id, activeHub.Port);
                 },
-                round == 1 ? PeerUdpConnection.PunchWindow : DirectRetryPunchWindow);
+                round == 1 ? PeerUdpConnection.PunchWindow : DirectRetryPunchWindow, datagrams);
         }
     }
 
@@ -846,13 +847,13 @@ internal sealed class PeerClient(IOptionsMonitor<DefaultClientConfig> options, I
     }
 
     private async Task RunCloudMuxAsync(IDuplexPipe transport, bool dialer, PeerNetworkEntry peer,
-        PeerNetwork network, MeshLinkMode mode, CancellationToken token)
+        PeerNetwork network, MeshLinkMode mode, CancellationToken token, PeerMeshDatagrams? datagrams = null)
     {
         await using var mux = new MuxSession(transport, isServer: dialer, logger, dialer ? null : async (stream, target) =>
         {
             await using var incoming = stream;
             if (network.TryAdmit(target, out var source) && source == peer.Id)
-                await network.ServeAsync(peer.Id, incoming, mode, incoming.ConnectionClosed);
+                await network.ServeAsync(peer.Id, incoming, mode, incoming.ConnectionClosed, datagrams);
         });
         var run = mux.RunAsync();
         try
@@ -860,7 +861,7 @@ internal sealed class PeerClient(IOptionsMonitor<DefaultClientConfig> options, I
             if (dialer)
             {
                 await using var stream = await mux.OpenStreamAsync(network.NewTarget(), token);
-                await network.ServeAsync(peer.Id, stream, mode, token);
+                await network.ServeAsync(peer.Id, stream, mode, token, datagrams);
             }
             else
             {

@@ -17,7 +17,8 @@ internal static class PeerUdpConnection
     internal static async Task RunAsync(PeerUdpHub hub, PeerDirectControl.Attempt attempt,
         PeerWebSocket relay, string[] stunServers, SuiDaoServer[] coordinators, PeerGatewayMapper? gateway, bool visitor,
         PeerAttemptLog diagnostics, Func<PeerPipe, Task, Task> useTransport, CancellationToken token, CancellationToken directToken,
-        PeerUdpAuthentication? authentication = null, Action<IPEndPoint>? onPath = null, TimeSpan? punchWindow = null)
+        PeerUdpAuthentication? authentication = null, Action<IPEndPoint>? onPath = null, TimeSpan? punchWindow = null,
+        PeerMeshDatagrams? datagrams = null)
     {
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(token);
         using var wireLifetime = CancellationTokenSource.CreateLinkedTokenSource(directToken);
@@ -72,7 +73,7 @@ internal static class PeerUdpConnection
                 var endpoint = await FindPathAsync(hub, codec, incoming, candidates, visitor, deadline.Token, diagnostics);
                 deadline.Token.ThrowIfCancellationRequested();
                 onPath?.Invoke(endpoint);
-                var transport = new PeerUdpTransport(hub, endpoint, codec, incoming, visitor);
+                var transport = new PeerUdpTransport(hub, endpoint, codec, incoming, visitor, datagrams);
                 diagnostics.Stage = "udp_data";
                 var wire = transport.RunAsync(wireLifetime.Token);
                 try { await useTransport(transport.Pipe, wire); }

@@ -3,7 +3,11 @@ using System.Security.Cryptography;
 
 namespace FastTunnel.Core.P2P;
 
-internal enum PeerPacketType : byte { Probe, ProbeReply, Select, Selected, Data, Ack, Ping, Pong, Commit, Committed, Ready }
+internal enum PeerPacketType : byte
+{
+    Probe, ProbeReply, Select, Selected, Data, Ack, Ping, Pong, Commit, Committed, Ready,
+    MeshOffer, MeshAccept, MeshPacket, MeshHead, MeshTail, SackOffer, Sack,
+}
 
 internal sealed class PeerUdpPacket(ReadOnlySpan<byte> sendKey, ReadOnlySpan<byte> receiveKey, Guid local, Guid remote) : IDisposable
 {

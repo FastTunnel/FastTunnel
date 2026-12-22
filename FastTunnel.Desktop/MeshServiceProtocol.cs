@@ -58,7 +58,7 @@ internal static class MeshServiceProtocol
 
     /// <summary>
     /// 组网目录里的一个成员，桌面端据此维护在线列表。<c>Hostname</c> 是虚拟网卡上可用的主机名。
-    /// <c>Ready</c> 是本端到该成员的通道是否真的可用，<c>Dropped</c> 是自上次通道就绪以来因无通道而丢弃的包数，
+    /// <c>Ready</c> 表示通道是否可用，<c>Dropped</c> 在连通时统计本次本地队列溢出，未连通时统计因无通道而丢弃的包数，
     /// <c>Mode</c> 是流量走 <c>direct</c>（直连）还是 <c>relay</c>（经服务器）；两者为 null 表示对端进程还没上报
     /// （本机自身也从不标注），界面宁可什么都不标，也不能把它说成未连通或服务端中继。
     /// </summary>
