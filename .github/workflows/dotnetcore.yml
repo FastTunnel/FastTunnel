@@ -1,6 +1,6 @@
 name: Build
 
-# 只负责 docker 镜像的持续推送（push 到 v3 即出 latest）。
+# 只负责 docker 镜像的持续推送（push 到 v3 或 v* tag 即出 latest，也支持手动触发）。
 # 单元测试在 ci.yml，nuget 与各平台产物在 release.yml（tag 触发），
 # 这里不再重复发包——旧的那几个 publish-nuget job 已经删掉。
 #
@@ -21,6 +21,9 @@ on:
   push:
     branches:
       - v3
+    tags:
+      - 'v*'
+  workflow_dispatch:
 
 env:
   # 设置 docker 镜像名
