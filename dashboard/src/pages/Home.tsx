@@ -1136,7 +1136,7 @@ function Footer({ onLogin, signedIn }: { onLogin: () => void; signedIn: boolean 
         </div>
 
         <div className="mt-8 flex flex-col items-start justify-between gap-3 border-t border-black/[0.06] pt-6 text-[12.5px] text-[#8a908c] sm:flex-row sm:items-center">
-          <p>© 2026 FastTunnel · Apache-2.0 License</p>
+          <p>© 2019–2026 FastTunnel · Apache-2.0 License</p>
           <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
             <a
               href={REPO}
