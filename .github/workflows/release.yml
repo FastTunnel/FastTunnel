@@ -289,6 +289,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - uses: actions/download-artifact@v4
         with:
@@ -336,6 +338,16 @@ jobs:
 
           # 与 GitHub Releases 页面「自动生成发行说明」一致，含提交分类与 Full Changelog 链接
           auto_notes="$(gh release generate-notes "$VERSION" --repo "$REPO" 2>/dev/null || true)"
+          # 自动说明有时只给 Full Changelog，补上两个 tag 之间的提交列表，保证「改动内容」有实质条目
+          if ! grep -Eq '^[-*] ' <<< "$auto_notes"; then
+            prev_tag="$(git describe --tags --abbrev=0 "${VERSION}^" 2>/dev/null || true)"
+            if [[ -n "$prev_tag" ]]; then
+              commits="$(git log --reverse --no-merges --format='- %s (%h)' "$prev_tag..$VERSION" 2>/dev/null || true)"
+              if [[ -n "$commits" ]]; then
+                auto_notes="$(printf '## 改动内容\n\n%s\n\n%s' "$commits" "$auto_notes")"
+              fi
+            fi
+          fi
 
           {
             if [[ -n "${tag_notes//[[:space:]]/}" ]]; then
