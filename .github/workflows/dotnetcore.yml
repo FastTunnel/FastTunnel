@@ -11,8 +11,8 @@ name: Build
 #   - latest：最新构建
 # 不再用日期当版本号，避免与项目版本脱节、同日多次 push 互相覆盖。
 #
-# 镜像同时推两个仓库，因为同一份产物要服务两类用户：
-#   - Docker Hub（springhgui/fasttunnel）：面向公网用户，是文档里的默认地址。
+# 两个镜像（fasttunnel / fasttunnel-control）同时推两个仓库，因为同一份产物要服务两类用户：
+#   - Docker Hub（springhgui/fasttunnel、springhgui/fasttunnel-control）：面向公网用户，是文档里的默认地址。
 #   - 阿里云 ACR（个人版）：境内节点直连不到 Docker Hub，自建部署从这里拉。
 # ACR 这一步只在仓库配好 ACR_USERNAME / ACR_PASSWORD 两个 secret 时才跑，
 # 没配就跳过，不影响 Docker Hub 那条链路。
@@ -25,6 +25,7 @@ on:
 env:
   # 设置 docker 镜像名
   IMAGE_NAME: fasttunnel
+  CONTROL_IMAGE_NAME: fasttunnel-control
   ACR_REGISTRY: crpi-gr7j2r1czfy1t1uu.cn-hangzhou.personal.cr.aliyuncs.com
   ACR_NAMESPACE: springhgui
 
@@ -41,12 +42,12 @@ jobs:
       - name: Build image
         run: docker build . --file Dockerfile --target final --tag "$IMAGE_NAME"
       - name: Build control image
-        run: docker build . --file Dockerfile --target control --tag fasttunnel-control
+        run: docker build . --file Dockerfile --target control --tag "$CONTROL_IMAGE_NAME"
 
       - name: Export production images
         run: |
           set -euo pipefail
-          docker save "$IMAGE_NAME" fasttunnel-control | gzip -1 > production-images.tar.gz
+          docker save "$IMAGE_NAME" "$CONTROL_IMAGE_NAME" | gzip -1 > production-images.tar.gz
       - uses: actions/upload-artifact@v4
         with:
           name: production-images
@@ -72,15 +73,17 @@ jobs:
           echo "SHA_TAG=$SHA_TAG" >> "$GITHUB_ENV"
           echo "resolved version=$VERSION minor=$MINOR_TAG sha=$SHA_TAG"
 
-      - name: Push image
+      - name: Push images to Docker Hub
         run: |
           set -euo pipefail
-          IMAGE_ID=springhgui/$IMAGE_NAME
-          IMAGE_ID=$(echo "$IMAGE_ID" | tr '[:upper:]' '[:lower:]')
-          for tag in "$VERSION" "$MINOR_TAG" "$SHA_TAG" latest; do
-            echo "[tag+push] $IMAGE_ID:$tag"
-            docker tag "$IMAGE_NAME" "$IMAGE_ID:$tag"
-            docker push "$IMAGE_ID:$tag"
+          for image in "$IMAGE_NAME" "$CONTROL_IMAGE_NAME"; do
+            IMAGE_ID="springhgui/$image"
+            IMAGE_ID=$(echo "$IMAGE_ID" | tr '[:upper:]' '[:lower:]')
+            for tag in "$VERSION" "$MINOR_TAG" "$SHA_TAG" latest; do
+              echo "[tag+push] $IMAGE_ID:$tag"
+              docker tag "$image" "$IMAGE_ID:$tag"
+              docker push "$IMAGE_ID:$tag"
+            done
           done
 
       - name: Push image to ACR
@@ -103,9 +106,9 @@ jobs:
             docker push "$IMAGE_ID:$tag"
           done
 
-          CONTROL_IMAGE="$ACR_REGISTRY/$ACR_NAMESPACE/fasttunnel-control"
+          CONTROL_IMAGE="$ACR_REGISTRY/$ACR_NAMESPACE/$CONTROL_IMAGE_NAME"
           for tag in "$VERSION" "$MINOR_TAG" "$SHA_TAG" latest; do
             echo "[tag+push] $CONTROL_IMAGE:$tag"
-            docker tag fasttunnel-control "$CONTROL_IMAGE:$tag"
+            docker tag "$CONTROL_IMAGE_NAME" "$CONTROL_IMAGE:$tag"
             docker push "$CONTROL_IMAGE:$tag"
           done
