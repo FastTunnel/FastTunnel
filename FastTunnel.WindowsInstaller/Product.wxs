@@ -11,6 +11,13 @@
     <Icon Id="FastTunnelShortcut.exe" SourceFile="$(var.ShortcutIcon)" />
     <Property Id="ARPPRODUCTICON" Value="FastTunnel.ico" />
 
+    <!-- 装完默认帮用户把新版本拉起来：勾选框预选中，取消则只装不启动。
+         目标用 [#DesktopExe] 让安装器自己解析落地路径，客户端别去起这个正在被替换的 exe。 -->
+    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOX" Value="1" />
+    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT" Value="启动 FastTunnel" />
+    <Property Id="WixShellExecTarget" Value="[#DesktopExe]" />
+    <CustomAction Id="LaunchDesktop" BinaryRef="Wix4UtilCA_X64" DllEntry="WixShellExec" Impersonate="yes" Return="ignore" />
+
     <Property Id="EXISTING_MESH_OWNER">
       <RegistrySearch Id="SearchMeshOwner" Root="HKLM" Key="Software\FastTunnel\MeshService" Name="OwnerSid" Type="raw" Bitness="always64" />
     </Property>
@@ -40,6 +47,8 @@
       <Custom Action="RejectServiceDirectory" After="RejectDirectoryChange"
               Condition='NOT (REMOVE="ALL") AND (FASTTUNNELDESKTOPDIR ~&lt;&lt; ServiceFolder OR ServiceFolder ~&lt;&lt; FASTTUNNELDESKTOPDIR)' />
       <Custom Action="RemoveMeshFirewallRules" After="StopServices" Condition='REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE' />
+      <Custom Action="LaunchDesktop" After="InstallFinalize"
+             Condition='NOT REMOVE AND WIXUI_EXITDIALOGOPTIONALCHECKBOX = 1 AND NOT Installed' />
     </InstallExecuteSequence>
 
     <StandardDirectory Id="ProgramFiles64Folder">
