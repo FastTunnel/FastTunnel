@@ -14,7 +14,7 @@ name: Build
 # 两个镜像（fasttunnel / fasttunnel-control）同时推两个仓库，因为同一份产物要服务两类用户：
 #   - Docker Hub（springhgui/fasttunnel、springhgui/fasttunnel-control）：面向公网用户，是文档里的默认地址。
 #   - 阿里云 ACR（个人版）：境内节点直连不到 Docker Hub，自建部署从这里拉。
-# ACR 这一步只在仓库配好 ACR_USERNAME / ACR_PASSWORD 两个 secret 时才跑，
+# ACR 这一步在仓库配好 ACR_USERNAME（secret 或 variable 均可）与 ACR_PASSWORD（secret）时才跑，
 # 没配就跳过，不影响 Docker Hub 那条链路。
 
 on:
@@ -91,14 +91,15 @@ jobs:
 
       - name: Push image to ACR
         env:
-          ACR_USERNAME: ${{ secrets.ACR_USERNAME }}
+          # 用户名不敏感，兼容配在 Secrets 或 Variables 中；密码必须是 Secret
+          ACR_USERNAME: ${{ secrets.ACR_USERNAME || vars.ACR_USERNAME }}
           ACR_PASSWORD: ${{ secrets.ACR_PASSWORD }}
         run: |
           set -euo pipefail
           # secrets 在 step 的 if 里不可用，改成运行时判空：没配凭据就跳过这一步，
           # 不让 Docker Hub 那条链路被境内自建部署的凭据缺失拖红
           if [ -z "$ACR_USERNAME" ] || [ -z "$ACR_PASSWORD" ]; then
-            echo "::notice::未配置 ACR_USERNAME / ACR_PASSWORD，跳过阿里云镜像推送"
+            echo "::warning::未配置 ACR_USERNAME / ACR_PASSWORD，跳过阿里云镜像推送"
             exit 0
           fi
           IMAGE_ID="$ACR_REGISTRY/$ACR_NAMESPACE/$IMAGE_NAME"
