@@ -61,9 +61,20 @@ namespace FastTunnel.Api.Controllers
                     new Claim("Name", account.Name)
                 };
 
+            // HS256 要求密钥不短于 256 位。仓库示例值曾短到这里以下，结果是 GenerateToken
+            // 抛 IDX10720，前端只看到一个没有正文的响应，很难定位——所以显式回成信封错误。
+            var signingKey = serverOptionsMonitor.CurrentValue.Api.JWT.IssuerSigningKey;
+            if (System.Text.Encoding.UTF8.GetByteCount(signingKey ?? string.Empty) < 32)
+            {
+                ApiResponse.Success = false;
+                ApiResponse.Message = "FastTunnel:Api:JWT:IssuerSigningKey 不足 32 字节，无法签发令牌，请在服务端配置里换成至少 32 字节的随机串";
+                ApiResponse.Code = ErrorCodeEnum.Exception.ToString();
+                return ApiResponse;
+            }
+
             ApiResponse.Data = GenerateToken(
                 claims,
-                serverOptionsMonitor.CurrentValue.Api.JWT.IssuerSigningKey,
+                signingKey,
                 serverOptionsMonitor.CurrentValue.Api.JWT.Expires,
                 serverOptionsMonitor.CurrentValue.Api.JWT.ValidIssuer,
                 serverOptionsMonitor.CurrentValue.Api.JWT.ValidAudience);
