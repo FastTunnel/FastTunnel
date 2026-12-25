@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom'
 import {
   Activity,
   ArrowRight,
+  ArrowUp,
   ArrowUpRight,
   Check,
   CircleCheck,
@@ -43,6 +44,7 @@ import { cn } from '@/lib/utils'
  */
 
 const REPO = 'https://github.com/FastTunnel/FastTunnel'
+const GITEE_REPO = 'https://gitee.com/Hgui/FastTunnel'
 const RELEASES = `${REPO}/releases/latest`
 
 const navLinks = [
@@ -104,6 +106,19 @@ function GitHubMark({ className }: { className?: string }) {
   )
 }
 
+/** Gitee 官方圆形 G 标，取自 gitee.com 官方 logo-black.svg */
+function GiteeMark({ className }: { className?: string }) {
+  return (
+    <svg aria-hidden="true" viewBox="0 0 89.71 89.71" className={className} fill="none">
+      <circle cx="44.8544363" cy="44.8544363" r="44.8544363" fill="#C71D23" />
+      <path
+        fill="#FFFFFF"
+        d="M67.558546,39.8714292 L42.0857966,39.8714292 C40.8627004,39.8720094 39.8710953,40.8633548 39.8701949,42.0864508 L39.8687448,47.623783 C39.867826,48.8471055 40.8592652,49.8390642 42.0825879,49.8393845 C42.0827874,49.8393846 42.0829869,49.8393846 42.0831864,49.8387862 L57.5909484,49.838657 C58.8142711,49.8386283 59.8059783,50.830319 59.8059885,52.0536417 C59.8059885,52.0536479 59.8059885,52.053654 59.8059701,52.0536602 L59.8059701,52.6073539 L59.8059701,52.6073539 L59.8059701,53.161115 C59.8059701,56.8310831 56.8308731,59.80618 53.160905,59.80618 L32.1165505,59.80618 C30.8934034,59.806119 29.9018373,58.8145802 29.9017425,57.5914331 L29.9011625,36.5491188 C29.9008781,32.8791508 32.8758931,29.9039718 36.5458611,29.9038706 C36.5459222,29.9038706 36.5459833,29.9038706 36.5460443,29.9040538 L67.5523638,29.9040538 C68.77515,29.9026795 69.7666266,28.9118177 69.7687593,27.6890325 L69.7721938,22.1516997 C69.774326,20.928378 68.7832423,19.9360642 67.5599198,19.9353054 C67.5594619,19.9353051 67.5590039,19.935305 67.558546,19.9366784 L36.5479677,19.9366784 C27.3730474,19.9366784 19.935305,27.3744208 19.935305,36.549341 L19.935305,67.558546 C19.935305,68.7818687 20.927004,69.7735676 22.1503267,69.7735676 L54.8224984,69.7735676 C63.079746,69.7735676 69.7735676,63.079746 69.7735676,54.8224984 L69.7735676,42.0864509 C69.7735676,40.8631282 68.7818687,39.8714292 67.558546,39.8714292 Z"
+      />
+    </svg>
+  )
+}
+
 /* ---------------------------------- 页头 ---------------------------------- */
 
 function Header({ account, onLogin }: { account: GatewayAccount; onLogin: () => void }) {
@@ -113,7 +128,17 @@ function Header({ account, onLogin }: { account: GatewayAccount; onLogin: () => 
   return (
     <header className="relative">
       <div className="mx-auto flex h-[64px] max-w-[1240px] items-center gap-3 px-4 sm:px-6 md:h-[72px]">
-        <Link to="/" className="flex shrink-0 items-center gap-2" aria-label="FastTunnel 首页">
+        <Link
+          to="/"
+          className="flex shrink-0 items-center gap-2"
+          aria-label="返回 FastTunnel 首页"
+          onClick={(event) => {
+            if (window.location.pathname === '/') {
+              event.preventDefault()
+              window.scrollTo({ top: 0, behavior: 'smooth' })
+            }
+          }}
+        >
           <BrandMark className="size-[26px] fill-[#1fc865]" />
           <span className="text-[19px] font-extrabold tracking-[-0.02em] text-[#111]">FastTunnel</span>
         </Link>
@@ -1024,6 +1049,7 @@ function Footer({ onLogin, signedIn }: { onLogin: () => void; signedIn: boolean 
       title: '资源',
       links: [
         { label: 'GitHub 仓库', href: REPO, external: true },
+        { label: 'Gitee 仓库', href: GITEE_REPO, external: true },
         { label: '问题反馈', href: `${REPO}/issues`, external: true },
         { label: 'Apache-2.0 许可', href: `${REPO}/blob/v3/LICENSE`, external: true },
       ],
@@ -1035,7 +1061,17 @@ function Footer({ onLogin, signedIn }: { onLogin: () => void; signedIn: boolean 
       <div className="mx-auto max-w-[1240px] px-5 py-12 sm:px-6 md:py-16">
         <div className="grid gap-10 md:grid-cols-[minmax(0,1.3fr)_repeat(3,minmax(0,1fr))]">
           <div>
-            <Link to="/" className="flex w-fit items-center gap-2" aria-label="FastTunnel 首页">
+            <Link
+              to="/"
+              className="flex w-fit items-center gap-2"
+              aria-label="返回 FastTunnel 首页"
+              onClick={(event) => {
+                if (window.location.pathname === '/') {
+                  event.preventDefault()
+                  window.scrollTo({ top: 0, behavior: 'smooth' })
+                }
+              }}
+            >
               <BrandMark className="size-6 fill-[#1fc865]" />
               <span className="text-[18px] font-extrabold tracking-[-0.02em] text-[#111]">FastTunnel</span>
             </Link>
@@ -1101,15 +1137,26 @@ function Footer({ onLogin, signedIn }: { onLogin: () => void; signedIn: boolean 
 
         <div className="mt-8 flex flex-col items-start justify-between gap-3 border-t border-black/[0.06] pt-6 text-[12.5px] text-[#8a908c] sm:flex-row sm:items-center">
           <p>© 2026 FastTunnel · Apache-2.0 License</p>
-          <a
-            href={REPO}
-            target="_blank"
-            rel="noreferrer"
-            className="inline-flex items-center gap-1.5 transition-colors hover:text-[#111]"
-          >
-            <GitHubMark className="size-3.5" />
-            github.com/FastTunnel/FastTunnel
-          </a>
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+            <a
+              href={REPO}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1.5 transition-colors hover:text-[#111]"
+            >
+              <GitHubMark className="size-3.5" />
+              GitHub
+            </a>
+            <a
+              href={GITEE_REPO}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1.5 transition-colors hover:text-[#111]"
+            >
+              <GiteeMark className="size-3.5" />
+              Gitee
+            </a>
+          </div>
         </div>
       </div>
     </footer>
@@ -1123,14 +1170,17 @@ export function Home({ account, loginOpen, onLoginOpenChange }: HomeProps) {
   const signedIn = account.phase === 'ready'
   const openLogin = () => onLoginOpenChange(true)
   // 页首（未滚动）时顶部组件透明，直接落在 Hero 的浅灰底上；滚动后才补上磨砂底与分隔线。
-  const [scrolled, setScrolled] = useState(false)
+  // 同一份滚动位置也驱动右下角「回到顶部」按钮的显隐。
+  const [scrollY, setScrollY] = useState(0)
 
   useEffect(() => {
-    const onScroll = () => setScrolled(window.scrollY > 8)
+    const onScroll = () => setScrollY(window.scrollY)
     onScroll()
     window.addEventListener('scroll', onScroll, { passive: true })
     return () => window.removeEventListener('scroll', onScroll)
   }, [])
+  const scrolled = scrollY > 8
+  const showBackToTop = scrollY > 480
 
   return (
     <div className="relative isolate scroll-smooth overflow-x-clip bg-[#f7f7f5] text-[#111] antialiased">
@@ -1172,7 +1222,7 @@ export function Home({ account, loginOpen, onLoginOpenChange }: HomeProps) {
             </span>
 
             <h1 className="mx-auto mt-6 max-w-[1000px] text-[38px] font-black leading-[1.16] tracking-[-0.035em] text-[#111] sm:text-[54px] md:text-[66px]">
-              内网服务上公网
+              内网穿透 · P2P 组网
               <br />
               就用{' '}
               <span className="relative inline-block text-[#1fc865]">
@@ -1190,8 +1240,7 @@ export function Home({ account, loginOpen, onLoginOpenChange }: HomeProps) {
             </h1>
 
             <p className="mx-auto mt-7 max-w-[660px] text-[15px] leading-7 text-[#5c625e] sm:text-[16.5px]">
-              把本机的网站、SSH、远程桌面或任意 TCP / UDP 服务，安全地映射到公网 HTTPS 域名与端口；同账号设备还能
-              P2P 直连、L3 虚拟组网。客户端开源，节点可自托管。
+              网站、SSH、远程桌面或任意 TCP / UDP 服务，一条命令发布到公网；同账号设备还能 P2P 直连、L3 组网，开源可自托管。
             </p>
 
             <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
@@ -1250,6 +1299,19 @@ export function Home({ account, loginOpen, onLoginOpenChange }: HomeProps) {
       </main>
 
       <Footer onLogin={openLogin} signedIn={signedIn} />
+
+      {/* 右下角悬浮回到顶部按钮：滚动超过 480px 后出现 */}
+      {showBackToTop && (
+        <button
+          type="button"
+          aria-label="回到顶部"
+          title="回到顶部"
+          onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
+          className="fixed bottom-6 right-6 z-40 grid size-11 place-items-center rounded-full border border-black/[0.08] bg-white/90 text-[#111] shadow-[0_16px_40px_-18px_rgba(14,28,20,0.45)] backdrop-blur transition-colors hover:bg-[#111] hover:text-white sm:bottom-8 sm:right-8"
+        >
+          <ArrowUp className="size-5" strokeWidth={2} />
+        </button>
+      )}
 
       <LoginDialog open={loginOpen} onOpenChange={onLoginOpenChange} account={account} />
     </div>

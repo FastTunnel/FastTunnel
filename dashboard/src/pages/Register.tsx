@@ -51,6 +51,7 @@ function errorText(reason: unknown): string {
 
 export function Register() {
   useBrowserTitle('FastTunnel')
+  const navigate = useNavigate()
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [confirm, setConfirm] = useState('')
@@ -58,6 +59,7 @@ export function Register() {
   const [busy, setBusy] = useState(false)
   const [sentMessage, setSentMessage] = useState('')
   const [needsVerification, setNeedsVerification] = useState(false)
+  const [autoLoginFailed, setAutoLoginFailed] = useState(false)
 
   const submit = async (event: React.FormEvent) => {
     event.preventDefault()
@@ -72,8 +74,23 @@ export function Register() {
     try {
       const resp = await controlAuth.register(email.trim(), password)
       // 接口返回 202 + 防枚举文案；后端按配置决定是否要求邮箱验证，前端据标志显示下一步。
-      setNeedsVerification(resp?.requiresVerification === true)
-      setSentMessage(resp?.message ?? '注册请求已受理。')
+      const message = resp?.message ?? '注册请求已受理。'
+      const verification = resp?.requiresVerification === true
+      setNeedsVerification(verification)
+      setAutoLoginFailed(false)
+      if (!verification) {
+        // 免验证模式下注册即激活，直接用刚注册的凭据登录，省掉注册后再手动登录一次。
+        try {
+          await controlAuth.login(email.trim(), password)
+          navigate('/console', { replace: true })
+          return
+        } catch (loginReason) {
+          setAutoLoginFailed(true)
+          setSentMessage(`${message} 自动登录未成功：${errorText(loginReason)}。可点击下方「前往登录」手动登录，或换一个邮箱重新注册。`)
+          return
+        }
+      }
+      setSentMessage(message)
     } catch (reason) {
       setError(errorText(reason))
     } finally {
@@ -89,7 +106,7 @@ export function Register() {
             注册 FastTunnel
           </CardTitle>
           <CardDescription>
-            注册后自动创建个人工作空间；当前部署不要求邮箱验证，注册完即可登录。{PASSWORD_RULES}
+            注册后自动创建个人工作空间并登录；若当前部署开启邮箱验证，需先完成邮箱激活。{PASSWORD_RULES}
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -109,8 +126,19 @@ export function Register() {
                 </p>
               )}
               <div className="flex items-center gap-2 text-sm">
-                <Link to="/console" className="underline underline-offset-4">前往控制台</Link>
-                <button type="button" className="text-muted-foreground underline underline-offset-4" onClick={() => setSentMessage('')}>
+                {autoLoginFailed ? (
+                  <Link to="/?login=1" className="font-medium text-[#111] underline underline-offset-4">前往登录</Link>
+                ) : (
+                  <Link to="/console" className="underline underline-offset-4">前往控制台</Link>
+                )}
+                <button
+                  type="button"
+                  className="text-muted-foreground underline underline-offset-4"
+                  onClick={() => {
+                    setSentMessage('')
+                    setAutoLoginFailed(false)
+                  }}
+                >
                   再注册一个
                 </button>
               </div>
@@ -135,9 +163,17 @@ export function Register() {
                 </Alert>
               )}
               <Button type="submit" disabled={busy || !email || !password || !confirm}>
-                {busy ? '注册中…' : '注册'}
+                {busy ? '注册中…' : '注册并登录'}
               </Button>
             </form>
+          )}
+          {!sentMessage && (
+            <p className="mt-4 text-center text-[13px] text-[#7a807c]">
+              已有账号？
+              <Link to="/?login=1" className="font-semibold text-[#111] underline-offset-4 transition-colors hover:text-[#12b76a] hover:underline">
+                去登录
+              </Link>
+            </p>
           )}
           <p className="mt-4 text-center text-[11.5px] leading-5 text-[#9aa09c]">
             本站仅作功能演示与体验，不涉及任何收费服务
