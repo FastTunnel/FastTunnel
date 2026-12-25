@@ -311,6 +311,55 @@ jobs:
             echo "prerelease=$REQUESTED_PRERELEASE" >> "$GITHUB_OUTPUT"
           fi
 
+      # Release 正文由三部分组成：附注 tag 的说明 + GitHub 自动生成的改动内容
+      # （commit 列表与 Full Changelog）+ Docker Hub / 阿里云 ACR 的镜像地址与链接。
+      - name: Build release notes
+        id: notes
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.ver.outputs.version }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          IMAGE_VERSION="${VERSION#v}"
+          DOCKERHUB="springhgui"
+          ACR_REGISTRY="crpi-gr7j2r1czfy1t1uu.cn-hangzhou.personal.cr.aliyuncs.com/springhgui"
+
+          # actions/checkout@v4 默认按 commit SHA 拉取 tag，本地落成轻量标签，导致 ^{tag} 校验失败；
+          # 显式强制拉取远端 tag 对象，才能读到附注标签里的发布说明。
+          git fetch --no-tags --force origin "refs/tags/${VERSION}:refs/tags/${VERSION}" >/dev/null 2>&1 || true
+          tag_notes=""
+          if git rev-parse --verify --quiet "refs/tags/$VERSION^{tag}" >/dev/null; then
+            tag_notes="$(git for-each-ref --format='%(contents:subject)%0a%0a%(contents:body)' "refs/tags/$VERSION")"
+          fi
+
+          # 与 GitHub Releases 页面「自动生成发行说明」一致，含提交分类与 Full Changelog 链接
+          auto_notes="$(gh release generate-notes "$VERSION" --repo "$REPO" 2>/dev/null || true)"
+
+          {
+            if [[ -n "${tag_notes//[[:space:]]/}" ]]; then
+              printf '%s\n\n' "$tag_notes"
+            fi
+            if [[ -n "${auto_notes//[[:space:]]/}" ]]; then
+              printf '%s\n\n' "$auto_notes"
+            fi
+            cat <<EOF
+          ## Docker 镜像
+
+          版本 tag：\`$IMAGE_VERSION\`（同时提供 \`latest\`）
+
+          | 镜像 | Docker Hub | 阿里云 ACR（杭州） |
+          | --- | --- | --- |
+          | 服务端 | \`docker pull $DOCKERHUB/fasttunnel:$IMAGE_VERSION\` | \`docker pull $ACR_REGISTRY/fasttunnel:$IMAGE_VERSION\` |
+          | 控制面 | \`docker pull $DOCKERHUB/fasttunnel-control:$IMAGE_VERSION\` | \`docker pull $ACR_REGISTRY/fasttunnel-control:$IMAGE_VERSION\` |
+
+          - Docker Hub tag 页：[fasttunnel](https://hub.docker.com/r/springhgui/fasttunnel/tags?name=$IMAGE_VERSION) · [fasttunnel-control](https://hub.docker.com/r/springhgui/fasttunnel-control/tags?name=$IMAGE_VERSION)
+          - 阿里云 ACR 控制台：[镜像仓库](https://cr.console.aliyun.com/cn-hangzhou/instances/repositories)
+          EOF
+          } > release-notes.md
+          cat release-notes.md
+
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -321,16 +370,10 @@ jobs:
           set -euo pipefail
           if gh release view "$VERSION" --repo "$REPO" >/dev/null 2>&1; then
             gh release upload "$VERSION" packages/* --repo "$REPO" --clobber
+            gh release edit "$VERSION" --repo "$REPO" --notes-file release-notes.md
             exit 0
           fi
-          # actions/checkout@v4 默认按 commit SHA 拉取 tag，本地落成轻量标签，导致 ^{tag} 校验失败；
-          # 显式强制拉取远端 tag 对象，才能读到附注标签里的发布说明。
-          git fetch --no-tags --force origin "refs/tags/${VERSION}:refs/tags/${VERSION}" >/dev/null 2>&1 || true
-          args=(--title "FastTunnel $VERSION" --generate-notes)
-          if git rev-parse --verify --quiet "refs/tags/$VERSION^{tag}" >/dev/null; then
-            notes="$(git for-each-ref --format='%(contents:subject)%0a%0a%(contents:body)' "refs/tags/$VERSION")"
-            if [[ -n "${notes//[[:space:]]/}" ]]; then args+=(--notes "$notes"); fi
-          fi
+          args=(--title "FastTunnel $VERSION" --notes-file release-notes.md)
           if [ "$PRERELEASE" = "true" ]; then args+=(--prerelease); fi
           gh release create "$VERSION" packages/* \
             --repo "$REPO" "${args[@]}"
