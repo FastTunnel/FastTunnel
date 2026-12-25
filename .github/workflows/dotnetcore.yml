@@ -6,10 +6,8 @@ name: Build
 #
 # 镜像 tag 跟随 Directory.Build.props 的 <Version>（语义化版本），与 release 产物一致：
 #   - <version>（如 3.11.3）：钉住具体版本
-#   - <major>.<minor>（如 3.11）：跟随同一minor 的最新构建
-#   - <sha7>：钉住单次构建，同版本多次 push 可精确回滚
 #   - latest：最新构建
-# 不再用日期当版本号，避免与项目版本脱节、同日多次 push 互相覆盖。
+# 只推这两个 tag，不再推 minor、sha7 或日期 tag，避免仓库里堆积多余版本。
 #
 # 两个镜像（fasttunnel / fasttunnel-control）同时推两个仓库，因为同一份产物要服务两类用户：
 #   - Docker Hub（springhgui/fasttunnel、springhgui/fasttunnel-control）：面向公网用户，是文档里的默认地址。
@@ -69,12 +67,8 @@ jobs:
             echo "::error::无法从 Directory.Build.props 读取 <Version>" >&2
             exit 1
           fi
-          MINOR_TAG="${VERSION%.*}"
-          SHA_TAG="${GITHUB_SHA:0:7}"
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
-          echo "MINOR_TAG=$MINOR_TAG" >> "$GITHUB_ENV"
-          echo "SHA_TAG=$SHA_TAG" >> "$GITHUB_ENV"
-          echo "resolved version=$VERSION minor=$MINOR_TAG sha=$SHA_TAG"
+          echo "resolved version=$VERSION"
 
       - name: Push images to Docker Hub
         run: |
@@ -82,7 +76,7 @@ jobs:
           for image in "$IMAGE_NAME" "$CONTROL_IMAGE_NAME"; do
             IMAGE_ID="springhgui/$image"
             IMAGE_ID=$(echo "$IMAGE_ID" | tr '[:upper:]' '[:lower:]')
-            for tag in "$VERSION" "$MINOR_TAG" "$SHA_TAG" latest; do
+            for tag in "$VERSION" latest; do
               echo "[tag+push] $IMAGE_ID:$tag"
               docker tag "$image" "$IMAGE_ID:$tag"
               docker push "$IMAGE_ID:$tag"
@@ -104,14 +98,14 @@ jobs:
           fi
           IMAGE_ID="$ACR_REGISTRY/$ACR_NAMESPACE/$IMAGE_NAME"
           echo "$ACR_PASSWORD" | docker login "$ACR_REGISTRY" -u "$ACR_USERNAME" --password-stdin
-          for tag in "$VERSION" "$MINOR_TAG" "$SHA_TAG" latest; do
+          for tag in "$VERSION" latest; do
             echo "[tag+push] $IMAGE_ID:$tag"
             docker tag "$IMAGE_NAME" "$IMAGE_ID:$tag"
             docker push "$IMAGE_ID:$tag"
           done
 
           CONTROL_IMAGE="$ACR_REGISTRY/$ACR_NAMESPACE/$CONTROL_IMAGE_NAME"
-          for tag in "$VERSION" "$MINOR_TAG" "$SHA_TAG" latest; do
+          for tag in "$VERSION" latest; do
             echo "[tag+push] $CONTROL_IMAGE:$tag"
             docker tag "$CONTROL_IMAGE_NAME" "$CONTROL_IMAGE:$tag"
             docker push "$CONTROL_IMAGE:$tag"
