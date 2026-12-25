@@ -12,6 +12,7 @@ using System.Text;
 using FastTunnel.Api.Filters;
 using FastTunnel.Core.Config;
 using FastTunnel.Core.Extensions;
+using FastTunnel.Core.Security;
 using FastTunnel.Server.Models;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Builder;
@@ -79,6 +80,7 @@ public class Program
 
             var Configuration = builder.Configuration;
             var apioptions = Configuration.GetSection("FastTunnel").Get<DefaultServerConfig>();
+            ApiDefaultsGuard.Validate(apioptions, builder.Environment.IsDevelopment());
 
             builder.Services.AddAuthentication("Bearer").AddJwtBearer(delegate (JwtBearerOptions options)
             {
