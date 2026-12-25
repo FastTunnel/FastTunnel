@@ -1,5 +1,14 @@
 # React + TypeScript + Vite
 
+## 构建与 SEO 预渲染
+
+`npm run build` 在 `vite build` 之后会用 `vite build --ssr src/entry-server.tsx` 把官网首页预渲染成静态 HTML，
+写入 `FastTunnel.Server/dashboard-ui/home.html`。服务端对 `/` 优先返回 `home.html`（不执行 JS 的爬虫也能拿到正文），
+`/console`、`/admin` 等路由仍返回 `index.html` 壳页，并附带 `X-Robots-Tag: noindex, nofollow`。
+
+首页的标题、描述、canonical、Open Graph、JSON-LD 写在 `index.html`；`public/robots.txt`、`public/sitemap.xml`、
+`public/og-cover.png` 随构建产物一起发布。FAQ 文案在 `src/pages/Home.tsx` 与 `index.html` 的 FAQPage 结构化数据里各有一份，修改时两边同步。
+
 ## 公网网关预览
 
 管理台使用 shadcn 官方 [sidebar-01](https://ui.shadcn.com/blocks/sidebar) 的布局结构，配合默认 Neutral 深色主题和 React Router。网关页面使用 shadcn 的表格、表单、弹窗和卡片组件。

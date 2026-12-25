@@ -54,6 +54,11 @@ public class Startup
                         ctx.Context.Request.Path.StartsWithSegments("/assets")
                             ? "public,max-age=31536000,immutable"
                             : "no-cache";
+                    // 只有挂在 / 的首页允许收录；壳页 index.html 与预渲染文件 home.html 的直链都不索引
+                    if (ctx.Context.Request.Path.Value is "/index.html" or "/home.html")
+                    {
+                        ctx.Context.Response.Headers["X-Robots-Tag"] = "noindex, nofollow";
+                    }
                 },
             });
         }
@@ -127,6 +132,9 @@ public class Startup
         {
             return;
         }
+        // 官网首页的构建期预渲染版本（dashboard/scripts/prerender-home.mjs 生成）；
+        // 没有这个文件时退回壳页，老构建产物与服务端行为都不受影响。
+        var home = Path.Combine(dashboard, "home.html");
 
         RequestDelegate shell = async (ctx) =>
         {
@@ -140,13 +148,22 @@ public class Startup
                 ctx.Response.ContentType = "text/html; charset=utf-8";
                 ctx.Response.Headers.CacheControl = "no-store";
                 ctx.Response.Headers["Retry-After"] = "5";
+                ctx.Response.Headers["X-Robots-Tag"] = "noindex, nofollow";
                 await ctx.Response.Body.WriteAsync(OfflinePage.RenderBytes(ctx.Request.Host.Host));
                 return;
             }
 
+            // 只有根路径 / 是公开可收录的官网首页；/console、/admin 等壳路由一律 noindex。
+            var isHome = ctx.Request.Path.Value is "/" or "";
+            var page = isHome && File.Exists(home) ? home : index;
+
             ctx.Response.ContentType = "text/html; charset=utf-8";
             ctx.Response.Headers.CacheControl = "no-cache";
-            await ctx.Response.SendFileAsync(index);
+            if (!isHome)
+            {
+                ctx.Response.Headers["X-Robots-Tag"] = "noindex, nofollow";
+            }
+            await ctx.Response.SendFileAsync(page);
         };
 
         endpoints.Map("/", shell);

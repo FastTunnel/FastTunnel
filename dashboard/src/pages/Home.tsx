@@ -8,6 +8,7 @@ import {
   ArrowUpRight,
   Check,
   CircleCheck,
+  CircleHelp,
   Download,
   Globe2,
   Info,
@@ -961,6 +962,67 @@ function QuickStartSection({ onLogin, signedIn }: { onLogin: () => void; signedI
   )
 }
 
+/* --------------------------------- 常见问题 --------------------------------- */
+
+// 文案与 index.html 里的 FAQPage 结构化数据保持一致；改动时两边同步。
+const faqs = [
+  {
+    q: 'FastTunnel 是什么？',
+    a: 'FastTunnel 是一款 Apache-2.0 开源的内网穿透与安全组网工具，提供 Windows、macOS、Linux 客户端与 Web 控制台，可以把内网服务安全地发布到公网，并让同账号设备 P2P 直连或加入 L3 虚拟私网。',
+  },
+  {
+    q: '没有公网 IP 也能把内网服务发布到公网吗？',
+    a: '可以。客户端登录账号后运行 ftc http 3000 或 ftc tcp 20001:22，FastTunnel 会分配公网域名或 TCP/UDP 地址，并自动完成 DNS 校验与 HTTPS 证书签发、续期，不需要公网 IP，也不用修改路由器。',
+  },
+  {
+    q: 'FastTunnel 支持哪些协议和使用场景？',
+    a: '支持 HTTP / HTTPS 网站发布、TCP / UDP 端口转发、SSH 与远程桌面访问，以及 P2P 端口直连和 L3 虚拟网卡组网；本地网站、数据库、NAS、远程桌面等内网服务都可以接入。',
+  },
+  {
+    q: 'FastTunnel 是免费开源的吗？可以自己部署吗？',
+    a: 'FastTunnel 以 Apache-2.0 协议开源，客户端、桌面端、服务端与控制台都可以自行部署和二次开发；也可以先使用本站演示环境体验，正式使用建议自托管节点。',
+  },
+  {
+    q: '使用 FastTunnel 安全吗？',
+    a: '自托管节点时，流量经过你自己的服务器；平台域名自动签发并续期 HTTPS 证书；P2P 组网在 UDP 打洞后点对点直连；已登录设备会集中列在客户端管理里，丢失的设备可以随时撤销。',
+  },
+]
+
+function FaqSection() {
+  return (
+    <section id="faq" className="scroll-mt-28 bg-[#f7f7f5] py-20 md:py-28">
+      <div className="mx-auto max-w-[1240px] px-5 sm:px-6">
+        <SectionHead
+          icon={CircleHelp}
+          eyebrow="常见问题"
+          title={
+            <>
+              关于内网穿透，<Pill>你可能想知道</Pill>
+            </>
+          }
+          desc="从开源协议、支持的协议到部署方式，把选型前最常被问到的问题一次说清楚。"
+        />
+        <div className="mx-auto mt-10 grid max-w-[860px] gap-3">
+          {faqs.map((faq) => (
+            <details
+              key={faq.q}
+              className="group rounded-2xl border border-black/[0.07] bg-white px-5 py-4 transition-shadow open:shadow-[0_20px_44px_-30px_rgba(14,28,20,0.28)] sm:px-6"
+            >
+              <summary className="flex cursor-pointer list-none items-center justify-between gap-4 text-[15px] font-semibold text-[#111] sm:text-[16px]">
+                {faq.q}
+                <span className="grid size-7 shrink-0 place-items-center rounded-full border border-black/[0.08] text-[#6b716d] transition group-open:rotate-45 group-open:border-[#111] group-open:bg-[#111] group-open:text-white">
+                  <Plus className="size-3.5" />
+                </span>
+              </summary>
+              <p className="mt-3 max-w-[720px] text-[14px] leading-7 text-[#6b716d]">{faq.a}</p>
+            </details>
+          ))}
+        </div>
+      </div>
+    </section>
+  )
+}
+
 /* --------------------------------- 底部 CTA --------------------------------- */
 
 function CtaSection({ onLogin, signedIn }: { onLogin: () => void; signedIn: boolean }) {
@@ -1026,6 +1088,7 @@ function Footer({ onLogin, signedIn }: { onLogin: () => void; signedIn: boolean 
         { label: '功能特性', href: '#features' },
         { label: '使用场景', href: '#scenarios' },
         { label: '快速开始', href: '#quickstart' },
+        { label: '常见问题', href: '#faq' },
         { label: '客户端下载', href: RELEASES, external: true },
       ],
     },
@@ -1166,7 +1229,7 @@ function Footer({ onLogin, signedIn }: { onLogin: () => void; signedIn: boolean 
 /* ---------------------------------- 页面 ---------------------------------- */
 
 export function Home({ account, loginOpen, onLoginOpenChange }: HomeProps) {
-  useBrowserTitle('FastTunnel 官网｜内网穿透与安全组网')
+  useBrowserTitle('FastTunnel 官网｜开源内网穿透工具_端口映射与 P2P 组网')
   const signedIn = account.phase === 'ready'
   const openLogin = () => onLoginOpenChange(true)
   // 页首（未滚动）时顶部组件透明，直接落在 Hero 的浅灰底上；滚动后才补上磨砂底与分隔线。
@@ -1295,6 +1358,7 @@ export function Home({ account, loginOpen, onLoginOpenChange }: HomeProps) {
         <MeshSection />
         <ExtrasSection />
         <QuickStartSection onLogin={openLogin} signedIn={signedIn} />
+        <FaqSection />
         <CtaSection onLogin={openLogin} signedIn={signedIn} />
       </main>
 

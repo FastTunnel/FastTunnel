@@ -2,7 +2,8 @@ import { ErrorCode, type Envelope } from './types'
 
 const TOKEN_KEY = 'fasttunnel.ui.token'
 
-let token = localStorage.getItem(TOKEN_KEY) ?? ''
+// 构建时预渲染官网首页会在 Node 里加载这个模块，没有 localStorage。
+let token = typeof localStorage === 'undefined' ? '' : (localStorage.getItem(TOKEN_KEY) ?? '')
 
 export function authToken(): string {
   return token

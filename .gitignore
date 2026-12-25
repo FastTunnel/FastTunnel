@@ -34,6 +34,7 @@ publish
 /FastTunnel.Server/dashboard-ui/
 dashboard/node_modules/
 dashboard/dist/
+dashboard/dist-ssr/
 
 # 控制面运行时数据：SQLite 文件、DataProtection 密钥环、签名密钥、开发环境落盘的验证邮件
 # 全部等同凭据或本地状态，绝不入库

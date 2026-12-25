@@ -3,11 +3,189 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="robots" content="noindex" />
-    <meta name="description" content="FastTunnel 是一款开源的内网穿透与安全组网工具：把本机服务映射到公网 HTTPS 域名与端口，支持 P2P 直连、L3 虚拟组网与节点自托管。" />
+    <!--
+      壳页同时服务 C 端官网与控制台 / 节点管理台：
+      这里写的是官网首页的收录信息，/admin、/console 等路由由服务端补 X-Robots-Tag: noindex，
+      前端路由切换时也会把 robots 改回 noindex。具体页面标题由挂载后的页面自己改写。
+    -->
+    <title>FastTunnel 官网｜开源内网穿透工具_端口映射与 P2P 组网</title>
+    <meta
+      name="description"
+      content="FastTunnel 是 Apache-2.0 开源的内网穿透与安全组网工具：把本机网站、SSH、远程桌面或 TCP/UDP 服务映射到公网，支持自动 HTTPS、P2P 直连、L3 组网与节点自托管。"
+    />
+    <meta
+      name="keywords"
+      content="内网穿透,内网穿透工具,端口映射,开源内网穿透,内网穿透软件,P2P组网,P2P直连,L3组网,虚拟组网,SSH远程访问,远程桌面,公网IP,frp,ngrok,FastTunnel"
+    />
+    <meta name="robots" content="index, follow" />
+    <meta name="googlebot" content="index, follow, max-image-preview:large, max-snippet:-1" />
+    <meta name="applicable-device" content="pc,mobile" />
+    <meta name="format-detection" content="telephone=no" />
+    <meta name="author" content="FastTunnel" />
+    <meta name="application-name" content="FastTunnel" />
+    <meta name="theme-color" content="#f7f7f5" />
+    <link rel="canonical" href="https://fasttunnel.cn/" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <!-- 壳页同时服务 C 端与节点台，具体标题由挂载后的页面自己改写 -->
-    <title>FastTunnel</title>
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+
+    <!-- Open Graph / 社交分享 -->
+    <meta property="og:type" content="website" />
+    <meta property="og:locale" content="zh_CN" />
+    <meta property="og:site_name" content="FastTunnel" />
+    <meta property="og:url" content="https://fasttunnel.cn/" />
+    <meta property="og:title" content="FastTunnel 官网｜开源内网穿透工具_端口映射与 P2P 组网" />
+    <meta
+      property="og:description"
+      content="一条命令把本机网站、SSH、远程桌面或 TCP/UDP 服务发布到公网；同账号设备 P2P 直连、L3 组网，开源可自托管。"
+    />
+    <meta property="og:image" content="https://fasttunnel.cn/og-cover.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="FastTunnel — 开源内网穿透与 P2P 组网工具" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="FastTunnel 官网｜开源内网穿透工具_端口映射与 P2P 组网" />
+    <meta
+      name="twitter:description"
+      content="一条命令把本机网站、SSH、远程桌面或 TCP/UDP 服务发布到公网；同账号设备 P2P 直连、L3 组网，开源可自托管。"
+    />
+    <meta name="twitter:image" content="https://fasttunnel.cn/og-cover.png" />
+
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "Organization",
+            "@id": "https://fasttunnel.cn/#organization",
+            "name": "FastTunnel",
+            "url": "https://fasttunnel.cn/",
+            "logo": {
+              "@type": "ImageObject",
+              "@id": "https://fasttunnel.cn/#logo",
+              "url": "https://fasttunnel.cn/og-cover.png",
+              "width": 1200,
+              "height": 630,
+              "caption": "FastTunnel"
+            },
+            "sameAs": ["https://github.com/FastTunnel/FastTunnel", "https://gitee.com/Hgui/FastTunnel"]
+          },
+          {
+            "@type": "WebSite",
+            "@id": "https://fasttunnel.cn/#website",
+            "url": "https://fasttunnel.cn/",
+            "name": "FastTunnel",
+            "alternateName": ["FastTunnel 官网", "FastTunnel 内网穿透"],
+            "description": "FastTunnel 是 Apache-2.0 开源的内网穿透与安全组网工具，支持端口映射、P2P 直连、L3 虚拟组网与节点自托管。",
+            "inLanguage": "zh-CN",
+            "publisher": { "@id": "https://fasttunnel.cn/#organization" }
+          },
+          {
+            "@type": "WebPage",
+            "@id": "https://fasttunnel.cn/#webpage",
+            "url": "https://fasttunnel.cn/",
+            "name": "FastTunnel 官网｜开源内网穿透工具_端口映射与 P2P 组网",
+            "description": "FastTunnel 是 Apache-2.0 开源的内网穿透与安全组网工具：把本机网站、SSH、远程桌面或 TCP/UDP 服务映射到公网，支持自动 HTTPS、P2P 直连、L3 组网与节点自托管。",
+            "isPartOf": { "@id": "https://fasttunnel.cn/#website" },
+            "about": { "@id": "https://fasttunnel.cn/#software" },
+            "primaryImageOfPage": {
+              "@type": "ImageObject",
+              "url": "https://fasttunnel.cn/og-cover.png",
+              "width": 1200,
+              "height": 630
+            },
+            "inLanguage": "zh-CN"
+          },
+          {
+            "@type": "SoftwareApplication",
+            "@id": "https://fasttunnel.cn/#software",
+            "name": "FastTunnel",
+            "alternateName": ["FastTunnel 内网穿透", "FastTunnel 端口映射"],
+            "applicationCategory": "DeveloperApplication",
+            "applicationSubCategory": "内网穿透 / 端口映射 / P2P 组网",
+            "operatingSystem": "Windows, macOS, Linux",
+            "description": "开源的内网穿透与安全组网工具：把本机网站、SSH、远程桌面或任意 TCP/UDP 服务发布到公网，自动签发 HTTPS 证书，支持 P2P 直连、L3 虚拟网卡组网与节点自托管。",
+            "url": "https://fasttunnel.cn/",
+            "downloadUrl": "https://github.com/FastTunnel/FastTunnel/releases/latest",
+            "softwareHelp": "https://github.com/FastTunnel/FastTunnel#readme",
+            "license": "https://www.apache.org/licenses/LICENSE-2.0",
+            "isAccessibleForFree": true,
+            "featureList": [
+              "HTTP / HTTPS 公网域名映射",
+              "TCP / UDP 端口转发",
+              "自动 HTTPS 证书签发与续期",
+              "P2P 端口直连",
+              "L3 虚拟网卡组网",
+              "Windows / macOS / Linux 客户端",
+              "Web 控制台与节点自托管"
+            ],
+            "offers": {
+              "@type": "Offer",
+              "price": "0",
+              "priceCurrency": "CNY",
+              "description": "Apache-2.0 协议开源，可自行部署"
+            },
+            "sameAs": ["https://github.com/FastTunnel/FastTunnel", "https://gitee.com/Hgui/FastTunnel"],
+            "publisher": { "@id": "https://fasttunnel.cn/#organization" }
+          },
+          {
+            "@type": "SoftwareSourceCode",
+            "@id": "https://fasttunnel.cn/#source",
+            "name": "FastTunnel",
+            "codeRepository": "https://github.com/FastTunnel/FastTunnel",
+            "programmingLanguage": ["C#", "TypeScript"],
+            "runtimePlatform": ".NET / Web",
+            "license": "https://www.apache.org/licenses/LICENSE-2.0",
+            "description": "FastTunnel 开源仓库：内网穿透服务端、客户端、桌面端、控制面与 Web 管理台。"
+          },
+          {
+            "@type": "FAQPage",
+            "@id": "https://fasttunnel.cn/#faq",
+            "mainEntity": [
+              {
+                "@type": "Question",
+                "name": "FastTunnel 是什么？",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "FastTunnel 是一款 Apache-2.0 开源的内网穿透与安全组网工具，提供 Windows、macOS、Linux 客户端与 Web 控制台，可以把内网服务安全地发布到公网，并让同账号设备 P2P 直连或加入 L3 虚拟私网。"
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "没有公网 IP 也能把内网服务发布到公网吗？",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "可以。客户端登录账号后运行 ftc http 3000 或 ftc tcp 20001:22，FastTunnel 会分配公网域名或 TCP/UDP 地址，并自动完成 DNS 校验与 HTTPS 证书签发、续期，不需要公网 IP，也不用修改路由器。"
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "FastTunnel 支持哪些协议和使用场景？",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "支持 HTTP / HTTPS 网站发布、TCP / UDP 端口转发、SSH 与远程桌面访问，以及 P2P 端口直连和 L3 虚拟网卡组网；本地网站、数据库、NAS、远程桌面等内网服务都可以接入。"
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "FastTunnel 是免费开源的吗？可以自己部署吗？",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "FastTunnel 以 Apache-2.0 协议开源，客户端、桌面端、服务端与控制台都可以自行部署和二次开发；也可以先使用本站演示环境体验，正式使用建议自托管节点。"
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "使用 FastTunnel 安全吗？",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "自托管节点时，流量经过你自己的服务器；平台域名自动签发并续期 HTTPS 证书；P2P 组网在 UDP 打洞后点对点直连；已登录设备会集中列在客户端管理里，丢失的设备可以随时撤销。"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    </script>
   </head>
   <body>
     <div id="root"></div>

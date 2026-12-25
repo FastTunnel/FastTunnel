@@ -1,4 +1,4 @@
-import { Navigate, Outlet, Route, Routes, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { Navigate, Outlet, Route, Routes, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { lazy, Suspense, useEffect } from 'react'
 import type { ReactElement } from 'react'
 import { authToken, setAuthToken, setUnauthenticatedHandler } from './api/client'
@@ -78,9 +78,27 @@ function HomeRoute() {
   )
 }
 
+// 只有官网首页（/）允许被搜索引擎收录；控制台、账号与节点管理台共用同一张壳页，路由切换时改回 noindex。
+function RouteRobots() {
+  const { pathname } = useLocation()
+  useEffect(() => {
+    const content = pathname === '/' ? 'index, follow' : 'noindex, nofollow'
+    let meta = document.head.querySelector<HTMLMetaElement>('meta[name="robots"]')
+    if (!meta) {
+      meta = document.createElement('meta')
+      meta.name = 'robots'
+      document.head.appendChild(meta)
+    }
+    meta.content = content
+  }, [pathname])
+  return null
+}
+
 export default function App() {
   return (
-    <Routes>
+    <>
+      <RouteRobots />
+      <Routes>
       {/* 官网首页：公开访问，登录走弹框；控制台整体迁到 /console 起头。 */}
       <Route path="/" element={<HomeRoute />} />
       {/* 控制台：概览在 /console；域名页、客户端管理、快速上手等保留原路径，未登录时 SessionGate 以官网 + 登录弹框接住。 */}
@@ -129,6 +147,7 @@ export default function App() {
       {/* /admin 下打错的路径留在节点台内，不能被兜底甩进首页；其余未知路径回首页入口。 */}
       <Route path="/admin/*" element={<Navigate to="/admin" replace />} />
       <Route path="*" element={<Navigate to="/" replace />} />
-    </Routes>
+      </Routes>
+    </>
   )
 }

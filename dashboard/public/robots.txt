@@ -1,0 +1,18 @@
+User-agent: *
+Allow: /
+Disallow: /api/
+Disallow: /index.html
+Disallow: /home.html
+Disallow: /admin
+Disallow: /console
+Disallow: /client
+Disallow: /devices
+Disallow: /account
+Disallow: /domains
+Disallow: /tcp-addresses
+Disallow: /register
+Disallow: /verify-email
+Disallow: /login
+Disallow: /p2p
+
+Sitemap: https://fasttunnel.cn/sitemap.xml
