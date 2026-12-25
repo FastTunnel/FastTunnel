@@ -90,7 +90,7 @@ public class Startup
     /// </summary>
     private static readonly string[] PortalPaths =
     [
-        "login", "register", "verify-email", "reset-password", "delete-account",
+        "console", "login", "register", "verify-email", "reset-password", "delete-account",
         "domains", "tcp-addresses", "gateway", "client", "devices", "account",
         "p2p", "peers", "grants", "tickets", "tunnels", "access", "traffic", "audit", "overview",
     ];

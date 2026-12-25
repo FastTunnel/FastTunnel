@@ -1,24 +1,21 @@
 import { createContext, useCallback, useContext, useEffect, useState } from 'react'
-import type { FormEvent, ReactNode } from 'react'
-import { Link, NavLink } from 'react-router-dom'
-import { CloudOff, Info, RefreshCw } from 'lucide-react'
+import type { ReactNode } from 'react'
+import { useNavigate } from 'react-router-dom'
+import { Loader2 } from 'lucide-react'
 import { BrandMark } from '@/components/BrandMark'
-import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
-import { Field, FieldDescription, FieldGroup, FieldLabel } from '@/components/ui/field'
-import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { ControlError, controlAuth, gatewayPreview, setControlUnauthorizedHandler } from '@/api/gateway'
 import type { Me, Workspace } from '@/api/gateway'
-import { useBrowserTitle } from './ui'
+import { Home } from '@/pages/Home'
 
 /**
  * 云控制面（`/v1`）的浏览器会话。
  *
  * 它与自托管服务端的 JWT 登录（`/api` + `/admin/login`）是两套身份平面：这里只认控制面的会话 Cookie，
- * 401 时留在本页给出登录卡，而不是跳到自托管登录页，否则用户会在两个后端之间来回打转。
+ * 401 时把会话层置为未登录，由官网上的登录弹框（LoginDialog）承接，而不是跳到自托管登录页，
+ * 否则用户会在两个后端之间来回打转。
  */
 
 const lastTenantKey = 'fasttunnel.control.tenant'
@@ -76,7 +73,7 @@ export function useGatewayAccount(enabled = true): GatewayAccount {
   }, [enabled])
 
   useEffect(() => {
-    // 令牌轮换或会话过期后，任何一次 401 都要把页面切回登录态。
+    // 令牌轮换或会话过期后，任何一次 401 都要把页面切回未登录态。
     setControlUnauthorizedHandler(() => setPhase('anonymous'))
     const abort = new AbortController()
     load(abort.signal)
@@ -118,49 +115,6 @@ export function useGatewayAccount(enabled = true): GatewayAccount {
   }
 }
 
-export function SignIn({ onSubmit }: { onSubmit: (email: string, password: string) => Promise<string> }) {
-  const [email, setEmail] = useState('')
-  const [password, setPassword] = useState('')
-  const [error, setError] = useState('')
-  const [busy, setBusy] = useState(false)
-
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    if (busy) return
-    setBusy(true)
-    setError(await onSubmit(email.trim(), password))
-    setBusy(false)
-  }
-
-  return <Card className="w-full">
-    <CardHeader className="text-center">
-      <CardTitle className="text-xl">登录</CardTitle>
-      <CardDescription>在下方输入邮箱，登录你的账号</CardDescription>
-    </CardHeader>
-    <CardContent>
-      <form onSubmit={submit}>
-        <FieldGroup>
-          <Field>
-            <FieldLabel htmlFor="control-email">邮箱</FieldLabel>
-            <Input id="control-email" type="email" autoComplete="email" placeholder="you@example.com" value={email} onChange={(event) => setEmail(event.target.value)} required />
-          </Field>
-          <Field>
-            <FieldLabel htmlFor="control-password">密码</FieldLabel>
-            <Input id="control-password" type="password" autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} required />
-          </Field>
-          {error && <p className="text-sm text-destructive" role="alert">{error}</p>}
-          <Field>
-            <Button type="submit" disabled={busy}>{busy ? '正在登录…' : '登录'}</Button>
-            <FieldDescription className="text-center">
-              还没有账号？<Link to="/register" className="underline underline-offset-4">注册</Link>
-            </FieldDescription>
-          </Field>
-        </FieldGroup>
-      </form>
-    </CardContent>
-  </Card>
-}
-
 export function AccountBar({ account, showSignOut = true }: { account: GatewayAccount; showSignOut?: boolean }) {
   const { tenant, me } = account
   return <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
@@ -175,24 +129,6 @@ export function AccountBar({ account, showSignOut = true }: { account: GatewayAc
   </div>
 }
 
-export function AccountGate({ account }: { account: GatewayAccount }) {
-  if (account.phase === 'checking') return <p className="text-sm text-muted-foreground" role="status">正在确认控制面会话…</p>
-  if (account.phase === 'anonymous') {
-    return <div className="grid gap-3">
-      {account.message && <Alert><Info /><AlertDescription>{account.message}</AlertDescription></Alert>}
-      <SignIn onSubmit={account.signIn} />
-    </div>
-  }
-  return <Alert variant="destructive">
-    <CloudOff />
-    <AlertDescription>
-      <p>{account.message || '控制面暂时不可用。'}</p>
-      <p className="text-muted-foreground">页面通过 /v1 直连控制面；本地开发请先启动控制面并设置 FT_GATEWAY_API_TARGET，或用 VITE_FT_GATEWAY_PREVIEW=1 走预览模式。</p>
-      <Button variant="outline" size="sm" onClick={account.reload}><RefreshCw />重试</Button>
-    </AlertDescription>
-  </Alert>
-}
-
 const AccountContext = createContext<GatewayAccount | null>(null)
 
 /** 会话由路由层的 SessionGate 持有且只持一份，页面从这里取，避免同一个 /v1/auth/me 被打两次。 */
@@ -203,25 +139,37 @@ export function useAccount(): GatewayAccount {
 }
 
 /**
- * 首页的入场门：会话没建立（未登录／离线／确认中）时只有一张裸登录卡，
- * 不画侧栏与顶栏——登录页不该出现只有登录后才有意义的外壳。
+ * 控制台路由的入场门：会话建立后放行到控制台外壳；未登录或控制面离线时，
+ * 直接以官网首页作背景并默认弹开登录框——登录成功后同一处渲染原本要访问的页面，
+ * 关闭弹框则回到官网首页，不再出现单独的裸登录页。
  */
 export function SessionGate({ children }: { children: ReactNode }) {
-  useBrowserTitle('FastTunnel')
   const account = useGatewayAccount(!gatewayPreview)
+  const navigate = useNavigate()
 
   if (account.phase === 'ready') {
     return <AccountContext.Provider value={account}>{children}</AccountContext.Provider>
   }
 
-  // login-03 模板：muted 背景、居中一列（品牌行 + 登录卡），不带首页外壳。
-  return <main className="flex min-h-svh flex-col items-center justify-center gap-6 bg-muted p-6 md:p-10">
-    <div className="flex w-full max-w-sm flex-col gap-6">
-      <NavLink to="/" className="flex items-center justify-center gap-2 self-center font-medium">
-        <BrandMark className="size-6 shrink-0 fill-foreground" />
-        FastTunnel
-      </NavLink>
-      <AccountGate account={account} />
-    </div>
-  </main>
+  if (account.phase === 'checking') {
+    return (
+      <main className="grid min-h-svh place-items-center bg-[#f7f7f5]">
+        <div className="flex flex-col items-center gap-3" role="status">
+          <BrandMark className="size-9 fill-[#1fc865]" />
+          <p className="flex items-center gap-2 text-sm text-[#7a807c]">
+            <Loader2 className="size-4 animate-spin" />
+            正在确认登录状态…
+          </p>
+        </div>
+      </main>
+    )
+  }
+
+  return (
+    <Home
+      account={account}
+      loginOpen
+      onLoginOpenChange={(open) => { if (!open) navigate('/', { replace: true }) }}
+    />
+  )
 }

@@ -60,7 +60,7 @@ function PairingCard({ pairing, tenantId, tenantName, owner }: { pairing: string
       {!pairing ? <Alert variant="destructive"><AlertDescription>链接缺少配对令牌或已失效。请从 FastTunnel 客户端重新发起登录。</AlertDescription></Alert>
         : state === 'done' ? <>
           <p role="status" className="flex items-center gap-2 text-sm"><Check className="size-4 text-emerald-600" />已确认，请回到 FastTunnel 客户端继续。</p>
-          <Button asChild variant="outline" className="w-fit"><Link to="/">前往首页 <ArrowRight /></Link></Button>
+          <Button asChild variant="outline" className="w-fit"><Link to="/console">前往控制台 <ArrowRight /></Link></Button>
         </>
         : owner && tenantId
           ? <Button className="w-fit" disabled={state === 'busy'} onClick={() => void approve()}>{state === 'busy' ? '正在确认…' : '确认登录'}</Button>

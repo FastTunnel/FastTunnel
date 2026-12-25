@@ -141,3 +141,14 @@
   ::-webkit-scrollbar-thumb { background: var(--scrollbar-thumb); border-radius: 999px; border: 3px solid var(--background); }
   ::-webkit-scrollbar-thumb:hover { background: var(--scrollbar-thumb-hover); }
 }
+
+/* 官网 Hero 浮层卡片的轻微漂浮；系统开启「减少动态效果」时停掉。 */
+@keyframes ft-float {
+  0%, 100% { translate: 0 0; }
+  50% { translate: 0 -9px; }
+}
+.ft-float { animation: ft-float 7s ease-in-out infinite; }
+.ft-float-slow { animation: ft-float 9s ease-in-out -3s infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .ft-float, .ft-float-slow { animation: none; }
+}

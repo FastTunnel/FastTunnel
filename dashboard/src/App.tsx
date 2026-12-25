@@ -1,11 +1,12 @@
-import { Navigate, Outlet, Route, Routes, useNavigate, useParams } from 'react-router-dom'
+import { Navigate, Outlet, Route, Routes, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { lazy, Suspense, useEffect } from 'react'
 import type { ReactElement } from 'react'
 import { authToken, setAuthToken, setUnauthenticatedHandler } from './api/client'
-import { SessionGate } from './components/ControlAccount'
+import { SessionGate, useGatewayAccount } from './components/ControlAccount'
 import { Layout } from './components/Layout'
 import { Portal } from './components/PortalLayout'
 import { Overview } from './pages/Overview'
+import { Home } from './pages/Home'
 import { Login } from './pages/Login'
 import { Register, VerifyEmail } from './pages/Register'
 import { ClientCenter } from './pages/Client'
@@ -52,25 +53,51 @@ function Cloud({ kind }: { kind: 'domains' | 'tcp-addresses' }) {
   )
 }
 
+// 根路径是官网；登录弹框的开关反映在 ?login=1 上（/login 也重定向到这里），已登录时直接进控制台。
+function HomeRoute() {
+  const account = useGatewayAccount()
+  const navigate = useNavigate()
+  const [params, setParams] = useSearchParams()
+  const loginOpen = params.get('login') === '1'
+
+  useEffect(() => {
+    if (loginOpen && account.phase === 'ready') navigate('/console', { replace: true })
+  }, [loginOpen, account.phase, navigate])
+
+  return (
+    <Home
+      account={account}
+      loginOpen={loginOpen && account.phase !== 'ready'}
+      onLoginOpenChange={(open) => {
+        const next = new URLSearchParams(params)
+        if (open) next.set('login', '1')
+        else next.delete('login')
+        setParams(next, { replace: true })
+      }}
+    />
+  )
+}
+
 export default function App() {
   return (
     <Routes>
-      {/* C 端首页：根 path。/verify-email 的路径名与验证邮件里的链接一致，改这里要同步 AccountService.ConsoleLink。 */}
-      {/* 概览作为首页；域名页收归 /domains，深链与旧书签由下方 LegacyGateway 兜住。 */}
+      {/* 官网首页：公开访问，登录走弹框；控制台整体迁到 /console 起头。 */}
+      <Route path="/" element={<HomeRoute />} />
+      {/* 控制台：概览在 /console；域名页、客户端管理、快速上手等保留原路径，未登录时 SessionGate 以官网 + 登录弹框接住。 */}
       <Route element={<SessionGate><Portal><Outlet /></Portal></SessionGate>}>
-        <Route index element={<PortalOverview />} />
+        <Route path="/console" element={<PortalOverview />} />
         <Route path="/domains/:id?" element={<Cloud kind="domains" />} />
         <Route path="/tcp-addresses/:id?" element={<Cloud kind="tcp-addresses" />} />
         <Route path="/client" element={<ClientCenter />} />
         <Route path="/devices" element={<Devices />} />
         <Route path="/account" element={<AccountSecurity />} />
       </Route>
-      {/* 客户端登录确认：CLI 打印的 verifyUrl 直接落这里；独立于首页外壳，未登录时 SessionGate 画裸登录卡，登录后原页继续确认。 */}
+      {/* 客户端登录确认：CLI 打印的 verifyUrl 直接落这里；独立于控制台外壳，未登录时 SessionGate 以官网 + 登录弹框接住。 */}
       <Route path="/client/pair" element={<SessionGate><PairingConfirm /></SessionGate>} />
       <Route path="/p2p" element={<Navigate replace to="/client?scenario=p2p" />} />
       <Route path="/p2p/l3" element={<Navigate replace to="/client?scenario=l3" />} />
-      {/* 登录入口与云页面共用 SessionGate：未登录时它画裸登录卡，已登录时直接放行到首页。 */}
-      <Route path="/login" element={<SessionGate><Navigate to="/" replace /></SessionGate>} />
+      {/* 旧登录入口：统一落到官网并弹开登录框；已登录由 HomeRoute 直接送进控制台。 */}
+      <Route path="/login" element={<Navigate to="/?login=1" replace />} />
       {/* 注册/激活在控制面会话建立之前访问，必须独立于首页外壳。 */}
       <Route path="/register" element={<Register />} />
       <Route path="/verify-email" element={<VerifyEmail />} />

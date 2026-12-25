@@ -324,8 +324,14 @@ export interface VerifyEmailResult {
   session: { accountId: string; sessionId: string; expiresAt: string } | null
 }
 
+/** 退出请求落定前，别让刚挂载的首页用 /auth/me 读到退出前的旧会话。 */
+let logoutPending: Promise<void> | null = null
+
 export const controlAuth = {
-  me: (signal?: AbortSignal) => send<Me>('auth/me', { signal }),
+  me: async (signal?: AbortSignal) => {
+    if (logoutPending) await logoutPending
+    return send<Me>('auth/me', { signal })
+  },
   login: (email: string, password: string) =>
     send<{ accountId: string; sessionId: string; expiresAt: string }>('auth/login', { method: 'POST', anonymous: true, body: { email, password } })
       .then(async (value) => { resetCsrf(); await refreshCsrf(); return value }),
@@ -334,7 +340,11 @@ export const controlAuth = {
   verifyEmail: (token: string) => send<VerifyEmailResult>('auth/verify-email', { method: 'POST', anonymous: true, body: { token } }),
   resendVerification: (email: string) =>
     send<{ message?: string }>('auth/resend-verification', { method: 'POST', anonymous: true, body: { email } }),
-  logout: () => send<void>('auth/logout', { method: 'POST' }).finally(resetCsrf),
+  logout: () => {
+    const pending = send<void>('auth/logout', { method: 'POST' }).finally(resetCsrf)
+    logoutPending = pending.then(() => undefined, () => undefined).finally(() => { logoutPending = null })
+    return pending
+  },
   profile: (signal?: AbortSignal) => send<Profile>('auth/profile', { signal }),
   changePassword: (currentPassword: string, password: string) =>
     send<void>('auth/password/change', { method: 'POST', body: { currentPassword, password } }),

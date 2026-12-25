@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import type { ReactNode } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { BrandMark } from '@/components/BrandMark'
 import { ControlError, controlAuth } from '../api/gateway'
@@ -14,12 +15,31 @@ import { useBrowserTitle } from '../components/ui'
  * C 端用户的注册与邮箱激活页（云控制面 SaaS 身份平面）。
  *
  * 走的是控制面 `/v1/auth/*`（Cookie + CSRF 会话），与自托管节点 `/admin/login` 的 JWT 登录互不相干；
- * 页面免 Guard，路由挂在 App 顶层，与云登录页 `/login` 同级。
+ * 页面免 Guard，路由挂在 App 顶层；登录已收进官网的登录弹框（`/login` 会重定向到 `/?login=1`）。
  * 控制面对注册/重发统一返回防枚举文案，页面原样展示接口给的 message，不额外声称邮件已送达。
  */
 
 /** 密码口径对齐控制面 Program.cs 的 Identity 配置：默认最短 6、要求小写与数字、不要求大写与特殊字符。 */
 const PASSWORD_RULES = '密码至少 6 个字符，需包含小写字母和数字（不要求大写与特殊字符）。'
+
+/** 注册 / 激活页共用的居中壳：与官网同款浅灰底 + 品牌行，卡片样式对齐登录弹框。 */
+function AuthShell({ children }: { children: ReactNode }) {
+  return (
+    <main className="relative flex min-h-svh items-center justify-center overflow-hidden bg-[#f7f7f5] p-4 sm:p-6">
+      <div
+        aria-hidden
+        className="pointer-events-none absolute -top-28 left-1/2 h-[420px] w-[min(760px,100%)] -translate-x-1/2 rounded-full bg-[radial-gradient(closest-side,rgba(62,216,125,0.22),transparent)] blur-2xl"
+      />
+      <div className="relative flex w-full max-w-[430px] flex-col items-center gap-6">
+        <Link to="/" className="flex items-center gap-2" aria-label="返回 FastTunnel 官网">
+          <BrandMark className="size-7 fill-[#1fc865]" />
+          <span className="text-[18px] font-extrabold tracking-[-0.02em] text-[#111]">FastTunnel</span>
+        </Link>
+        {children}
+      </div>
+    </main>
+  )
+}
 
 function errorText(reason: unknown): string {
   if (reason instanceof ControlError) {
@@ -62,12 +82,11 @@ export function Register() {
   }
 
   return (
-    <main className="flex min-h-svh items-center justify-center p-4">
-      <Card className="w-full max-w-sm">
+    <AuthShell>
+      <Card className="w-full rounded-[28px] border-black/[0.06] shadow-[0_32px_80px_-44px_rgba(14,28,20,0.35)]">
         <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <BrandMark />
-            注册 FastTunnel Cloud
+          <CardTitle className="flex items-center gap-2 text-[20px] font-bold">
+            注册 FastTunnel
           </CardTitle>
           <CardDescription>
             注册后自动创建个人工作空间；当前部署不要求邮箱验证，注册完即可登录。{PASSWORD_RULES}
@@ -86,11 +105,11 @@ export function Register() {
                 </p>
               ) : (
                 <p className="text-sm text-muted-foreground">
-                  工作空间已就绪，现在可以用 <strong>{email.trim()}</strong> 登录云控制面并签发客户端凭据。
+                  工作空间已就绪，现在可以用 <strong>{email.trim()}</strong> 登录控制台并签发客户端凭据。
                 </p>
               )}
               <div className="flex items-center gap-2 text-sm">
-                <Link to="/" className="underline underline-offset-4">前往云控制面</Link>
+                <Link to="/console" className="underline underline-offset-4">前往控制台</Link>
                 <button type="button" className="text-muted-foreground underline underline-offset-4" onClick={() => setSentMessage('')}>
                   再注册一个
                 </button>
@@ -120,9 +139,12 @@ export function Register() {
               </Button>
             </form>
           )}
+          <p className="mt-4 text-center text-[11.5px] leading-5 text-[#9aa09c]">
+            本站仅作功能演示与体验，不涉及任何收费服务
+          </p>
         </CardContent>
       </Card>
-    </main>
+    </AuthShell>
   )
 }
 
@@ -172,8 +194,8 @@ export function VerifyEmail() {
   }
 
   return (
-    <main className="flex min-h-svh items-center justify-center p-4">
-      <Card className="w-full max-w-sm">
+    <AuthShell>
+      <Card className="w-full rounded-[28px] border-black/[0.06] shadow-[0_32px_80px_-44px_rgba(14,28,20,0.35)]">
         <CardHeader>
           <CardTitle>激活账号</CardTitle>
           <CardDescription>正在通过验证邮件中的链接激活邮箱并开通工作空间。</CardDescription>
@@ -190,9 +212,9 @@ export function VerifyEmail() {
                 </AlertDescription>
               </Alert>
               <p className="text-sm text-muted-foreground">
-                {state.result.session ? '本次验证已建立控制面会话，' : ''}下一步：前往云控制面，如未自动登录请使用该邮箱与注册密码登录。
+                {state.result.session ? '本次验证已建立控制面会话，' : ''}下一步：前往控制台，如未自动登录请使用该邮箱与注册密码登录。
               </p>
-              <Button onClick={() => navigate('/')}>前往云控制面</Button>
+              <Button onClick={() => navigate('/console')}>前往控制台</Button>
             </>
           )}
 
@@ -223,6 +245,6 @@ export function VerifyEmail() {
           )}
         </CardContent>
       </Card>
-    </main>
+    </AuthShell>
   )
 }

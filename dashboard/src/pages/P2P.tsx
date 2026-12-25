@@ -121,7 +121,7 @@ export function P2PGuide() {
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <Button variant="outline" size="sm" asChild><Link to="/client">下载客户端 <ArrowRight /></Link></Button>
-        <Button variant="ghost" size="sm" asChild><Link to="/">返回概览</Link></Button>
+        <Button variant="ghost" size="sm" asChild><Link to="/console">返回概览</Link></Button>
       </div>
     </Panel>
   </main>
